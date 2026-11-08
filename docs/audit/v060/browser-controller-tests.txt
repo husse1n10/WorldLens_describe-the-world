@@ -1,0 +1,48 @@
+✔ a refreshed history shows no-evidence answers and replays their saved language (34.814119ms)
+✔ all returned history entries appear, and unchanged polling preserves button focus (2.723776ms)
+✔ empty or expired history has a useful empty state (3.901992ms)
+✔ expired answers cannot be replayed from cached text (3.789842ms)
+✔ revoked consent clears displayed answers and stops replay (4.338279ms)
+✔ an in-flight replay is discarded after session changed (2.950918ms)
+✔ an in-flight replay is discarded after Stop voice pressed (5.248302ms)
+✔ navigation shows one destination, focuses its heading and preserves permission state (5.910008ms)
+✔ new questions do not replace or detach an existing focused read button (25.538136ms)
+✔ frame polling reuses image URLs and focused buttons across additions and status changes (3.98062ms)
+✔ selecting a frame opens Live, focuses the question, and expiry clears the source (3.280895ms)
+✔ late image responses after revocation cannot restore memory (3.338392ms)
+✔ a partial image batch releases its URLs if permission fails on a later frame (2.870577ms)
+✔ missing images have bounded retries and do not hide analysis text (4.087312ms)
+✔ turning off automatic speech retains the answer and its replay metadata (2.205945ms)
+✔ asking about a selected frame sends its identifier instead of session retrieval (2.114027ms)
+✔ a failed deletion retains the session and blocks replacement until a successful retry (2.300648ms)
+✔ consent dialog requires the cloud checkbox too and supports Escape without consent (1.802437ms)
+✔ local consent can start only after explicit agreement (1.730388ms)
+✔ capture stays disabled with a missing face model but stopped dashboard memory can open (1.691289ms)
+✔ mode and language remain locked during a stream and microphone capture (2.682714ms)
+✔ larger-text preference changes the root font without storing a token or image (2.583014ms)
+✔ a revoked polling response invalidates an already pending question (2.814853ms)
+✔ microphone tracks stop if recorder initialization fails (2.822615ms)
+✔ hiding the page during microphone permission discards a late grant (3.112892ms)
+✔ successful connection clears the password field and collapses setup (2.618707ms)
+✔ failed session-list refresh does not roll back a successfully validated connection (2.805659ms)
+✔ completed keyboard submission restores Ask focus only when it was lost to the body (2.250062ms)
+✔ local expiry removes thumbnails, question text, selected source and active speech without polling (37.741662ms)
+✔ expiry runs even when polling is already stuck or fails offline (5.450677ms)
+✔ server clock offsets do not extend retention after device clock rollback or stale replies (3.399915ms)
+✔ wall time catches up after sleep even when monotonic time did not advance (3.427757ms)
+✔ expired or missing expiry metadata is not rendered or downloaded (3.46253ms)
+✔ a thumbnail that finishes downloading after expiry cannot restore its card (3.530872ms)
+✔ a slow second thumbnail cannot retain a first thumbnail that expired during the batch (5.454061ms)
+✔ late answer and speech responses are discarded after their server expiry (2.336341ms)
+✔ history replay receives its own speech expiry even when no current answer is open (2.04346ms)
+✔ page exit clears memory before a possible back-forward cache restore (2.427729ms)
+✔ unexpired cards retain identity and focus when only older cards expire (2.213828ms)
+✔ page exit aborts a pending answer and releases busy controls on restoration (1.692481ms)
+ℹ tests 40
+ℹ suites 0
+ℹ pass 40
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 232.34042

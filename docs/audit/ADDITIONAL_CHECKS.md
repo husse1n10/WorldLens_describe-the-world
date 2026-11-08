@@ -1,0 +1,13 @@
+# Additional completed checks — result record
+
+These checks ran on 2026-10-03 UTC and returned the results below through the execution tools. Their final raw files were removed by automatic workspace maintenance before the final save. This document was reconstructed on 2026-10-04 from the actual tool outputs retained in the conversation. It is not a new test run or a fabricated raw log. Core backend and Flutter test outputs remain available in `evidence/`.
+
+- Python **3.13.15**, real MySQL **8.4.11**: **66 passed, 1 warning in 5.71s**. The JUnit metadata observed before cleanup recorded 66 tests, zero errors/failures/skips and 5.705 seconds. The warning was Starlette TestClient's httpx deprecation.
+- Flutter **3.47.6**, revision **5fc346839b**, Dart **3.13.5**: static analysis returned **No issues found! (ran in 18.5s)**. The checkpoint's `flutter-analyze.txt` captured only the initial progress line; use this record for the completion result.
+- Opt-in `test/preview_test.dart`: **1 passed / All tests passed!**, rendering Live, Dashboard, Assistant and Settings. The main suite separately passed 19 cases and skipped this opt-in test. Screens were visually reviewed.
+- Final `pip-audit --format json`: **No known vulnerabilities found**. Its parsed output contained **60 packages**, including `socksio`, with zero advisory hits. The retained `python-dependencies-final.json` is the earlier **59-package checkpoint**, which omitted socksio; it must not be mistaken for the lost 60-package final output.
+- OSV querybatch over Flutter's resolved hosted Pub dependencies: **96 packages**, **zero advisory hits**, checked at **2026-10-03T22:04:14.624445+00:00**. The full resolved graph and response were lost during cleanup; exact application package versions are still in `mobile/pubspec.lock`.
+- `flutter build apk --debug --target-platform android-arm64`: **exit code 1**. Gradle could not resolve `org.gradle.kotlin.kotlin-dsl:org.gradle.kotlin.kotlin-dsl.gradle.plugin:6.4.2` from the Gradle Plugin Repository. The final output said `BUILD FAILED in 30s` and `Gradle task assembleDebug failed with exit code 1`. This was not a successful APK build.
+- Before that attempt, Gradle 9.3.1's downloaded archive matched the official SHA-256: `17f277867f6914d61b1aa02efab1ba7bb439ad652ca485cd8ca6842fccec6e43`. A separate HTTP download of the plugin marker POM succeeded; this does not establish that Java/Gradle could resolve its dependency graph.
+
+No Windows run, physical device, live VLM/STT/TTS call, real-image accuracy evaluation or production deployment was verified. Dependency scans describe known advisories at the time, not complete security.

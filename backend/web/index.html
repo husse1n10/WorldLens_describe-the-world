@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f5f6fa">
+  <title>Describe the World · Live</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<svg class="icon-definitions" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-camera" viewBox="0 0 24 24"><path d="M15 8 21 5v14l-6-3M5 5h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z"/></symbol>
+  <symbol id="i-memory" viewBox="0 0 24 24"><rect x="5" y="3" width="16" height="16" rx="3"/><path d="M2 8v11a3 3 0 0 0 3 3h11M5 15l5-5 4 4 3-3 4 4"/><circle cx="16" cy="7" r="1"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></symbol>
+  <symbol id="i-voice" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="m12 2 8 3v6c0 5-8 11-8 11S4 16 4 11V5l8-3Z"/><path d="m8 11 3 3 5-6"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24"><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5L12 3Z"/></symbol>
+</svg>
+<header class="app-header">
+  <a class="brand" href="#live" aria-label="Describe the World, Live"><span class="brand-mark"><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg></span><span>Describe the World<small>A little more perspective.</small></span></a>
+  <nav class="navigation" aria-label="Main navigation">
+    <button id="nav-live" type="button" aria-current="page" aria-controls="view-live"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg><span>Live</span></button>
+    <button id="nav-memory" type="button" aria-controls="view-memory"><svg class="icon" aria-hidden="true"><use href="#i-memory"/></svg><span>Memory</span></button>
+    <button id="nav-settings" type="button" aria-controls="view-settings"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></button>
+  </nav>
+  <span class="connection-badge" id="connection-badge"><span class="status-dot"></span><span id="connection-summary">Not connected</span></span>
+</header>
+<main id="main" tabindex="-1">
+  <details class="connection" id="connection-panel" open>
+    <summary><span class="step-number" aria-hidden="true">1</span><span id="setup-title">Connect to your laptop</span><span class="summary-hint">Connection setup</span></summary>
+    <div class="connection-body">
+      <form id="connect-form"><label for="token">App access token<input id="token" type="password" autocomplete="off" spellcheck="false" required minlength="32" aria-describedby="connection-status" placeholder="Paste your laptop’s access token"></label><button type="submit" id="connect">Connect <svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button></form>
+      <p id="connection-status" class="small" role="status">Find the token in your laptop’s .env file. It stays in this tab’s memory.</p>
+    </div>
+  </details>
+  <div class="session-bar" id="session-bar" hidden>
+    <div><span class="status-dot"></span><strong id="session-label">Session open</strong><span class="small" id="session-detail">Memory is available until it expires.</span></div>
+    <div class="actions"><button id="stop" class="secondary" type="button" disabled>Stop stream</button><button id="revoke" class="danger" type="button" disabled>Stop &amp; delete session</button></div>
+  </div>
+  <p id="error" role="alert" hidden></p>
+  <section id="view-live" aria-labelledby="live-heading">
+    <div class="page-heading"><div><p class="eyebrow" id="device-label">YOUR CAMERA COMPANION</p><h1 id="live-heading" tabindex="-1">Live assistance</h1><p>Describe a scene, read text, or find an object.</p></div><span class="pill" id="processing-badge">Connect to get started</span></div>
+    <div class="workspace">
+      <section class="camera-panel panel" aria-labelledby="camera-heading">
+        <div class="panel-heading"><h2 id="camera-heading"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg>Live view</h2><span class="status-label" id="live-status" role="status">Camera off</span></div>
+        <div class="video-wrap">
+          <video id="video" autoplay muted playsinline aria-label="Camera view"></video>
+          <div class="camera-empty" id="camera-empty"><span class="camera-glyph"><svg aria-hidden="true"><use href="#i-eye"/></svg></span><h3 id="camera-empty-title">Your camera is off</h3><p id="camera-empty-copy">Start when everyone is ready.<br>Permission comes first.</p></div>
+          <span class="video-caption" id="video-caption" hidden>Local camera preview</span>
+        </div>
+        <div class="camera-content">
+          <div id="viewer-controls" class="viewer-controls" hidden><label for="sessions">Phone session<select id="sessions"><option value="">Connect to load sessions</option></select></label><button id="refresh-sessions" class="secondary" type="button">Refresh</button></div>
+          <div class="capture-options"><label for="mode">What would you like to do?<select id="mode"><option value="describe">Describe the scene</option><option value="read">Read text</option><option value="find">Find an object</option></select></label><label for="language">Answer language<select id="language"><option value="en">English</option><option value="fr">Français</option></select></label><label id="target-label" for="target" hidden>Object to find<input id="target" maxlength="80" placeholder="For example, a red cup" dir="auto"></label></div>
+          <p class="small" id="options-hint">Choose your mode and language before starting.</p>
+          <button id="start" class="start-button" type="button" disabled>Start with permission</button>
+          <p id="stream-detail" class="small" role="status">Connect your laptop above to start a session.</p>
+          <p id="preview-label" class="small">Camera access begins only after permission is confirmed.</p>
+        </div>
+      </section>
+      <section class="question-panel panel" aria-labelledby="question-title">
+        <div class="panel-heading"><h2 id="question-title"><svg class="icon" aria-hidden="true"><use href="#i-spark"/></svg>Ask your assistant</h2></div>
+        <div class="question-content">
+          <p class="source-label" id="question-source">Search recent session memory</p><button id="use-memory" class="text-button" type="button" hidden>Use recent memory instead</button>
+          <label for="question">Your question<textarea id="question" rows="3" maxlength="1000" placeholder="What did the sign I just passed say?" dir="auto"></textarea></label>
+          <div class="question-actions"><button id="ask" type="button" disabled>Ask assistant <svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button><button id="record" class="secondary" type="button" disabled>Record question</button></div>
+          <p class="small" id="voice-hint">Record up to 15 seconds, then review the transcript.</p>
+          <p class="small" id="inference-status" role="status">Model status appears after connecting.</p>
+          <div class="answer-wrap"><span class="eyebrow">ASSISTANT</span><div id="answer" role="status" aria-atomic="true" class="answer" dir="auto">A little context starts with a question.</div><p id="evidence" class="small"></p></div>
+          <div id="candidate-frames" class="candidate-frames" aria-label="Possible matching frames" hidden></div>
+          <div class="playback-actions"><button id="speak" class="secondary" type="button" disabled>Read answer aloud</button><button id="silence" class="text-button" type="button">Stop voice</button></div>
+          <button id="open-questions" class="history-link" type="button">View past questions <svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+        </div>
+      </section>
+    </div>
+    <div class="context-notes"><p><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><span>Detected faces are covered before the dashboard, AI, and memory. Detection can miss people; everyone must agree.</span></p><p>Descriptions can be wrong. Use your usual mobility aid; this app cannot establish that a route is safe.</p></div>
+  </section>
+  <section id="view-memory" aria-labelledby="memory-heading" hidden>
+    <div class="page-heading"><div><p class="eyebrow">YOUR SESSION, IN CONTEXT</p><h1 id="memory-heading" tabindex="-1">Recent memory</h1><p>Return to a moment. Ask a follow-up.</p></div><span class="pill" id="memory-count">0 frames</span></div>
+    <div class="memory-toolbar"><div class="segmented" aria-label="Memory type"><button id="show-frames" type="button" aria-pressed="true" aria-controls="frames-content">Frames</button><button id="show-questions" type="button" aria-pressed="false" aria-controls="questions-content">Past questions <span id="question-count">0</span></button></div><p class="small" id="memory-policy">Session memory is temporary. Connect to see its retention time.</p></div>
+    <div id="frames-content"><p class="small">The 12 most recent frames. Select a ready frame to ask about it.</p><div id="timeline" class="timeline"><div class="empty-state"><svg class="icon" aria-hidden="true"><use href="#i-memory"/></svg><h2>A place for recent moments</h2><p>Start a consented session to build temporary visual memory.</p><button id="memory-to-live" class="secondary" type="button">Go to Live</button></div></div></div>
+    <div id="questions-content" hidden><p class="small">Up to 50 recent, unexpired questions from this session.</p><div id="question-history"><div class="empty-state"><h2>No questions yet</h2><p>Your questions and answers will appear here, including answers with no matching image.</p></div></div></div>
+  </section>
+  <section id="view-settings" aria-labelledby="settings-heading" hidden>
+    <div class="page-heading"><div><p class="eyebrow">MAKE IT WORK FOR YOU</p><h1 id="settings-heading" tabindex="-1">Settings</h1><p>Your device, voice, and session preferences.</p></div><span class="pill">v0.8.0</span></div>
+    <div class="settings-grid">
+      <section class="panel settings-card"><span class="settings-icon"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg></span><h2>This device</h2><p>Use your phone as the camera or watch a phone session from your laptop.</p><label for="role">Device role<select id="role"><option value="publisher">Phone camera</option><option value="viewer">Laptop dashboard</option></select></label><p class="small">Stop the stream before changing the device role. Live mode and answer language are set on the Live screen.</p><button id="settings-to-live" class="text-button" type="button">Open Live controls →</button></section>
+      <section class="panel settings-card"><span class="settings-icon"><svg class="icon" aria-hidden="true"><use href="#i-voice"/></svg></span><h2>Voice &amp; reading</h2><p>Listen to answers or read at your own pace.</p><label class="check preference"><input id="auto-speak" type="checkbox" checked><span>Read new answers aloud<small>Uses your device’s available voice.</small></span></label><label class="check preference"><input id="large-text" type="checkbox"><span>Larger text<small>More space for reading and controls.</small></span></label><p class="small">Preferences last for this tab. English and French answers are available when supported by the server.</p></section>
+      <section class="panel settings-card"><span class="settings-icon"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg></span><h2>Connection &amp; processing</h2><p id="model-status">Connect to your laptop to check processing and voice availability.</p><dl class="readiness"><div><dt>Face protection</dt><dd id="privacy-status">Not checked</dd></div><div><dt>Voice input</dt><dd id="voice-status">Not checked</dd></div><div><dt>Memory retention</dt><dd id="retention-status">Not checked</dd></div></dl><button id="edit-connection" class="secondary" type="button">Connection setup</button><p class="small">No access token or camera frame is saved in browser storage.</p></section>
+      <section class="panel settings-card privacy-card"><span class="settings-icon"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg></span><h2>You control the session</h2><p>Ask everyone before starting. If anyone says no, use <strong>Stop &amp; delete session</strong> at the top of any screen.</p><p><strong>Stop stream</strong> turns the camera off while keeping consented memory until it expires. <strong>Stop &amp; delete</strong> also revokes permission and deletes the session’s stored frames and answers.</p><p class="small">Face covering can miss people. Use this app in a controlled setting with everyone’s agreement.</p></section>
+    </div>
+  </section>
+  <footer class="app-footer"><span>DESCRIBE THE WORLD</span><span>v0.8.0 · Thoughtful assistance. You stay in control.</span></footer>
+</main>
+<dialog id="permission-dialog" aria-labelledby="permission-title" aria-describedby="permission-copy">
+  <span class="settings-icon"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg></span><p class="eyebrow">BEFORE YOU START</p><h2 id="permission-title">Everyone gets a say.</h2><p id="permission-copy"></p>
+  <label class="check"><input id="everyone" type="checkbox"> Everyone present has explicitly agreed to this session.</label>
+  <label class="check" id="cloud-label" hidden><input id="cloud" type="checkbox"> They also agree to sending selected covered images to the configured cloud AI provider.</label>
+  <p id="permission-error" role="alert" hidden>Please confirm everyone’s agreement before starting.</p>
+  <div class="dialog-actions"><button id="allow" type="button">They agree — start</button><button id="deny" class="secondary" type="button" autofocus>No / unsure — cancel</button><button id="read-permission" class="text-button" type="button">Read this aloud</button></div>
+</dialog>
+</body>
+</html>

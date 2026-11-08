@@ -1,0 +1,97 @@
+{
+  "release": "0.3.0+3",
+  "tested_at_utc": "2026-10-04",
+  "packaged_at_utc": "2026-10-04T10:21:33.060662+00:00",
+  "environment": {
+    "os": "Linux",
+    "flutter": "3.47.6",
+    "dart": "3.13.5",
+    "python": "3.12.14",
+    "mysql": "8.4.11"
+  },
+  "tests": {
+    "backend": {
+      "passed": 94,
+      "failed": 0,
+      "skipped": 0,
+      "warnings": 1,
+      "evidence": "v03/evidence/backend-tests.xml"
+    },
+    "flutter": {
+      "passed": 35,
+      "failed": 0,
+      "skipped": 1,
+      "evidence": "v03/evidence/flutter-tests.txt"
+    },
+    "preview": {
+      "passed": 1,
+      "failed": 0,
+      "images_reviewed": 7,
+      "evidence": "v03/evidence/flutter-previews.txt"
+    },
+    "unique_passing_cases": 130
+  },
+  "backend_statement_coverage": {
+    "percent": 93.47568208778173,
+    "covered": 788,
+    "total": 843,
+    "missed": 55,
+    "evidence": "v03/evidence/backend-coverage.json"
+  },
+  "static_checks": {
+    "ruff": "passed",
+    "flutter_analyze": "passed",
+    "bandit_findings": 0,
+    "python_requirements_compatible": true
+  },
+  "advisory_scans": {
+    "status": "not_rerun_for_v03",
+    "historical_evidence": "V02_RELEASE_RESULTS.json"
+  },
+  "android_build": {
+    "status": "not_verified_for_v03",
+    "apk_included": false,
+    "historical_note": "v0.2 build failed on Gradle dependency resolution"
+  },
+  "migration": {
+    "from": "v0.2",
+    "to": "v0.3",
+    "operation": "ADD nullable JSON analyses.request_options if missing",
+    "repeatable": true,
+    "verified_preserved": [
+      "saved capture",
+      "result JSON",
+      "question row",
+      "image bytes"
+    ]
+  },
+  "not_verified": [
+    "Windows execution",
+    "physical Android device",
+    "iOS build",
+    "live VLM/STT/TTS",
+    "recognition accuracy",
+    "TalkBack on a phone",
+    "real audio playback and interruptions",
+    "battery and long sessions",
+    "production deployment",
+    "professor PDF requirements"
+  ],
+  "completion_estimate": {
+    "percent": 70,
+    "basis": "Provisional weighted engineering judgment in docs/PROJECT_STATUS.md; not accuracy"
+  },
+  "audit_logging": {
+    "format": "JSON Lines",
+    "path": "backend/logs/audit.jsonl",
+    "backup_count": 5,
+    "contains_user_content": false,
+    "tamper_evident": false
+  },
+  "source_package": {
+    "credentials_included": false,
+    "model_weights_included": false,
+    "training_required": false
+  },
+  "evidence_scope": "Current outputs are v03/evidence; v0.2 evidence is historical. Model and speech responses are fixtures."
+}

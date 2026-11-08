@@ -1,0 +1,4 @@
+spaces
+torch==2.14.1
+transformers==5.19.0
+Pillow>=11,<13

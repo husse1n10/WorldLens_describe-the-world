@@ -1,0 +1,4 @@
+# Optional Arabic camera reading; install requirements-ai.txt first.
+rapidocr==3.10.0
+python-bidi==0.6.7
+onnxruntime==1.31.1

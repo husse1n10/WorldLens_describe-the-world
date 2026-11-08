@@ -1,0 +1,164 @@
+import 'package:flutter/material.dart';
+
+import '../models.dart';
+import '../store.dart';
+import '../widgets.dart';
+import '../voice_input.dart';
+
+class AssistantPage extends StatefulWidget {
+  const AssistantPage({
+    super.key,
+    required this.store,
+    required this.onSpeak,
+    this.onStopSpeech,
+  });
+  final AppStore store;
+  final void Function(Answer) onSpeak;
+  final VoidCallback? onStopSpeech;
+  @override
+  State<AssistantPage> createState() => _AssistantPageState();
+}
+
+class _AssistantPageState extends State<AssistantPage> {
+  final _text = TextEditingController();
+  bool _voiceActive = false;
+  AppStore get store => widget.store;
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final source = store.selected;
+    return ListView(
+      padding: const EdgeInsets.all(20),
+      children: [
+        Section(
+          'Ask about a moment',
+          subtitle: 'Search recent memory or choose a specific image.',
+          child: source == null
+              ? const EmptyState(
+                  icon: Icons.add_a_photo_outlined,
+                  title: 'Ask about recent memory',
+                  detail: 'After a consented live session, ask what you saw in the last five minutes.',
+                )
+              : InfoCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        source.isDemo ? 'DEMO EXAMPLE' : 'SELECTED CAPTURE',
+                        style: const TextStyle(
+                          color: teal,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 12,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(captureTime(source.capturedAt)),
+                      const SizedBox(height: 10),
+                      Text(
+                        source.description,
+                        maxLines: 5,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                ),
+        ),
+        if (source != null && store.consented)
+          OutlinedButton(
+            onPressed: store.useRecentMemory,
+            child: const Text('Search recent memory instead'),
+          ),
+        TextField(
+          controller: _text,
+          enabled: (source != null || store.consented) && !store.asking,
+          minLines: 2,
+          maxLines: 5,
+          maxLength: 1000,
+          decoration: const InputDecoration(
+            labelText: 'Your question',
+            hintText: 'What does the sign say?',
+          ),
+        ),
+        const SizedBox(height: 12),
+        FilledButton.icon(
+          onPressed:
+              (source != null || store.consented) &&
+                  !store.asking &&
+                  !_voiceActive
+              ? () => store.ask(_text.text)
+              : null,
+          icon: const Icon(Icons.arrow_upward),
+          label: Text(store.asking ? 'Asking AI…' : 'Ask AI'),
+        ),
+        const SizedBox(height: 10),
+        VoiceInputButton(
+          store: store,
+          enabled: store.consented,
+          label: 'Record a question',
+          beforeRecording: widget.onStopSpeech,
+          onActivity: (value) {
+            if (mounted) setState(() => _voiceActive = value);
+          },
+          onTranscript: (value) async {
+            if (mounted) _text.text = value;
+          },
+        ),
+        const SizedBox(height: 8),
+        Text(
+          store.voiceInput ? 'Review the transcript, then tap Ask AI.' : 'Voice input becomes available after permission is granted and local speech models are installed. You can type above.',
+          style: const TextStyle(fontSize: 13),
+        ),
+        if (store.asking || _voiceActive)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 16),
+            child: LinearProgressIndicator(),
+          ),
+        if (store.answer != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 24),
+            child: Section(
+              'AI answer',
+              child: InfoCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      store.answer!.question,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 12),
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        store.answer!.text,
+                        style: const TextStyle(fontSize: 18, height: 1.5),
+                      ),
+                    ),
+                    if (store.answer!.capturedAt != null)
+                      Text(
+                        'Evidence: ${captureTime(store.answer!.capturedAt!)}',
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                    if (store.voiceOutput && store.answer!.id != 'demo')
+                      Padding(
+                        padding: const EdgeInsets.only(top: 12),
+                        child: OutlinedButton.icon(
+                          onPressed: () => widget.onSpeak(store.answer!),
+                          icon: const Icon(Icons.volume_up_outlined),
+                          label: const Text('Read answer'),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}

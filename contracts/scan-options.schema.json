@@ -1,0 +1,38 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "language": {
+      "default": "en",
+      "enum": [
+        "en",
+        "ar",
+        "fr"
+      ],
+      "title": "Language",
+      "type": "string"
+    },
+    "mode": {
+      "default": "describe",
+      "enum": [
+        "describe",
+        "read",
+        "find"
+      ],
+      "title": "Mode",
+      "type": "string"
+    },
+    "target": {
+      "default": "",
+      "maxLength": 80,
+      "title": "Target",
+      "type": "string"
+    },
+    "traffic_signals": {
+      "default": false,
+      "title": "Traffic Signals",
+      "type": "boolean"
+    }
+  },
+  "title": "ScanOptions",
+  "type": "object"
+}

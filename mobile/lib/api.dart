@@ -1,0 +1,230 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:http/http.dart' as http;
+
+import 'models.dart';
+
+class ApiException implements Exception {
+  ApiException(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
+class WorldApi {
+  WorldApi(this.settings, {http.Client? client})
+    : _client = client ?? http.Client();
+  final AppSettings settings;
+  final http.Client _client;
+  Map<String, String> get _headers => {
+    'Authorization': 'Bearer ${settings.token}',
+  };
+  Uri _uri(String path) =>
+      Uri.parse('${settings.baseUrl.replaceAll(RegExp(r'/+$'), '')}$path');
+  dynamic _decode(http.Response response) {
+    if (response.statusCode >= 400) {
+      var message = 'Request failed (${response.statusCode}).';
+      try {
+        final body = jsonDecode(response.body) as Json;
+        if (body['detail'] is String) message = body['detail'] as String;
+      } catch (_) {
+        /* Keep a safe generic message. */
+      }
+      throw ApiException(message);
+    }
+    return response.body.isEmpty
+        ? null
+        : jsonDecode(utf8.decode(response.bodyBytes));
+  }
+
+  Future<dynamic> _get(String path) async => _decode(
+    await _client
+        .get(_uri(path), headers: _headers)
+        .timeout(const Duration(seconds: 15)),
+  );
+  Future<Json> _post(String path, Json body) async => _decode(
+    await _client
+        .post(
+          _uri(path),
+          headers: {..._headers, 'Content-Type': 'application/json'},
+          body: jsonEncode(body),
+        )
+        .timeout(const Duration(seconds: 210)),
+  ) as Json;
+  Future<Json> status() async => await _get('/status') as Json;
+  Future<String> session() async =>
+      (await _post('/sessions', {}))['id'] as String;
+  Future<Json> consent(String id, bool allow, bool cloud) =>
+      _post('/sessions/$id/consent', {
+        'decision': allow ? 'allow' : 'deny',
+        'cloud_allowed': cloud,
+        'version': '2026-10-v1',
+      });
+  Future<Json> sessionInfo(String id) async =>
+      await _get('/sessions/$id') as Json;
+  Future<Json> stopSession(String id) => _post('/sessions/$id/stop', {});
+  Future<Json> revokeSession(String id) async => _decode(
+    await _client
+        .delete(_uri('/sessions/$id'), headers: _headers)
+        .timeout(const Duration(seconds: 30)),
+  ) as Json;
+  Future<Json> offer(String id, String sdp, ScanRequest scan) =>
+      _post('/sessions/$id/webrtc', {
+        'type': 'offer',
+        'sdp': sdp,
+        'role': 'publisher',
+        'options': {
+          'language': settings.language,
+          'mode': scan.mode.name,
+          'target': scan.target,
+        },
+      });
+  Future<List<Analysis>> recent(String sessionId) async {
+    final data = await _get(
+      '/history?session_id=$sessionId&recent=true&limit=30',
+    ) as Json;
+    return (data['items'] as List).map((e) => Analysis(e as Json)).toList();
+  }
+
+  Future<Answer> askMemory(String sessionId, String question) async => Answer(
+    await _post('/questions', {
+      'session_id': sessionId,
+      'question': question,
+      'language': settings.language,
+      'recent_seconds': 300,
+    }),
+  );
+  Future<String> speechText({
+    String? analysisId,
+    String? questionId,
+    String? language,
+    String style = 'full',
+    List<String> excludeFingerprints = const [],
+  }) async =>
+      (await _post('/speech-text', {
+            'analysis_id': analysisId,
+            'question_id': questionId,
+            'language': language ?? settings.language,
+            'style': style,
+            'exclude_fingerprints': excludeFingerprints,
+          }))['text']
+          as String;
+
+  Future<Analysis> upload(
+    Uint8List image, {
+    required String sessionId,
+    required String requestId,
+    required int sequence,
+    required DateTime capturedAt,
+    ScanRequest scan = const ScanRequest(),
+  }) async {
+    final request = http.MultipartRequest('POST', _uri('/analyses'))
+      ..headers.addAll(_headers)
+      ..fields.addAll({
+        'session_id': sessionId,
+        'request_id': requestId,
+        'sequence': '$sequence',
+        'captured_at': capturedAt.toUtc().toIso8601String(),
+        'language': settings.language,
+        'scan_mode': scan.mode.name,
+        'target': scan.target.trim(),
+        'traffic_signals': settings.trafficSignals.toString(),
+      })
+      ..files.add(
+        http.MultipartFile.fromBytes('image', image, filename: 'capture.jpg'),
+      );
+    final response = await _client
+        .send(request)
+        .then(http.Response.fromStream)
+        .timeout(const Duration(seconds: 30));
+    return Analysis(_decode(response) as Json);
+  }
+
+  Future<Analysis> analysis(String id) async =>
+      Analysis(await _get('/analyses/$id') as Json);
+  Future<Uint8List> image(String id) async {
+    final r = await _client
+        .get(_uri('/analyses/$id/image'), headers: _headers)
+        .timeout(const Duration(seconds: 20));
+    if (r.statusCode >= 400) _decode(r);
+    return r.bodyBytes;
+  }
+
+  Future<Analysis> save(String id, bool saved) async {
+    final r = await _client
+        .patch(
+          _uri('/analyses/$id'),
+          headers: {..._headers, 'Content-Type': 'application/json'},
+          body: jsonEncode({'saved': saved}),
+        )
+        .timeout(const Duration(seconds: 15));
+    return Analysis(_decode(r) as Json);
+  }
+
+  Future<List<Analysis>> history(String query) async {
+    final data = await _get(
+      '/history?limit=100&q=${Uri.encodeQueryComponent(query)}',
+    ) as Json;
+    return (data['items'] as List).map((e) => Analysis(e as Json)).toList();
+  }
+
+  Future<void> delete(String id) async {
+    _decode(
+      await _client
+          .delete(_uri('/analyses/$id'), headers: _headers)
+          .timeout(const Duration(seconds: 15)),
+    );
+  }
+
+  Future<Answer> ask(String id, String question) async => Answer(
+    await _post('/questions', {
+      'analysis_id': id,
+      'question': question,
+      'language': settings.language,
+    }),
+  );
+  Future<String> transcribe(
+    Uint8List bytes, {
+    required String sessionId,
+  }) async {
+    final request = http.MultipartRequest('POST', _uri('/transcriptions'))
+      ..headers.addAll(_headers)
+      ..fields['language'] = settings.language
+      ..fields['session_id'] = sessionId
+      ..files.add(
+        http.MultipartFile.fromBytes('audio', bytes, filename: 'question.wav'),
+      );
+    final response = await _client
+        .send(request)
+        .then(http.Response.fromStream)
+        .timeout(const Duration(seconds: 210));
+    return (_decode(response) as Json)['text'] as String;
+  }
+
+  Future<Uint8List> speech({
+    String? analysisId,
+    String? questionId,
+    String? language,
+    String style = 'full',
+    List<String> excludeFingerprints = const [],
+  }) async {
+    final r = await _client
+        .post(
+          _uri('/speech'),
+          headers: {..._headers, 'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'analysis_id': analysisId,
+            'question_id': questionId,
+            'language': language ?? settings.language,
+            'style': style,
+            'exclude_fingerprints': excludeFingerprints,
+          }),
+        )
+        .timeout(const Duration(seconds: 210));
+    if (r.statusCode >= 400) _decode(r);
+    return r.bodyBytes;
+  }
+
+  void close() => _client.close();
+}

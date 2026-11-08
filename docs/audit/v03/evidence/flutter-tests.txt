@@ -1,0 +1,38 @@
+00:00 +0: loading /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/widget_test.dart
+00:00 +0: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/widget_test.dart: dashboard retains sign text omitted from readable_text
+00:00 +1: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/widget_test.dart: dashboard retains sign text omitted from readable_text
+00:00 +2: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/widget_test.dart: dashboard retains sign text omitted from readable_text
+00:00 +3: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/widget_test.dart: dashboard retains sign text omitted from readable_text
+00:00 +4: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/widget_test.dart: dashboard retains sign text omitted from readable_text
+00:00 +5: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/widget_test.dart: dashboard retains sign text omitted from readable_text
+00:00 +6: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/widget_test.dart: dashboard retains sign text omitted from readable_text
+00:00 +7: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/widget_test.dart: dashboard retains sign text omitted from readable_text
+00:00 +8: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/widget_test.dart: dashboard retains sign text omitted from readable_text
+00:00 +9: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/widget_test.dart: dashboard retains sign text omitted from readable_text
+00:00 +10: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/widget_test.dart: dashboard retains sign text omitted from readable_text
+00:00 +11: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/widget_test.dart: dashboard retains sign text omitted from readable_text
+00:00 +12: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/widget_test.dart: dashboard retains sign text omitted from readable_text
+00:00 +13: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/widget_test.dart: dashboard retains sign text omitted from readable_text
+00:00 +14: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/widget_test.dart: dashboard retains sign text omitted from readable_text
+00:00 +14 ~1: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/widget_test.dart: dashboard retains sign text omitted from readable_text
+00:00 +15 ~1: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/accessibility_test.dart: labelled targets and contrast on main screens
+00:00 +16 ~1: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/accessibility_test.dart: labelled targets and contrast on main screens
+00:00 +17 ~1: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/accessibility_test.dart: labelled targets and contrast on main screens
+00:00 +18 ~1: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/accessibility_test.dart: labelled targets and contrast on main screens
+00:00 +19 ~1: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/accessibility_test.dart: labelled targets and contrast on main screens
+00:00 +20 ~1: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/accessibility_test.dart: labelled targets and contrast on main screens
+00:00 +21 ~1: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/accessibility_test.dart: labelled targets and contrast on main screens
+00:01 +22 ~1: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/accessibility_test.dart: labelled targets and contrast on main screens
+00:01 +23 ~1: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/accessibility_test.dart: labelled targets and contrast on main screens
+00:01 +24 ~1: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/accessibility_test.dart: labelled targets and contrast on main screens
+00:01 +25 ~1: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/accessibility_test.dart: labelled targets and contrast on main screens
+00:01 +26 ~1: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/accessibility_test.dart: labelled targets and contrast on main screens
+00:01 +27 ~1: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/accessibility_test.dart: labelled targets and contrast on main screens
+00:01 +28 ~1: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/accessibility_test.dart: labelled targets and contrast on main screens
+00:01 +29 ~1: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/accessibility_test.dart: labelled targets and contrast on main screens
+00:01 +30 ~1: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/accessibility_test.dart: labelled targets and contrast on main screens
+00:01 +31 ~1: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/accessibility_test.dart: labelled targets and contrast on main screens
+00:01 +32 ~1: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/widget_test.dart: all main screens support 200 percent text at phone width
+00:01 +33 ~1: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/accessibility_test.dart: populated dashboard at Size(320.0, 640.0) and 200 percent text
+00:01 +34 ~1: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/accessibility_test.dart: populated dashboard at Size(844.0, 390.0) and 200 percent text
+00:02 +35 ~1: All tests passed!

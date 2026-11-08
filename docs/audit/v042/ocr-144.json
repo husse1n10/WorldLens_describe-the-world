@@ -1,0 +1,406 @@
+{
+  "scope": "Generated text development cases, not original camera images; no VLM or translation.",
+  "python": "3.12.14",
+  "pillow": "11.2.1",
+  "ocr_version": "1.4.4",
+  "onnxruntime": "1.31.1",
+  "exact_matches": 10,
+  "case_count": 11,
+  "abstentions": 0,
+  "cases": [
+    {
+      "id": "clear_ten",
+      "expected": "10",
+      "actual": [
+        "10"
+      ],
+      "exact_match": true,
+      "abstained": false,
+      "seconds": 1.949,
+      "evidence": [
+        {
+          "text": "10",
+          "score": 0.9996344447135925,
+          "box": [
+            [
+              40.0,
+              63.0
+            ],
+            [
+              154.0,
+              63.0
+            ],
+            [
+              154.0,
+              151.0
+            ],
+            [
+              40.0,
+              151.0
+            ]
+          ],
+          "engine": "rapidocr-onnxruntime",
+          "engine_version": "1.4.4"
+        }
+      ]
+    },
+    {
+      "id": "clear_twenty",
+      "expected": "20",
+      "actual": [
+        "20"
+      ],
+      "exact_match": true,
+      "abstained": false,
+      "seconds": 1.029,
+      "evidence": [
+        {
+          "text": "20",
+          "score": 0.9997818470001221,
+          "box": [
+            [
+              32.0,
+              63.0
+            ],
+            [
+              154.0,
+              63.0
+            ],
+            [
+              154.0,
+              151.0
+            ],
+            [
+              32.0,
+              151.0
+            ]
+          ],
+          "engine": "rapidocr-onnxruntime",
+          "engine_version": "1.4.4"
+        }
+      ]
+    },
+    {
+      "id": "total_decimal",
+      "expected": "TOTAL 27.5$",
+      "actual": [
+        "TOTAL 27.5$"
+      ],
+      "exact_match": true,
+      "abstained": false,
+      "seconds": 1.016,
+      "evidence": [
+        {
+          "text": "TOTAL 27.5$",
+          "score": 0.9964422962882302,
+          "box": [
+            [
+              21.0,
+              45.0
+            ],
+            [
+              594.0,
+              45.0
+            ],
+            [
+              594.0,
+              167.0
+            ],
+            [
+              21.0,
+              167.0
+            ]
+          ],
+          "engine": "rapidocr-onnxruntime",
+          "engine_version": "1.4.4"
+        }
+      ]
+    },
+    {
+      "id": "exit_number",
+      "expected": "EXIT 204",
+      "actual": [
+        "EXIT 204"
+      ],
+      "exact_match": true,
+      "abstained": false,
+      "seconds": 1.338,
+      "evidence": [
+        {
+          "text": "EXIT 204",
+          "score": 0.9911848604679108,
+          "box": [
+            [
+              33.0,
+              57.0
+            ],
+            [
+              418.0,
+              57.0
+            ],
+            [
+              417.0,
+              155.0
+            ],
+            [
+              32.0,
+              155.0
+            ]
+          ],
+          "engine": "rapidocr-onnxruntime",
+          "engine_version": "1.4.4"
+        }
+      ]
+    },
+    {
+      "id": "brand_label",
+      "expected": "AQUAFINA",
+      "actual": [
+        "AQUAFINA"
+      ],
+      "exact_match": true,
+      "abstained": false,
+      "seconds": 0.781,
+      "evidence": [
+        {
+          "text": "AQUAFINA",
+          "score": 0.9988393783569336,
+          "box": [
+            [
+              30.0,
+              62.0
+            ],
+            [
+              492.0,
+              59.0
+            ],
+            [
+              492.0,
+              152.0
+            ],
+            [
+              30.0,
+              154.0
+            ]
+          ],
+          "engine": "rapidocr-onnxruntime",
+          "engine_version": "1.4.4"
+        }
+      ]
+    },
+    {
+      "id": "french_label",
+      "expected": "EAU",
+      "actual": [
+        "EAU"
+      ],
+      "exact_match": true,
+      "abstained": false,
+      "seconds": 0.956,
+      "evidence": [
+        {
+          "text": "EAU",
+          "score": 0.9989328781763712,
+          "box": [
+            [
+              34.0,
+              55.0
+            ],
+            [
+              224.0,
+              59.0
+            ],
+            [
+              222.0,
+              157.0
+            ],
+            [
+              33.0,
+              154.0
+            ]
+          ],
+          "engine": "rapidocr-onnxruntime",
+          "engine_version": "1.4.4"
+        }
+      ]
+    },
+    {
+      "id": "plain_sign",
+      "expected": "STOP",
+      "actual": [
+        "STOP"
+      ],
+      "exact_match": true,
+      "abstained": false,
+      "seconds": 0.789,
+      "evidence": [
+        {
+          "text": "STOP",
+          "score": 0.9997794926166534,
+          "box": [
+            [
+              28.0,
+              57.0
+            ],
+            [
+              284.0,
+              57.0
+            ],
+            [
+              284.0,
+              157.0
+            ],
+            [
+              28.0,
+              157.0
+            ]
+          ],
+          "engine": "rapidocr-onnxruntime",
+          "engine_version": "1.4.4"
+        }
+      ]
+    },
+    {
+      "id": "small_digits",
+      "expected": "10",
+      "actual": [
+        "10"
+      ],
+      "exact_match": true,
+      "abstained": false,
+      "seconds": 0.799,
+      "evidence": [
+        {
+          "text": "10",
+          "score": 0.9997739791870117,
+          "box": [
+            [
+              43.0,
+              56.0
+            ],
+            [
+              88.0,
+              56.0
+            ],
+            [
+              88.0,
+              96.0
+            ],
+            [
+              43.0,
+              96.0
+            ]
+          ],
+          "engine": "rapidocr-onnxruntime",
+          "engine_version": "1.4.4"
+        }
+      ]
+    },
+    {
+      "id": "rotated_total",
+      "expected": "TOTAL 27.5$",
+      "actual": [
+        "27.5",
+        "TOTAL2"
+      ],
+      "exact_match": false,
+      "abstained": false,
+      "seconds": 1.135,
+      "evidence": [
+        {
+          "text": "27.5",
+          "score": 0.9998153895139694,
+          "box": [
+            [
+              62.0,
+              449.0
+            ],
+            [
+              153.0,
+              449.0
+            ],
+            [
+              153.0,
+              616.0
+            ],
+            [
+              62.0,
+              616.0
+            ]
+          ],
+          "engine": "rapidocr-onnxruntime",
+          "engine_version": "1.4.4"
+        },
+        {
+          "text": "TOTAL2",
+          "score": 0.995355616013209,
+          "box": [
+            [
+              60.0,
+              583.0
+            ],
+            [
+              158.0,
+              584.0
+            ],
+            [
+              156.0,
+              926.0
+            ],
+            [
+              58.0,
+              925.0
+            ]
+          ],
+          "engine": "rapidocr-onnxruntime",
+          "engine_version": "1.4.4"
+        }
+      ]
+    },
+    {
+      "id": "blurred_digits",
+      "expected": "10",
+      "actual": [
+        "10"
+      ],
+      "exact_match": true,
+      "abstained": false,
+      "seconds": 0.746,
+      "evidence": [
+        {
+          "text": "10",
+          "score": 0.9998356103897095,
+          "box": [
+            [
+              40.0,
+              62.0
+            ],
+            [
+              155.0,
+              62.0
+            ],
+            [
+              155.0,
+              150.0
+            ],
+            [
+              40.0,
+              150.0
+            ]
+          ],
+          "engine": "rapidocr-onnxruntime",
+          "engine_version": "1.4.4"
+        }
+      ]
+    },
+    {
+      "id": "blank",
+      "expected": "",
+      "actual": [],
+      "exact_match": true,
+      "abstained": false,
+      "seconds": 0.761,
+      "evidence": []
+    }
+  ]
+}

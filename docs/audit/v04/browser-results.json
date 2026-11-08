@@ -1,0 +1,17 @@
+{
+  "passed": true,
+  "date": "2026-10-24",
+  "cameraSource": "deterministic canvas stream; real WebRTC transport",
+  "checks": [
+    "no capture before consent",
+    "denial never opens camera",
+    "phone WebRTC stream",
+    "protected dashboard video",
+    "retained frames",
+    "question and sourced answer",
+    "mobile layout",
+    "deletion propagates to dashboard",
+    "camera failure stops the connection"
+  ],
+  "pageErrors": []
+}

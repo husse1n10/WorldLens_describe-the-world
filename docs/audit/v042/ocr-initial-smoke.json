@@ -1,0 +1,41 @@
+{
+  "scope": "Generated high-contrast test text; real RapidOCR 1.2.3, no vision or translation model. Not original report images.",
+  "cases": [
+    {
+      "expected": "10",
+      "actual": [
+        "10"
+      ],
+      "scores": [
+        0.6661371986071268
+      ],
+      "exact_match": true
+    },
+    {
+      "expected": "TOTAL 27.5$",
+      "actual": [
+        "TOTAL 2",
+        "27.5$"
+      ],
+      "scores": [
+        0.8106502369046211,
+        0.8314056595166525
+      ],
+      "exact_match": false
+    },
+    {
+      "expected": "EXIT 204",
+      "actual": [
+        "EXIT 2",
+        "204"
+      ],
+      "scores": [
+        0.8015883905547005,
+        0.7497306019067764
+      ],
+      "exact_match": false
+    }
+  ],
+  "exact_matches": 1,
+  "case_count": 3
+}

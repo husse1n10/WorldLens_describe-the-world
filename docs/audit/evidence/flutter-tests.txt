@@ -1,0 +1,22 @@
+00:00 +0: loading /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/preview_test.dart
+00:00 +0: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/preview_test.dart: render main app screens for visual review
+00:00 +0 ~1: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/store_test.dart: newest history query wins out of order
+00:00 +1 ~1: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/store_test.dart: changing backend discards old history
+00:00 +2 ~1: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/store_test.dart: late answer cannot attach to another image
+00:00 +3 ~1: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/store_test.dart: overlapping captures send only one image
+00:00 +4 ~1: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/store_test.dart: failed analysis retains previous success
+00:00 +5 ~1: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/store_test.dart: demo never uploads camera
+00:00 +6 ~1: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/store_test.dart: repeated save produces one mutation
+00:00 +7 ~1: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/store_test.dart: disposed store ignores late error
+00:00 +8 ~1: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/accessibility_test.dart: labelled targets and contrast on main screens
+00:00 +9 ~1: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/accessibility_test.dart: labelled targets and contrast on main screens
+00:00 +10 ~1: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/accessibility_test.dart: labelled targets and contrast on main screens
+00:01 +11 ~1: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/accessibility_test.dart: labelled targets and contrast on main screens
+00:01 +12 ~1: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/accessibility_test.dart: labelled targets and contrast on main screens
+00:02 +13 ~1: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/accessibility_test.dart: labelled targets and contrast on main screens
+00:02 +14 ~1: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/widget_test.dart: demo is labelled and camera starts paused
+00:02 +15 ~1: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/widget_test.dart: demo is labelled and camera starts paused
+00:03 +16 ~1: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/accessibility_test.dart: populated dashboard at Size(844.0, 390.0) and 200 percent text
+00:03 +17 ~1: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/widget_test.dart: example answer stays attributed to its synthetic image
+00:03 +18 ~1: /workspace/scratch/db25dee33b7d/ai_describes_world/mobile/test/widget_test.dart: all main screens support 200 percent text at phone width
+00:04 +19 ~1: All tests passed!

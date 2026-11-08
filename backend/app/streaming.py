@@ -1,0 +1,273 @@
+"""LAN WebRTC media, with bounded raw/processed buffers and privacy-first fan-out."""
+
+import asyncio
+import contextlib
+import io
+import time
+from fractions import Fraction
+from uuid import uuid4
+
+from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription, VideoStreamTrack
+from aiortc.mediastreams import MediaStreamError
+from av import VideoFrame
+from fastapi import HTTPException
+from PIL import Image
+
+from .consent import check_allowed
+from .models import utcnow
+from .privacy import FrameSelector
+from .repository import enqueue
+
+
+class ProcessedTrack(VideoStreamTrack):
+    def __init__(self):
+        super().__init__()
+        self.frames = asyncio.Queue(maxsize=1)
+
+    def publish(self, frame):
+        if self.readyState != "live":
+            return
+        if self.frames.full():
+            self.frames.get_nowait()
+        self.frames.put_nowait(frame)
+
+    async def recv(self):
+        frame = await self.frames.get()
+        if frame is None:
+            raise MediaStreamError
+        return frame
+
+    def stop(self):
+        super().stop()
+        if self.frames.full():
+            self.frames.get_nowait()
+        self.frames.put_nowait(None)
+
+
+class StreamSession:
+    def __init__(self, hub, session_id, options):
+        self.hub, self.id, self.options = hub, session_id, options
+        self.raw = None
+        self.changed = asyncio.Event()
+        self.closed = False
+        self.tasks = set()
+        self.viewers = set()
+        self.selector = FrameSelector()
+        self.last_sample = 0.0
+        self.frames = self.selected = self.sequence = 0
+        self.message = "Waiting for camera video."
+
+    def attach(self, track):
+        for coro in (self.receive(track), self.process()):
+            task = asyncio.create_task(coro)
+            self.tasks.add(task)
+            task.add_done_callback(self.tasks.discard)
+
+    async def receive(self, track):
+        try:
+            while not self.closed:
+                # Continuously drain the decoder: one replaceable raw frame, not an AI backlog.
+                self.raw = await asyncio.wait_for(track.recv(), timeout=20)
+                self.changed.set()
+        except (MediaStreamError, TimeoutError):
+            self.message = "Camera disconnected."
+            asyncio.create_task(self.hub.stop(self.id))
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            self.message = "Video reception failed."
+            asyncio.create_task(self.hub.stop(self.id))
+
+    def protect(self, frame):
+        image = frame.to_image()
+        image.thumbnail((960, 720))
+        output = io.BytesIO()
+        image.save(output, "JPEG", quality=85)
+        return self.hub.redactor.apply(output.getvalue())
+
+    async def process(self):
+        while not self.closed:
+            await self.changed.wait()
+            self.changed.clear()
+            source, self.raw = self.raw, None
+            if source is None:
+                continue
+            try:
+                await asyncio.to_thread(
+                    check_allowed,
+                    self.hub.factory,
+                    self.id,
+                    capture=True,
+                    cloud=self.hub.settings.ai_mode in ("hf_space", "remote"),
+                )
+                captured = utcnow()
+                protected = await asyncio.to_thread(self.protect, source)
+                if self.closed:
+                    return
+                self.frames += 1
+                with Image.open(io.BytesIO(protected.jpeg)) as image:
+                    frame = VideoFrame.from_image(image.convert("RGB"))
+                frame.pts = int(time.monotonic() * 90000)
+                frame.time_base = Fraction(1, 90000)
+                for viewer in self.viewers:
+                    viewer.publish(frame)
+                if time.monotonic() - self.last_sample < self.hub.settings.sample_interval_seconds:
+                    continue
+                self.last_sample = time.monotonic()
+                previous = self.selector.previous
+                previous_time = self.selector.last_accepted
+                accepted, self.message = await asyncio.to_thread(self.selector.accept, protected.jpeg)
+                if not accepted:
+                    continue
+                try:
+                    self.sequence += 1
+                    await asyncio.to_thread(
+                        enqueue,
+                        self.hub.factory,
+                        self.hub.settings,
+                        self.id,
+                        uuid4(),
+                        self.sequence,
+                        captured,
+                        protected,
+                        self.options,
+                    )
+                    self.selected += 1
+                except HTTPException as exc:
+                    self.selector.previous = previous
+                    self.selector.last_accepted = previous_time
+                    if exc.status_code not in (409, 429):
+                        raise
+                    self.message = "AI is busy; keeping the live stream current."
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                self.message = "Capture stopped: privacy, permission or video processing failed."
+                asyncio.create_task(self.hub.stop(self.id))
+                return
+
+    async def close(self):
+        self.closed = True
+        self.raw = None
+        self.selector.previous = None
+        for viewer in self.viewers:
+            viewer.stop()
+        self.viewers.clear()
+        tasks = list(self.tasks)
+        for task in tasks:
+            task.cancel()
+        for task in tasks:
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+
+class StreamHub:
+    def __init__(self, factory, settings, redactor):
+        self.factory, self.settings, self.redactor = factory, settings, redactor
+        self.sessions = {}
+        self.peers = {}
+        self.last_status = {}
+
+    async def offer(self, identifier, body):
+        identifier = str(identifier)
+        await asyncio.to_thread(
+            check_allowed,
+            self.factory,
+            identifier,
+            capture=True,
+            cloud=self.settings.ai_mode in ("hf_space", "remote"),
+        )
+        if body.role == "publisher":
+            if identifier in self.sessions:
+                raise HTTPException(409, "This session already has a camera stream.")
+            if len(self.sessions) >= 2:
+                raise HTTPException(429, "At most two camera sessions are supported on this laptop.")
+            bus = StreamSession(self, identifier, body.options)
+            self.sessions[identifier] = bus
+        else:
+            bus = self.sessions.get(identifier)
+            if not bus or bus.closed:
+                raise HTTPException(409, "Start the phone camera stream first.")
+            if len(bus.viewers) >= 3:
+                raise HTTPException(429, "The viewer limit is reached.")
+        pc = RTCPeerConnection(RTCConfiguration(iceServers=[]))
+        self.peers[pc] = (identifier, body.role)
+        output = None
+        if body.role == "viewer":
+            output = ProcessedTrack()
+            bus.viewers.add(output)
+            pc.addTrack(output)
+
+        @pc.on("track")
+        def on_track(track):
+            if body.role == "publisher" and track.kind == "video":
+                bus.attach(track)
+            else:
+                track.stop()
+
+        @pc.on("connectionstatechange")
+        async def state_changed():
+            if pc.connectionState in ("failed", "closed", "disconnected") and pc in self.peers:
+                self.peers.pop(pc, None)
+                if output:
+                    bus.viewers.discard(output)
+                    output.stop()
+                if body.role == "publisher":
+                    await self.stop(identifier)
+                await pc.close()
+
+        try:
+            await pc.setRemoteDescription(RTCSessionDescription(sdp=body.sdp, type=body.type))
+            if body.role == "publisher":
+                videos = [t for t in pc.getTransceivers() if t.kind == "video"]
+                if len(videos) != 1:
+                    raise ValueError("Offer exactly one video track")
+            await pc.setLocalDescription(await pc.createAnswer())
+            await asyncio.to_thread(check_allowed, self.factory, identifier, capture=True)
+            return {"sdp": pc.localDescription.sdp, "type": pc.localDescription.type}
+        except Exception as exc:
+            self.peers.pop(pc, None)
+            if output:
+                output.stop()
+                bus.viewers.discard(output)
+            await pc.close()
+            if body.role == "publisher":
+                await self.stop(identifier)
+            if isinstance(exc, HTTPException):
+                raise
+            raise HTTPException(
+                422, "WebRTC negotiation failed. Check the browser, network and offer."
+            ) from exc
+
+    async def stop(self, identifier):
+        identifier = str(identifier)
+        bus = self.sessions.pop(identifier, None)
+        if bus:
+            self.last_status[identifier] = {
+                "streaming": False,
+                "processed_frames": bus.frames,
+                "selected_frames": bus.selected,
+                "message": bus.message,
+            }
+            if len(self.last_status) > 50:
+                self.last_status.pop(next(iter(self.last_status)))
+            await bus.close()
+        peers = [pc for pc, (sid, _) in self.peers.items() if sid == identifier]
+        for pc in peers:
+            self.peers.pop(pc, None)
+            await pc.close()
+
+    def status(self, identifier):
+        bus = self.sessions.get(str(identifier))
+        if not bus and str(identifier) in self.last_status:
+            return self.last_status[str(identifier)]
+        return {
+            "streaming": bool(bus and not bus.closed),
+            "processed_frames": bus.frames if bus else 0,
+            "selected_frames": bus.selected if bus else 0,
+            "message": bus.message if bus else "Stream stopped.",
+        }
+
+    async def close(self):
+        for identifier in list(self.sessions):
+            await self.stop(identifier)

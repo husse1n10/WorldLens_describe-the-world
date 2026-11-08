@@ -1,0 +1,12 @@
+{
+  "mp4": {
+    "encoded_bytes": 16712,
+    "decoded_seconds": 2.39,
+    "transcript": "What did the exit sign say?"
+  },
+  "webm": {
+    "encoded_bytes": 22496,
+    "decoded_seconds": 2.38,
+    "transcript": "What did the exit signs say?"
+  }
+}

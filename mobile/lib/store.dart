@@ -1,0 +1,529 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:uuid/uuid.dart';
+
+import 'models.dart';
+import 'api.dart';
+import 'strings.dart';
+
+class AppStore extends ChangeNotifier {
+  AppStore({WorldApi Function(AppSettings)? apiFactory})
+    : _apiFactory = apiFactory ?? ((value) => WorldApi(value));
+  final WorldApi Function(AppSettings) _apiFactory;
+  int _generation = 0, _historyGeneration = 0, _selectionGeneration = 0;
+  final Set<String> _mutating = {};
+  bool _current(int ticket) => _alive && ticket == _generation;
+  AppSettings settings = const AppSettings();
+  final CaptureGate gate = CaptureGate();
+  WorldApi? _api;
+  String? _session;
+  bool consented = false;
+  bool streaming = false;
+  bool _pollingMemory = false;
+  String? get sessionId => _session;
+  Future<void> grantSession() async {
+    if (settings.demo || !connected) {
+      throw ApiException('Connect the backend first.');
+    }
+    final ticket = _generation;
+    final client = api;
+    final identifier = await client.session();
+    if (!_current(ticket)) {
+      await client.revokeSession(identifier);
+      return;
+    }
+    _session = identifier;
+    await client.consent(
+      identifier,
+      true,
+      capabilities['cloud_processing'] == true,
+    );
+    if (!_current(ticket)) {
+      await client.revokeSession(identifier);
+      return;
+    }
+    consented = true;
+    latest = selected = null;
+    answer = null;
+    _notify();
+  }
+
+  Future<void> stopSession() async {
+    streaming = false;
+    if (_session != null && consented) await api.stopSession(_session!);
+    _notify();
+  }
+
+  void clearPrivateMemory() {
+    ++_generation;
+    ++_selectionGeneration;
+    ++_historyGeneration;
+    gate.reset();
+    consented = false;
+    streaming = false;
+    asking = false;
+    latest = selected = null;
+    answer = null;
+    history = [];
+    _notify();
+  }
+
+  Future<void> revokeSession() async {
+    final identifier = _session;
+    clearPrivateMemory();
+    if (identifier == null) return;
+    try {
+      final result = await api.revokeSession(identifier);
+      if ((result['files_pending_cleanup'] as int? ?? 0) > 0) {
+        throw ApiException(
+          'Permission revoked. Some files await deletion; retry this action.',
+        );
+      }
+      notice = 'Session frames and answers deleted.';
+    } catch (e) {
+      error = 'Camera stopped. Deletion is not confirmed: ${friendly(e)}';
+    }
+    _notify();
+  }
+
+  void useRecentMemory() {
+    selected = null;
+    answer = null;
+    _notify();
+  }
+
+  Future<void> pollMemory() async {
+    if (!consented || _session == null || _pollingMemory) return;
+    _pollingMemory = true;
+    final ticket = _generation;
+    try {
+      final status = await api.sessionInfo(_session!);
+      if (!_current(ticket)) return;
+      if (status['consent'] != 'allowed') {
+        clearPrivateMemory();
+        return;
+      }
+      streaming = status['streaming'] == true;
+      final items = await api.recent(_session!);
+      if (!_current(ticket)) return;
+      final completed = items.where((a) => a.status == 'completed');
+      if (completed.isNotEmpty && completed.first.id != latest?.id) {
+        final item = completed.first;
+        item.image = await api.image(item.id);
+        if (!_current(ticket)) return;
+        latest = item;
+        phase = 'Result ready';
+      } else if (completed.isEmpty) {
+        latest = null;
+      }
+      if (selected != null && !items.any((a) => a.id == selected!.id)) {
+        selected = null;
+        answer = null;
+      }
+      notice = status['message'] as String?;
+    } catch (e) {
+      if (_current(ticket)) error = friendly(e);
+    } finally {
+      _pollingMemory = false;
+      _notify();
+    }
+  }
+
+  int _sequence = 0;
+  bool _alive = true;
+  bool connecting = false, asking = false, historyLoading = false;
+  bool connectionIssue = false, _checkingConnection = false;
+  String? notice;
+  DateTime? lastContactAt;
+  Words get words => Words(settings.language);
+  String phase = 'Ready';
+  String? error;
+  Analysis? latest, selected;
+  Answer? answer;
+  Json capabilities = {};
+  List<Analysis> history = [];
+  bool get busy => gate.busy;
+  bool get connected => _session != null;
+  bool get voiceInput =>
+      connected && consented && capabilities['voice_input'] == true;
+  bool get voiceOutput => connected && capabilities['voice_output'] == true;
+  WorldApi get api =>
+      _api ?? (throw ApiException('Connect your backend in Settings first.'));
+  void _notify() {
+    if (_alive) notifyListeners();
+  }
+
+  Future<void> load() async {
+    final prefs = await SharedPreferences.getInstance();
+    String token = '';
+    try {
+      token = await const FlutterSecureStorage().read(key: 'app_token') ?? '';
+    } catch (_) {
+      error = 'The stored token could not be read. Enter it again in Settings.';
+    }
+    final interval = prefs.getInt('interval') ?? 60;
+    settings = AppSettings(
+      demo: prefs.getBool('demo') ?? true,
+      baseUrl: prefs.getString('base_url') ?? '',
+      token: token,
+      intervalSeconds: [30, 60, 120].contains(interval) ? interval : 60,
+      autoSpeak: prefs.getBool('auto_speak') ?? true,
+      language: ['en', 'fr'].contains(prefs.getString('language'))
+          ? prefs.getString('language')!
+          : 'en',
+      briefSpeech: prefs.getBool('brief_speech') ?? true,
+      vibrate: prefs.getBool('vibrate') ?? false,
+      alertCooldownSeconds:
+          [30, 60, 120].contains(prefs.getInt('alert_cooldown'))
+          ? prefs.getInt('alert_cooldown')!
+          : 120,
+      trafficSignals: prefs.getBool('traffic_signals') ?? false,
+    );
+    _notify();
+  }
+
+  Future<void> configure(AppSettings value) async {
+    if (busy || asking || connecting || streaming) {
+      throw ApiException('Wait for the current request to finish.');
+    }
+    final prefs = await SharedPreferences.getInstance();
+    await const FlutterSecureStorage().write(
+      key: 'app_token',
+      value: value.token,
+    );
+    await prefs.setBool('demo', value.demo);
+    await prefs.setString('base_url', value.baseUrl);
+    await prefs.setInt('interval', value.intervalSeconds);
+    await prefs.setBool('auto_speak', value.autoSpeak);
+    await prefs.setString('language', value.language);
+    await prefs.setBool('brief_speech', value.briefSpeech);
+    await prefs.setBool('vibrate', value.vibrate);
+    await prefs.setInt('alert_cooldown', value.alertCooldownSeconds);
+    await prefs.setBool('traffic_signals', value.trafficSignals);
+    ++_generation;
+    _api?.close();
+    _api = null;
+    _session = null;
+    consented = false;
+    streaming = false;
+    historyLoading = false;
+    ++_historyGeneration;
+    ++_selectionGeneration;
+    gate.reset();
+    latest = selected = null;
+    answer = null;
+    history = [];
+    capabilities = {};
+    connectionIssue = false;
+    notice = null;
+    settings = value;
+    error = null;
+    _notify();
+    if (!value.demo) await connect();
+  }
+
+  Future<void> connect() async {
+    if (settings.demo || connecting || busy || asking) return;
+    if (settings.baseUrl.isEmpty || settings.token.isEmpty) {
+      error = 'Enter your backend URL and app token in Settings.';
+      _notify();
+      return;
+    }
+    final ticket = ++_generation;
+    connecting = true;
+    _session = null;
+    consented = false;
+    streaming = false;
+    historyLoading = false;
+    error = null;
+    _notify();
+    try {
+      _api?.close();
+      final client = _apiFactory(settings);
+      _api = client;
+      final status = await client.status();
+      if (!_current(ticket)) return;
+      if ((status['schema_version'] as int? ?? 0) < 4) {
+        throw ApiException(
+          'Update the backend to v0.4 and run scripts/init_db.py.',
+        );
+      }
+      final session = await client.session();
+      if (!_current(ticket)) return;
+      capabilities = status;
+      _session = session;
+      lastContactAt = DateTime.now();
+      connectionIssue = false;
+    } catch (e) {
+      if (_current(ticket)) {
+        _session = null;
+        consented = false;
+        streaming = false;
+        capabilities = {};
+        error = friendly(e);
+      }
+    } finally {
+      if (_current(ticket)) {
+        connecting = false;
+        _notify();
+      }
+    }
+  }
+
+  void loadExample() {
+    latest = selected = Analysis.example();
+    answer = null;
+    error = null;
+    _notify();
+  }
+
+  Future<void> analyze(
+    Future<Uint8List> Function() capture, {
+    ScanRequest scan = const ScanRequest(),
+  }) async {
+    if (settings.demo || !connected || !consented) {
+      error = 'Connect your backend to analyze the camera. Demo mode only displays examples.';
+      _notify();
+      return;
+    }
+    final ticket = gate.begin();
+    if (ticket == null) return;
+    error = null;
+    phase = 'Capturing';
+    _notify();
+    try {
+      if (scan.mode == ScanMode.find &&
+          (scan.target.trim().isEmpty || scan.target.trim().length > 80)) {
+        throw ApiException(words.get('targetRequired'));
+      }
+      final capturedAt = DateTime.now();
+      final bytes = await capture();
+      if (!gate.isCurrent(ticket)) return;
+      phase = 'Uploading';
+      _notify();
+      var job = await api.upload(
+        bytes,
+        sessionId: _session!,
+        requestId: const Uuid().v4(),
+        sequence: ++_sequence,
+        capturedAt: capturedAt,
+        scan: scan,
+      );
+      final deadline = DateTime.now().add(const Duration(minutes: 4));
+      while (job.status == 'queued' || job.status == 'running') {
+        if (!gate.isCurrent(ticket)) return;
+        phase = job.status == 'queued'
+            ? 'Waiting for AI'
+            : 'Analyzing captured image';
+        _notify();
+        if (DateTime.now().isAfter(deadline)) {
+          throw ApiException(
+            'Analysis is taking too long. The last successful result remains visible.',
+          );
+        }
+        await Future<void>.delayed(const Duration(seconds: 2));
+        if (!gate.isCurrent(ticket)) return;
+        job = await api.analysis(job.id);
+      }
+      if (job.status != 'completed') {
+        throw ApiException(job.json['error'] as String? ?? 'Analysis failed.');
+      }
+      if (!gate.isCurrent(ticket)) return;
+      try {
+        job.image = await api.image(job.id);
+      } catch (_) {
+        job.image = null; // Never show a raw fallback after privacy processing.
+      }
+      if (!gate.isCurrent(ticket)) return;
+      latest = selected = job;
+      answer = null;
+      phase = 'Result ready';
+      lastContactAt = DateTime.now();
+      connectionIssue = false;
+      notice = words.get('resultReady');
+    } catch (e) {
+      if (gate.isCurrent(ticket)) error = friendly(e);
+    } finally {
+      gate.finish(ticket);
+      _notify();
+    }
+  }
+
+  void announce(String key) {
+    notice = words.get(key);
+    _notify();
+  }
+
+  void announceText(String value) {
+    notice = value;
+    _notify();
+  }
+
+  Future<void> checkConnection() async {
+    if (!connected || settings.demo || connecting || _checkingConnection) {
+      return;
+    }
+    _checkingConnection = true;
+    final ticket = _generation;
+    try {
+      await api.status();
+      await pollMemory();
+      if (!_current(ticket)) return;
+      if (connectionIssue) notice = words.get('restored');
+      connectionIssue = false;
+      lastContactAt = DateTime.now();
+    } catch (_) {
+      if (!_current(ticket)) return;
+      if (!connectionIssue) notice = words.get('connectionLost');
+      connectionIssue = true;
+    } finally {
+      _checkingConnection = false;
+      if (_current(ticket)) _notify();
+    }
+  }
+
+  Future<void> toggleSaved(Analysis item) async {
+    if (item.isExample || !_mutating.add(item.id)) return;
+    final ticket = _generation;
+    final client = api;
+    try {
+      final updated = await client.save(item.id, !item.saved);
+      if (!_current(ticket)) return;
+      updated.image = item.image;
+      if (latest?.id == item.id) latest = updated;
+      if (selected?.id == item.id) selected = updated;
+      await loadHistory();
+    } catch (e) {
+      if (_current(ticket)) error = friendly(e);
+    } finally {
+      _mutating.remove(item.id);
+      _notify();
+    }
+  }
+
+  Future<void> loadHistory([String query = '']) async {
+    if (!connected) return;
+    final ticket = _generation, search = ++_historyGeneration;
+    final client = api;
+    historyLoading = true;
+    error = null;
+    _notify();
+    try {
+      final items = await client.history(query);
+      if (_current(ticket) && search == _historyGeneration) history = items;
+    } catch (e) {
+      if (_current(ticket) && search == _historyGeneration) error = friendly(e);
+    } finally {
+      if (_current(ticket) && search == _historyGeneration) {
+        historyLoading = false;
+        _notify();
+      }
+    }
+  }
+
+  Future<void> select(Analysis item) async {
+    final ticket = _generation, selection = ++_selectionGeneration;
+    selected = item;
+    answer = null;
+    error = null;
+    _notify();
+    if (item.image == null && !item.isExample) {
+      try {
+        final bytes = await api.image(item.id);
+        if (_current(ticket) && selection == _selectionGeneration) {
+          item.image = bytes;
+        }
+      } catch (e) {
+        if (_current(ticket) && selection == _selectionGeneration) {
+          error = friendly(e);
+        }
+      }
+      _notify();
+    }
+  }
+
+  Future<bool> delete(Analysis item) async {
+    if (!_mutating.add(item.id)) return false;
+    final ticket = _generation;
+    final client = api;
+    try {
+      await client.delete(item.id);
+      if (!_current(ticket)) return false;
+      if (selected?.id == item.id) {
+        selected = null;
+        answer = null;
+      }
+      if (latest?.id == item.id) latest = null;
+      await loadHistory();
+      _notify();
+      return true;
+    } catch (e) {
+      if (_current(ticket)) error = friendly(e);
+      _notify();
+      return false;
+    } finally {
+      _mutating.remove(item.id);
+    }
+  }
+
+  Future<void> ask(String question) async {
+    final source = selected;
+    if ((source == null && !consented) || question.trim().isEmpty || asking) {
+      return;
+    }
+    final ticket = _generation;
+    asking = true;
+    answer = null;
+    error = null;
+    _notify();
+    try {
+      if (source?.isExample == true) {
+        answer = Answer({
+          'id': 'demo',
+          'analysis_id': source!.id,
+          'question': question,
+          'answer': 'Example only: the illustrated sign says “Staff only”. No AI inspected your surroundings. Connect a backend for answers about a captured image.',
+        });
+      } else {
+        final value = source == null
+            ? await api.askMemory(_session!, question.trim())
+            : await api.ask(source.id, question.trim());
+        if (_current(ticket) && selected?.id == source?.id) answer = value;
+      }
+    } catch (e) {
+      if (_current(ticket) && selected?.id == source?.id) error = friendly(e);
+    } finally {
+      if (_current(ticket)) {
+        asking = false;
+        _notify();
+      }
+    }
+  }
+
+  void report(Object e) {
+    error = friendly(e);
+    _notify();
+  }
+
+  void clearError() {
+    error = null;
+    _notify();
+  }
+
+  static String friendly(Object e) => e is ApiException
+      ? e.message
+      : e is TimeoutException
+      ? 'Connection timed out. Check your backend and network.'
+      : 'The request could not finish. Check your connection and try again.';
+  @override
+  void dispose() {
+    _alive = false;
+    ++_generation;
+    gate.reset();
+    _api?.close();
+    super.dispose();
+  }
+}

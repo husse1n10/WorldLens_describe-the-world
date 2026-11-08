@@ -1,0 +1,98 @@
+{
+  "offline": true,
+  "input": "synthetic EXIT B sign and computer-generated speech",
+  "checks": {
+    "ocr": {
+      "seconds": 2.86,
+      "result": [
+        "EXIT B"
+      ]
+    },
+    "describe_cold": {
+      "seconds": 44.65,
+      "result": {
+        "description": "Possible observation: A white square with rounded corners.",
+        "objects": [],
+        "readable_text": [
+          "EXIT B"
+        ],
+        "signs": [],
+        "limitations": [
+          "AI may be mistaken. Faces are covered. No route safety, distance or identity is inferred."
+        ],
+        "findings": [],
+        "image_quality": {
+          "issues": []
+        },
+        "find_result": {
+          "status": "not_requested",
+          "detail": "",
+          "positions": []
+        }
+      }
+    },
+    "describe_warm": {
+      "seconds": 5.08,
+      "result": {
+        "description": "Possible observation: A white square with rounded corners.",
+        "objects": [],
+        "readable_text": [
+          "EXIT B"
+        ],
+        "signs": [],
+        "limitations": [
+          "AI may be mistaken. Faces are covered. No route safety, distance or identity is inferred."
+        ],
+        "findings": [],
+        "image_quality": {
+          "issues": []
+        },
+        "find_result": {
+          "status": "not_requested",
+          "detail": "",
+          "positions": []
+        }
+      }
+    },
+    "read_question": {
+      "seconds": 0.34,
+      "result": "Detected text (may contain OCR errors): “EXIT B”"
+    },
+    "transcription": {
+      "seconds": 3.27,
+      "result": "What did the exit sign say?"
+    },
+    "french_ocr_answer": {
+      "seconds": 40.0,
+      "result": "Texte détecté (peut contenir des erreurs OCR): “EXIT B”"
+    },
+    "french_read_scene": {
+      "seconds": 2.49,
+      "result": {
+        "description": "Le texte visible est listé ci-dessous.",
+        "objects": [],
+        "readable_text": [
+          "EXIT B"
+        ],
+        "signs": [],
+        "limitations": [
+          "L'IA peut se tromper. Les visages sont couverts. Aucune sécurité de route, distance ou identité n'est déduite."
+        ],
+        "findings": [],
+        "image_quality": {
+          "issues": []
+        },
+        "find_result": {
+          "status": "not_requested",
+          "detail": "",
+          "positions": []
+        }
+      }
+    },
+    "french_to_english": {
+      "seconds": 0.22,
+      "result": "What does the exit sign say?"
+    }
+  },
+  "passed": true
+}

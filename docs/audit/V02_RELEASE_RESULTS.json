@@ -1,0 +1,102 @@
+{
+  "release": "0.2.0+2",
+  "tested_at_utc": "2026-10-03",
+  "packaged_at_utc": "2026-10-04T04:54:43.937367+00:00",
+  "environment": {
+    "os": "Linux",
+    "flutter": "3.47.6",
+    "flutter_revision": "5fc346839b",
+    "dart": "3.13.5",
+    "python_primary": "3.12.14",
+    "python_compatibility": "3.13.15",
+    "mysql": "8.4.11"
+  },
+  "tests": {
+    "backend_primary": {
+      "passed": 66,
+      "failed": 0,
+      "skipped": 0,
+      "warnings": 1,
+      "evidence": "evidence/backend-tests.xml"
+    },
+    "backend_python313": {
+      "passed": 66,
+      "failed": 0,
+      "skipped": 0,
+      "warnings": 1,
+      "evidence": "ADDITIONAL_CHECKS.md"
+    },
+    "flutter_normal": {
+      "passed": 19,
+      "failed": 0,
+      "skipped": 1,
+      "evidence": "evidence/flutter-tests.txt"
+    },
+    "flutter_preview": {
+      "passed": 1,
+      "failed": 0,
+      "evidence": "ADDITIONAL_CHECKS.md"
+    },
+    "unique_passing_test_cases": 86
+  },
+  "backend_statement_coverage": {
+    "percent": 92.4198250728863,
+    "covered": 634,
+    "total": 686,
+    "missed": 52,
+    "evidence": "evidence/backend-coverage.json"
+  },
+  "static_checks": {
+    "ruff": "passed",
+    "flutter_analyze": "passed",
+    "bandit_findings": 0
+  },
+  "advisory_scans": {
+    "python_final": {
+      "packages": 60,
+      "known_advisory_hits": 0,
+      "evidence": "ADDITIONAL_CHECKS.md"
+    },
+    "python_checkpoint": {
+      "packages": 59,
+      "known_advisory_hits": 0,
+      "evidence": "evidence/python-dependencies-final.json"
+    },
+    "dart": {
+      "packages": 96,
+      "known_advisory_hits": 0,
+      "evidence": "ADDITIONAL_CHECKS.md"
+    },
+    "scope": "Point-in-time advisory checks; native Android/iOS dependency graph and remote services not fully audited."
+  },
+  "android_build": {
+    "status": "failed_dependency_resolution",
+    "apk_included": false,
+    "reason": "Gradle Kotlin DSL plugin 6.4.2 could not be resolved by Gradle.",
+    "evidence": "ADDITIONAL_CHECKS.md"
+  },
+  "not_verified": [
+    "Windows execution",
+    "physical Android device",
+    "iOS build",
+    "live VLM/STT/TTS endpoints",
+    "real recognition accuracy",
+    "TalkBack/VoiceOver on physical phone",
+    "battery and long-running behavior",
+    "production deployment"
+  ],
+  "completion_estimate": {
+    "percent": 65,
+    "basis": "Weighted provisional scope in docs/PROJECT_STATUS.md; not accuracy or professor rubric."
+  },
+  "audit_logging": {
+    "format": "JSON Lines",
+    "path": "backend/logs/audit.jsonl",
+    "max_bytes_per_file": 1000000,
+    "backup_count": 5,
+    "contains_user_content": false,
+    "tamper_evident": false
+  },
+  "evidence_preservation": "Core test reports are original saved outputs. Later results are recorded from actual tool outputs in ADDITIONAL_CHECKS.md; their raw files were lost in automatic workspace cleanup.",
+  "source_recovery": "Verified saved checkpoint; no application code changed after recovery."
+}

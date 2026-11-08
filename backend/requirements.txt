@@ -1,0 +1,13 @@
+fastapi==0.159.1
+uvicorn==0.54.0
+SQLAlchemy==2.1.6
+mysql-connector-python==9.7.0
+pydantic-settings==2.16.1
+httpx[socks]==0.28.1
+Pillow==11.2.1
+python-multipart==0.0.32
+aiortc==1.15.0
+opencv-python==5.0.0.93
+numpy==2.2.5
+cryptography>=44,<50
+

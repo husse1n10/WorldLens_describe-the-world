@@ -1,0 +1,32 @@
+{
+  "release": "0.8.0",
+  "date": "2026-11-07",
+  "backend": {
+    "passed": 234,
+    "failed": 1,
+    "skipped": 0,
+    "failure": "WebRTC test blocked by libc.getifaddrs PermissionError in this environment"
+  },
+  "browser_controllers": {
+    "passed": 46,
+    "failed": 0
+  },
+  "javascript_parsing": "passed",
+  "contract_export": "passed",
+  "dependency_check": {
+    "compatible_packages": 89
+  },
+  "whitespace_check": "passed with core.whitespace=cr-at-eol",
+  "arabic_model_evaluation": {
+    "images": 13,
+    "positive": 11,
+    "exact_arabic": 7,
+    "negative": 2,
+    "false_arabic": 0,
+    "languages": [
+      "en",
+      "fr"
+    ],
+    "scope": "Generated development images, not phone-camera accuracy"
+  }
+}

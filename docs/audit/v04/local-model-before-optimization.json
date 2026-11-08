@@ -1,0 +1,66 @@
+{
+  "offline": true,
+  "input": "synthetic EXIT B sign and computer-generated speech",
+  "checks": {
+    "ocr": {
+      "seconds": 20.71,
+      "result": [
+        "EXIT B"
+      ]
+    },
+    "describe_cold": {
+      "seconds": 116.2,
+      "result": {
+        "description": "Possible observation: Exit B.",
+        "objects": [],
+        "readable_text": [
+          "EXIT B"
+        ],
+        "signs": [],
+        "limitations": [
+          "AI may be mistaken. Faces are covered. No route safety, distance or identity is inferred."
+        ],
+        "findings": [],
+        "image_quality": {
+          "issues": []
+        },
+        "find_result": {
+          "status": "not_requested",
+          "detail": "",
+          "positions": []
+        }
+      }
+    },
+    "describe_warm": {
+      "seconds": 37.37,
+      "result": {
+        "description": "Possible observation: Exit B.",
+        "objects": [],
+        "readable_text": [
+          "EXIT B"
+        ],
+        "signs": [],
+        "limitations": [
+          "AI may be mistaken. Faces are covered. No route safety, distance or identity is inferred."
+        ],
+        "findings": [],
+        "image_quality": {
+          "issues": []
+        },
+        "find_result": {
+          "status": "not_requested",
+          "detail": "",
+          "positions": []
+        }
+      }
+    },
+    "read_question": {
+      "seconds": 0.34,
+      "result": "Detected text (may contain OCR errors): “EXIT B”"
+    },
+    "transcription": {
+      "seconds": 4.97,
+      "result": "What did the exit sign say?"
+    }
+  }
+}

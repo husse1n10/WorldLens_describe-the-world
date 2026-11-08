@@ -1,0 +1,17 @@
+usage: check_provider.py [-h] [--mode {describe,read,find}]
+                         [--language {en,ar,fr}] [--target TARGET]
+                         [--traffic-signals]
+                         image
+
+Opt-in smoke test: uploads ONE image to the configured remote model; may use
+credits.
+
+positional arguments:
+  image
+
+options:
+  -h, --help            show this help message and exit
+  --mode {describe,read,find}
+  --language {en,ar,fr}
+  --target TARGET
+  --traffic-signals

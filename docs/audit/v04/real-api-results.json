@@ -1,0 +1,22 @@
+{
+  "offline": true,
+  "synthetic_input": true,
+  "capture_seconds": 38.22,
+  "description": "Possible observation: A white square with rounded corners.",
+  "ocr": [
+    "EXIT B"
+  ],
+  "embedding_dimensions": 512,
+  "en": {
+    "seconds": 0.75,
+    "answer": "Detected text (may contain OCR errors): “EXIT B”",
+    "source_matches": true
+  },
+  "fr": {
+    "seconds": 6.28,
+    "answer": "Texte détecté (peut contenir des erreurs OCR): “EXIT B”",
+    "source_matches": true
+  },
+  "revocation_deleted_files_and_records": true,
+  "passed": true
+}

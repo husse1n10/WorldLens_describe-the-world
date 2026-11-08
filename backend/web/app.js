@@ -1,0 +1,599 @@
+/* Local, same-origin client. Access tokens and camera frames are never put in storage. */
+"use strict";
+const $ = id => document.getElementById(id);
+const state = {token: "", caps: null, session: null, allowed: false, selected: null,
+  pc: null, media: null, recorder: null, audio: null, generation: 0, busy: false,
+  polling: false, frames: new Map(), questions: new Map(), signature: "", questionSignature: "", answer: "",
+  view: "live", deleting: false, deletePending: false, recordRequest: false,
+  answerId: null, answerLanguage: "en", answerExpires: null, playback: 0, timer: null,
+  clock: null, speechExpires: null, candidates: [], selectedFrame: null, statusPolling: false};
+let requests = new AbortController();
+// Server time handles phone/laptop clock differences. Elapsed monotonic time
+// prevents a clock rollback extending retention; wall time covers device sleep.
+function retentionNow() {
+  const clock = state.clock;
+  return clock ? clock.server + Math.max(0, performance.now() - clock.monotonic, Date.now() - clock.wall) : Date.now();
+}
+function syncClock(value) {
+  const server = Date.parse(value);
+  if (!Number.isFinite(server)) return;
+  const current = state.clock ? retentionNow() : server;
+  state.clock = {server: Math.max(server, current), monotonic: performance.now(), wall: Date.now()};
+}
+function expired(value) { const at = Date.parse(value); return !Number.isFinite(at) || at <= retentionNow(); }
+function expireMemory() {
+  let framesChanged = false, questionsChanged = false;
+  for (const [id, record] of state.frames) if (expired(record.expiresAt)) {
+    if (record.url) URL.revokeObjectURL(record.url);
+    record.img.removeAttribute("src"); record.node.remove(); state.frames.delete(id); framesChanged = true;
+  }
+  for (const [id, record] of state.questions) if (expired(record.expiresAt)) {
+    record.node.remove(); state.questions.delete(id); questionsChanged = true;
+  }
+  if (framesChanged) {
+    state.signature = "";
+    $("memory-count").textContent = `${state.frames.size} ${state.frames.size === 1 ? "frame" : "frames"}`;
+    if (!state.frames.size) $("timeline").replaceChildren(emptyState("No unexpired frames", "Temporary frames expire automatically, including when the connection is lost."));
+  }
+  if (questionsChanged) {
+    state.questionSignature = ""; $("question-count").textContent = String(state.questions.size);
+    if (!state.questions.size) $("question-history").replaceChildren(emptyState("No unexpired questions", "Ask about your recent memory from the Live screen."));
+  }
+  if (state.speechExpires && expired(state.speechExpires)) {
+    state.playback++; state.speechExpires = null; window.speechSynthesis?.cancel();
+  }
+  if (state.answerId && expired(state.answerExpires)) clearAnswer("This answer has expired.");
+  if (state.selectedFrame && expired(state.selectedFrame.expires_at)) {
+    selectFrame(null); $("question-source").textContent = "Selected frame expired. Choose a new frame or search recent memory.";
+  }
+  const candidates = state.candidates.filter(frame => !expired(frame.expires_at));
+  if (candidates.length !== state.candidates.length) renderCandidates(candidates);
+  controls();
+}
+function error(message = "") { $("error").textContent = message; $("error").hidden = !message; }
+function controls() {
+  const recording = state.recorder?.state === "recording";
+  const locked = !!state.pc || state.busy || !!state.audio || state.recordRequest;
+  const viewer = $("role").value === "viewer";
+  $("start").disabled = !state.caps || locked || state.deletePending || (!viewer && !state.caps.privacy_ready);
+  $("stop").disabled = !state.pc && !state.media && !state.audio && !state.recordRequest;
+  $("revoke").disabled = !state.session || state.deleting;
+  $("ask").disabled = !state.allowed || state.busy || !!state.audio || state.recordRequest;
+  $("record").disabled = !state.allowed || !state.caps?.voice_input || state.busy || state.recordRequest;
+  $("speak").disabled = !state.answerId || !state.allowed || state.busy;
+  $("connect").disabled = locked || state.deleting;
+  $("token").disabled = locked || state.deleting;
+  $("sessions").disabled = locked;
+  $("refresh-sessions").disabled = locked || !state.caps;
+  for (const name of ["role", "language", "mode", "target"]) $(name).disabled = locked || state.deletePending;
+  $("session-bar").hidden = !state.session;
+  $("session-label").textContent = state.deletePending ? "Deletion needs attention" : state.pc ? "Session open" : "Stream stopped";
+  $("session-detail").textContent = state.deletePending ? "Keep this tab open and retry Stop & delete session." : "Stop the stream to pause. Stop & delete if anyone says no.";
+  $("options-hint").textContent = locked ? "Stop the stream or finish your question before changing these options." : viewer ? "The phone controls capture mode. Choose the language for your questions." : "Choose your mode and language before starting.";
+  $("voice-hint").textContent = recording ? "Recording… Select Stop recording when you are done (15 seconds maximum)." : state.recordRequest ? "Waiting for microphone permission…" : !state.caps ? "Connect to check voice availability. You can also type a question." : !state.caps.voice_input ? "Voice input is unavailable in this server mode. Type your question instead." : "Record up to 15 seconds, then review the transcript.";
+  $("record").setAttribute("aria-pressed", String(recording));
+  $("camera-empty").hidden = !!$("video").srcObject;
+  $("video").setAttribute("aria-hidden", String(!$("video").srcObject));
+  $("video-caption").hidden = !$("video").srcObject;
+  $("video-caption").textContent = viewer ? "Detected faces covered" : "Local camera preview";
+  $("live-status").setAttribute("data-live", String(state.pc?.connectionState === "connected"));
+}
+function showView(view, focus = true) {
+  if (!["live", "memory", "settings"].includes(view)) view = "live";
+  state.view = view;
+  for (const name of ["live", "memory", "settings"]) {
+    $("view-" + name).hidden = name !== view;
+    if (name === view) $("nav-" + name).setAttribute("aria-current", "page");
+    else $("nav-" + name).removeAttribute("aria-current");
+  }
+  document.title = `Describe the World · ${view[0].toUpperCase() + view.slice(1)}`;
+  if (location.hash !== "#" + view) history.replaceState(null, "", "#" + view);
+  if (focus) { $(view + "-heading").focus({preventScroll: true}); window.scrollTo({top: 0}); }
+}
+function showMemory(kind) {
+  const questions = kind === "questions";
+  $("frames-content").hidden = questions; $("questions-content").hidden = !questions;
+  $("show-frames").setAttribute("aria-pressed", String(!questions));
+  $("show-questions").setAttribute("aria-pressed", String(questions));
+}
+function emptyState(title, copy) {
+  const node = element("div", "", "empty-state");
+  node.append(element("h2", title), element("p", copy)); return node;
+}
+// Insert new rows without detaching unchanged controls or the focused element.
+function reconcile(container, nodes) {
+  const keep = new Set(nodes); let next = container.firstChild;
+  for (const node of nodes) {
+    if (node === next) next = next.nextSibling;
+    else container.insertBefore(node, next);
+  }
+  for (const child of [...container.children]) if (!keep.has(child)) child.remove();
+}
+function selectFrame(frame) {
+  if (frame && expired(frame.expires_at)) { expireMemory(); error("This frame has expired. Choose a new frame."); return; }
+  state.selected = frame?.id || null;
+  state.selectedFrame = frame ? {id: frame.id, captured_at: frame.captured_at, expires_at: frame.expires_at} : null;
+  $("question-source").textContent = frame ? `Selected frame · ${new Date(frame.captured_at).toLocaleTimeString()}` : "Search recent session memory";
+  $("use-memory").hidden = !frame;
+  for (const [id, record] of state.frames) {
+    record.node.classList.toggle("selected", id === state.selected);
+    record.select.setAttribute("aria-pressed", String(id === state.selected));
+  }
+  if (frame) { showView("live"); $("question").focus(); }
+}
+async function api(path, options = {}) {
+  const {body, blob, ...rest} = options;
+  const response = await fetch(path, {...rest, cache: "no-store", signal: requests.signal,
+    headers: {Authorization: `Bearer ${state.token}`, ...(body && !(body instanceof FormData) ? {"Content-Type": "application/json"} : {})},
+    body: body instanceof FormData ? body : body ? JSON.stringify(body) : undefined});
+  syncClock(response.headers?.get("X-Server-Time"));
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    const issue = new Error(typeof data.detail === "string" ? data.detail : `Request failed (${response.status}).`);
+    issue.status = response.status; throw issue;
+  }
+  return response.status === 204 ? null : blob ? response.blob() : response.json();
+}
+function say(text, language = $("language").value, expiresAt = null) {
+  if (expiresAt && expired(expiresAt)) return;
+  state.playback++;
+  state.speechExpires = expiresAt;
+  if (!("speechSynthesis" in window)) return error("Speech is unavailable in this browser. You can read the answer on screen.");
+  speechSynthesis.cancel();
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.lang = {en: "en-US", fr: "fr-FR", ar: "ar"}[language] || "en-US";
+  const voice = speechSynthesis.getVoices().find(v => v.localService && v.lang.startsWith(language));
+  if (voice) utterance.voice = voice;
+  speechSynthesis.speak(utterance);
+}
+function clearMemory() {
+  state.playback++; state.speechExpires = null; window.speechSynthesis?.cancel();
+  for (const record of state.frames.values()) if (record.url) URL.revokeObjectURL(record.url);
+  state.frames.clear(); state.questions.clear(); state.signature = ""; state.questionSignature = "";
+  state.selected = null; state.selectedFrame = null; clearAnswer();
+  $("timeline").replaceChildren(emptyState("No frames in this session", "Start a consented camera session to build temporary visual memory."));
+  $("question-history").replaceChildren(emptyState("No questions yet", "Your unexpired questions will appear here."));
+  $("memory-count").textContent = "0 frames"; $("question-count").textContent = "0";
+  $("question").value = ""; $("question-source").textContent = "Search recent session memory";
+  $("use-memory").hidden = true;
+}
+function clearAnswer(message = "A little context starts with a question.") {
+  state.answer = ""; state.answerId = null; state.answerExpires = null;
+  renderCandidates([]);
+  $("answer").textContent = message; $("evidence").textContent = "";
+}
+function renderCandidates(items) {
+  state.candidates = items.filter(frame => !expired(frame.expires_at));
+  const nodes = state.candidates.map(frame => {
+    const button = element("button", "", "secondary candidate-frame"); button.type = "button";
+    const title = element("strong", `Use frame from ${new Date(frame.captured_at).toLocaleTimeString()}`);
+    const detail = element("span", frame.description || "Recorded image"); detail.dir = "auto";
+    button.append(title, detail, element("small", `Expires ${new Date(frame.expires_at).toLocaleTimeString()}`));
+    button.onclick = () => { selectFrame(frame); renderCandidates([]); };
+    return button;
+  });
+  $("candidate-frames").replaceChildren(...nodes); $("candidate-frames").hidden = !nodes.length;
+}
+function inferenceStatus(message) {
+  // Avoid announcing the same live-region message on every status poll.
+  if ($("inference-status").textContent !== message) $("inference-status").textContent = message;
+}
+function showInference(info) {
+  const labels = {ocr: "Reading text", vision: "Image analysis", embedding: "Preparing memory search",
+    translation: "Translation", transcription: "Transcribing speech", retrieval: "Searching memory"};
+  if (!info) { inferenceStatus(state.caps?.mode === "demo" ? "Synthetic demo — no AI models are running." : "Processing status is unavailable in this server mode."); return; }
+  const stages = Object.entries(info.stages || {}).filter(([key]) => labels[key]);
+  const active = stages.find(([, value]) => ["loading", "busy"].includes(value.state));
+  const failed = stages.some(([, value]) => value.state === "error");
+  inferenceStatus(active ? `${labels[active[0]]}${active[1].state === "loading" ? " — loading for the first use" : ""}…` : info.busy ? "Processing on your laptop…" : info.waiting ? "Waiting for the current model task…" : failed ? "A model task failed. Check the server details or try a new capture." : stages.length ? "Models idle. Ready for the next task." : "Models load when first needed. The first result can take longer.");
+}
+async function pollStatus() {
+  if (!state.caps || state.statusPolling || document.hidden) return;
+  const generation = state.generation;
+  state.statusPolling = true;
+  try {
+    const caps = await api("/status");
+    if (generation === state.generation) showInference(caps.inference);
+  } catch (_) { if (generation === state.generation) inferenceStatus("Unable to refresh model status. Check the laptop connection."); }
+  finally { state.statusPolling = false; }
+}
+async function readQuestion(id, language) {
+  if (!state.allowed || !id) return;
+  expireMemory();
+  const generation = state.generation, session = state.session, playback = ++state.playback;
+  try {
+    // Validate retention and consent at playback time, including after refresh.
+    const result = await api("/speech-text", {method: "POST", body: {question_id: id, language}});
+    if (generation === state.generation && session === state.session && state.allowed && playback === state.playback) {
+      if (expired(result.expires_at)) { expireMemory(); return; }
+      say(result.text, result.language || language, result.expires_at);
+    }
+  } catch (e) {
+    if (generation !== state.generation) return;
+    if (e.status === 403) { state.generation++; state.allowed = false; stopMedia(); clearMemory(); }
+    if (e.status === 404) {
+      if (state.answerId === id) clearAnswer("This answer has expired or was deleted.");
+      state.questionSignature = ""; void poll();
+    }
+    error(e.message); controls();
+  }
+}
+function renderQuestions(items) {
+  items = items.filter(q => !expired(q.expires_at));
+  const signature = JSON.stringify(items);
+  if (signature === state.questionSignature) return;
+  state.questionSignature = signature;
+  const wanted = new Set(items.map(q => q.id));
+  for (const id of state.questions.keys()) if (!wanted.has(id)) state.questions.delete(id);
+  const nodes = items.map(q => {
+    let record = state.questions.get(q.id);
+    if (!record) {
+      const node = element("article", "", "qa past-question");
+      const meta = element("p", "", "small"), question = element("strong", ""), answer = element("p", "");
+      question.dir = "auto"; answer.dir = "auto";
+      const read = element("button", "Read answer aloud", "secondary"); read.type = "button";
+      node.append(meta, question, answer, read);
+      record = {node, meta, question, answer, read}; state.questions.set(q.id, record);
+    }
+    record.expiresAt = q.expires_at;
+    record.meta.textContent = `${new Date(q.created_at).toLocaleTimeString()} · ${q.outcome === "needs_selection" ? "Frame choice needed" : q.sources?.length ? "Recorded image" : "No matching image"} · Expires ${new Date(q.expires_at).toLocaleTimeString()}`;
+    record.question.textContent = q.question; record.answer.textContent = q.answer;
+    record.answer.lang = q.language || "en";
+    record.read.setAttribute("aria-label", `Read answer to: ${q.question}`);
+    record.read.onclick = () => readQuestion(q.id, q.language || $("language").value);
+    return record.node;
+  });
+  reconcile($("question-history"), nodes.length ? nodes : [emptyState("No unexpired questions", "Ask about your recent memory from the Live screen.")]);
+  $("question-count").textContent = String(items.length);
+}
+async function renderFrames(items, generation) {
+  items = items.filter(frame => !expired(frame.expires_at));
+  const freshURLs = []; const prepared = [];
+  try {
+    for (const frame of items) {
+      const prior = state.frames.get(frame.id);
+      let url = prior?.url || null, attempts = prior?.attempts || 0;
+      if (!url && attempts < 3) {
+        attempts++;
+        try {
+          const blob = await api(`/analyses/${frame.id}/image`, {blob: true});
+          if (generation !== state.generation) return;
+          if (expired(frame.expires_at)) continue;
+          url = URL.createObjectURL(blob); freshURLs.push(url);
+        } catch (e) { if (e.status === 403 || e.name === "AbortError") throw e; }
+      }
+      if (generation !== state.generation) return;
+      prepared.push({frame, prior, url, attempts});
+    }
+    const accepted = prepared.filter(({frame}) => !expired(frame.expires_at));
+    const acceptedURLs = new Set(accepted.map(item => item.url));
+    for (const url of freshURLs) if (!acceptedURLs.has(url)) URL.revokeObjectURL(url);
+    const wanted = new Set(accepted.map(item => item.frame.id));
+    for (const [id, record] of state.frames) if (!wanted.has(id)) {
+      if (record.url) URL.revokeObjectURL(record.url); state.frames.delete(id);
+    }
+    const nodes = accepted.map(({frame, prior, url, attempts}) => {
+      let record = prior;
+      if (!record) {
+        const node = element("article", "", "frame"), body = element("div", "", "frame-body");
+        const img = document.createElement("img"); img.alt = "Retained frame with detected faces covered"; img.loading = "lazy";
+        const time = element("p", "", "small"), title = element("strong", ""), description = element("p", "");
+        const text = element("p", "", "visible-text"), status = element("p", "", "frame-state");
+        description.dir = "auto"; text.dir = "auto";
+        const select = element("button", "Ask about this frame", "secondary"); select.type = "button";
+        body.append(time, title, description, text, status, select); node.append(img, body);
+        record = {node, img, time, title, description, text, status, select}; state.frames.set(frame.id, record);
+      }
+      record.url = url; record.attempts = attempts; record.expiresAt = frame.expires_at;
+      if (url && record.img.src !== url) record.img.src = url;
+      record.img.hidden = !url;
+      record.time.textContent = `${new Date(frame.captured_at).toLocaleTimeString()} · Expires ${new Date(frame.expires_at).toLocaleTimeString()}`;
+      const mode = frame.result?.scan_options?.mode;
+      record.title.textContent = mode === "find" ? "Find result" : mode === "read" ? "Reading result" : "Possible description";
+      record.description.textContent = frame.result?.description || frame.error || "Waiting for analysis. The first result may take a few minutes.";
+      record.description.lang = frame.request_options?.language || "en";
+      record.text.textContent = frame.result?.readable_text?.length ? "Detected text (may contain errors): " + frame.result.readable_text.join(" · ") : "";
+      record.text.hidden = !record.text.textContent;
+      record.status.textContent = frame.status === "completed" ? "Ready to ask" : frame.status === "failed" ? "Analysis failed" : "Analysis pending";
+      if (!url) record.status.textContent += " · Image unavailable";
+      record.select.disabled = frame.status !== "completed";
+      record.select.setAttribute("aria-label", `Ask about frame from ${record.time.textContent}`);
+      record.select.onclick = () => selectFrame(frame);
+      record.node.classList.toggle("selected", frame.id === state.selected);
+      record.select.setAttribute("aria-pressed", String(frame.id === state.selected));
+      return record.node;
+    });
+    freshURLs.length = 0; // Ownership has transferred to the keyed cards.
+    reconcile($("timeline"), nodes.length ? nodes : [emptyState("Waiting for a useful frame", "Aim at a well-lit sign or object. The first analysis may take a few minutes on your laptop.")]);
+    $("memory-count").textContent = `${accepted.length} ${accepted.length === 1 ? "frame" : "frames"}`;
+    // A source can remain valid after leaving the latest 12 visible thumbnails.
+    // Keep the explicit selection until its own deadline; the API revalidates it.
+  } finally { freshURLs.forEach(URL.revokeObjectURL); }
+}
+function stopMedia() {
+  state.playback++;
+  state.speechExpires = null;
+  clearTimeout(state.timer);
+  if (state.recorder?.state === "recording") state.recorder.stop();
+  state.recorder = null;
+  state.audio?.getTracks().forEach(t => t.stop()); state.audio = null;
+  state.media?.getTracks().forEach(t => t.stop()); state.media = null;
+  const pc = state.pc; state.pc = null; if (pc) pc.close();
+  $("video").srcObject = null; $("live-status").textContent = "Camera off";
+  $("record").textContent = "Record question";
+  window.speechSynthesis?.cancel(); controls();
+}
+async function stopStream() {
+  state.generation++; stopMedia();
+  if (state.session && $("role").value === "publisher") {
+    try { await api(`/sessions/${state.session}/stop`, {method: "POST"}); }
+    catch (e) { error(e.message); }
+  }
+  $("stream-detail").textContent = "Stream stopped. Consented memory remains until it expires or you delete it.";
+}
+async function revoke() {
+  const session = state.session;
+  state.generation++; state.allowed = false; state.deleting = true; state.deletePending = !!session;
+  requests.abort(); requests = new AbortController();
+  stopMedia(); clearMemory(); controls();
+  if (!session) { state.deleting = false; controls(); return; }
+  try {
+    const result = await api(`/sessions/${session}`, {method: "DELETE"});
+    if (result.files_pending_cleanup) {
+      error("Permission revoked and memory inaccessible. Some files could not be removed yet; retry deletion.");
+    } else {
+      state.session = null; state.deletePending = false; error();
+      $("stream-detail").textContent = "Permission revoked. The session’s stored frames and answers were deleted.";
+    }
+  } catch (e) { error(`Camera stopped. Server deletion is not confirmed: ${e.message} Reconnect and retry the delete button.`); }
+  state.deleting = false; controls();
+}
+function permission() {
+  $("everyone").checked = false; $("cloud").checked = false; $("permission-error").hidden = true;
+  $("cloud-label").hidden = !state.caps.cloud_processing;
+  $("permission-copy").textContent = state.caps.consent_text;
+  const dialog = $("permission-dialog"); dialog.showModal();
+  return new Promise(resolve => {
+    const finish = value => { state.playback++; window.speechSynthesis?.cancel(); dialog.close(); dialog.oncancel = null; resolve(value); };
+    $("allow").onclick = () => {
+      if (!$("everyone").checked || (state.caps.cloud_processing && !$("cloud").checked)) {
+        $("permission-error").hidden = false;
+        (!$("everyone").checked ? $("everyone") : $("cloud")).focus();
+        return;
+      }
+      finish(true);
+    };
+    $("deny").onclick = () => finish(false);
+    dialog.oncancel = event => { event.preventDefault(); finish(false); };
+  });
+}
+async function gather(pc) {
+  if (pc.iceGatheringState === "complete") return;
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { pc.removeEventListener("icegatheringstatechange", check); reject(new Error("Connection setup timed out. Use the same Wi-Fi as your laptop.")); }, 12000);
+    function check() { if (pc.iceGatheringState === "complete") { clearTimeout(timer); pc.removeEventListener("icegatheringstatechange", check); resolve(); } }
+    pc.addEventListener("icegatheringstatechange", check); check();
+  });
+}
+async function refreshSessions() {
+  const generation = state.generation; const data = await api("/sessions");
+  if (generation !== state.generation) return;
+  const previous = $("sessions").value; $("sessions").replaceChildren();
+  for (const session of data.items) {
+    const option = document.createElement("option"); option.value = session.id;
+    option.textContent = `${session.streaming ? "Live" : "Memory"} · ${new Date(session.created_at).toLocaleTimeString()} · ${session.id.slice(0, 6)}`;
+    $("sessions").append(option);
+  }
+  if (!data.items.length) { const empty = element("option", "No sessions yet — start on your phone"); empty.value = ""; $("sessions").append(empty); }
+  if ([...$("sessions").options].some(o => o.value === previous)) $("sessions").value = previous;
+}
+async function start() {
+  if ($("start").disabled) return;
+  state.busy = true; error(); controls(); const generation = ++state.generation;
+  const publisher = $("role").value === "publisher";
+  try {
+    clearMemory(); state.allowed = false;
+    if (publisher) {
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error("Camera access needs HTTPS with a trusted certificate (or localhost on the laptop). See SETUP_WINDOWS.md.");
+      if ($("mode").value === "find" && !$("target").value.trim()) throw new Error("Enter the object to find.");
+      const session = await api("/sessions", {method: "POST"}); state.session = session.id;
+      if (generation !== state.generation || document.hidden) { await revoke(); return; }
+      controls();
+      const agreed = await permission();
+      if (!agreed || generation !== state.generation || document.hidden) { await revoke(); return; }
+      await api(`/sessions/${state.session}/consent`, {method: "POST", body: {decision: "allow", cloud_allowed: state.caps.cloud_processing, version: state.caps.consent_version}});
+      if (generation !== state.generation || document.hidden) return;
+      state.allowed = true;
+      const media = await navigator.mediaDevices.getUserMedia({audio: false, video: {facingMode: {ideal: "environment"}, width: {ideal: 640}, height: {ideal: 480}}});
+      if (generation !== state.generation || document.hidden) { media.getTracks().forEach(t => t.stop()); return; }
+      state.media = media; $("video").srcObject = media; controls();
+      media.getVideoTracks().forEach(track => track.addEventListener("ended", () => {
+        if (state.media !== media) return;
+        error("The camera stopped. Check camera permission and start again.");
+        void stopStream();
+      }, {once: true}));
+      $("preview-label").textContent = "This phone preview is local. The server covers detected faces before sharing or saving frames.";
+    } else {
+      state.session = $("sessions").value;
+      if (!state.session) throw new Error("Start a phone session, then refresh the session list.");
+      const session = await api(`/sessions/${state.session}`);
+      if (generation !== state.generation) return;
+      if (session.consent !== "allowed") throw new Error("Permission is no longer granted.");
+      state.allowed = true;
+      if (!session.streaming) { $("stream-detail").textContent = "This stream has ended. You can still ask about its unexpired memory."; return; }
+      $("preview-label").textContent = "Protected live view: detected faces are covered on the laptop.";
+    }
+    if (generation !== state.generation) return;
+    const pc = new RTCPeerConnection({iceServers: []}); state.pc = pc;
+    if (publisher) state.media.getVideoTracks().forEach(track => pc.addTrack(track, state.media));
+    else { pc.addTransceiver("video", {direction: "recvonly"}); pc.ontrack = event => { if (state.pc === pc) { $("video").srcObject = event.streams[0] || new MediaStream([event.track]); controls(); } }; }
+    pc.onconnectionstatechange = () => {
+      if (state.pc !== pc) return;
+      $("live-status").textContent = pc.connectionState === "connected" ? "Live" : "Connecting…"; controls();
+      if (["failed", "disconnected"].includes(pc.connectionState)) { error("Stream disconnected. Start a new connection on the same Wi-Fi."); void stopStream(); }
+    };
+    await pc.setLocalDescription(await pc.createOffer()); await gather(pc);
+    const answer = await api(`/sessions/${state.session}/webrtc`, {method: "POST", body: {sdp: pc.localDescription.sdp, type: "offer", role: publisher ? "publisher" : "viewer", options: {language: $("language").value, mode: $("mode").value, target: $("target").value.trim()}}});
+    if (generation !== state.generation) return;
+    await pc.setRemoteDescription(answer);
+    $("stream-detail").textContent = "Useful covered frames are remembered automatically. The first AI result may take a few minutes on a laptop.";
+  } catch (e) {
+    if (generation !== state.generation) return;
+    stopMedia(); error(e.message);
+    if (publisher && state.allowed && state.session) await api(`/sessions/${state.session}/stop`, {method: "POST"}).catch(() => {});
+  } finally { state.busy = false; controls(); void poll(); }
+}
+function element(tag, text, className) {
+  const node = document.createElement(tag); node.textContent = text;
+  if (className) node.className = className; return node;
+}
+async function poll() {
+  expireMemory();
+  if (!state.session || !state.allowed || state.polling) return;
+  state.polling = true; const generation = state.generation; const session = state.session;
+  const connection = state.pc, opening = state.busy;
+  try {
+    const info = await api(`/sessions/${session}`);
+    if (generation !== state.generation) return;
+    if (info.consent !== "allowed") { state.generation++; state.allowed = false; stopMedia(); clearMemory(); error("Permission was revoked. This session has been cleared."); return; }
+    if (!info.streaming && !opening && !state.busy && connection && state.pc === connection && connection.connectionState === "connected") stopMedia();
+    const [data, questions] = await Promise.all([api(`/history?session_id=${session}&recent=true&limit=12`), api(`/sessions/${session}/questions`)]);
+    if (generation !== state.generation) return;
+    await renderFrames(data.items, generation);
+    if (generation !== state.generation) return;
+    renderQuestions(questions.items);
+    expireMemory();
+  } catch (e) {
+    if (generation === state.generation && e.name !== "AbortError") {
+      if ([403, 404].includes(e.status)) { state.generation++; state.allowed = false; stopMedia(); clearMemory(); }
+      error(e.message);
+    }
+  } finally { state.polling = false; controls(); }
+}
+async function ask() {
+  expireMemory();
+  if ($("ask").disabled) return;
+  const restoreFocus = document.activeElement === $("ask");
+  state.busy = true; controls(); error(); const generation = state.generation;
+  try {
+    clearAnswer("Looking at the evidence…");
+    const question = $("question").value.trim(); if (!question) throw new Error("Enter or record a question first.");
+    const answer = await api("/questions", {method: "POST", body: {question, language: $("language").value, ...(state.selected ? {analysis_id: state.selected} : {session_id: state.session, recent_seconds: 300})}});
+    if (generation !== state.generation) return;
+    if (expired(answer.expires_at)) { clearAnswer("This answer expired before it arrived. Ask about a newer frame."); return; }
+    state.answer = answer.answer; state.answerId = answer.id;
+    state.answerLanguage = answer.language; state.answerExpires = answer.expires_at;
+    $("answer").textContent = answer.answer; $("answer").lang = answer.language;
+    renderCandidates(answer.candidates || []);
+    $("evidence").textContent = answer.outcome === "needs_selection" ? "Choose a recorded frame before asking again." : answer.sources?.length ? "Evidence: " + answer.sources.map(s => new Date(s.captured_at).toLocaleTimeString()).join(", ") : "No relevant stored image found.";
+    if ($("auto-speak").checked) say(answer.answer, answer.language, answer.expires_at);
+  } catch (e) { if (generation === state.generation) { if (e.status === 404 && state.selected) selectFrame(null); error(e.message); $("answer").textContent = "Unable to answer. Try again when a frame is ready."; } }
+  finally {
+    state.busy = false; controls();
+    if (restoreFocus && generation === state.generation && state.view === "live" && document.activeElement === document.body) $("ask").focus({preventScroll: true});
+    void poll();
+  }
+}
+async function record() {
+  if ($("record").disabled) return;
+  if (state.recorder?.state === "recording") { state.recorder.stop(); return; }
+  const generation = state.generation; let requestedAudio; error(); state.recordRequest = true; controls();
+  try {
+    if (!window.MediaRecorder || !navigator.mediaDevices) throw new Error("Voice recording is unavailable. Type your question instead.");
+    const audio = await navigator.mediaDevices.getUserMedia({audio: true}); requestedAudio = audio;
+    if (generation !== state.generation || document.hidden) { audio.getTracks().forEach(t => t.stop()); return; }
+    state.audio = audio; state.recordRequest = false;
+    const mimeType = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm"].find(t => MediaRecorder.isTypeSupported(t));
+    const recorder = new MediaRecorder(audio, mimeType ? {mimeType} : {}); const chunks = [];
+    state.recorder = recorder; let timer;
+    recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
+    recorder.onstop = async () => {
+      clearTimeout(timer); audio.getTracks().forEach(t => t.stop()); if (state.audio === audio) state.audio = null;
+      if (state.recorder === recorder) { $("record").textContent = "Record question"; state.recorder = null; }
+      if (generation !== state.generation) { controls(); return; }
+      state.busy = true; controls();
+      try {
+        const body = new FormData(); body.append("audio", new Blob(chunks, {type: recorder.mimeType}), "question.audio");
+        body.append("language", $("language").value); body.append("session_id", state.session);
+        const result = await api("/transcriptions", {method: "POST", body});
+        if (generation === state.generation) { $("question").value = result.text; $("question").focus(); }
+      } catch (e) { if (generation === state.generation) error(e.message); }
+      finally { state.busy = false; controls(); }
+    };
+    recorder.start(); $("record").textContent = "Stop recording"; controls();
+    timer = state.timer = setTimeout(() => { if (recorder.state === "recording") recorder.stop(); }, 15000);
+  } catch (e) {
+    requestedAudio?.getTracks().forEach(t => t.stop());
+    if (state.audio === requestedAudio) state.audio = null;
+    if (generation === state.generation) { state.recorder = null; error(e.message); }
+  }
+  finally { state.recordRequest = false; controls(); }
+}
+$("connect-form").onsubmit = async event => {
+  event.preventDefault(); if ($("connect").disabled) return;
+  const oldToken = state.token; state.token = $("token").value.trim(); state.busy = true; controls(); error();
+  try {
+    const caps = await api("/status"); state.caps = caps;
+    showInference(caps.inference);
+    $("token").value = ""; $("connection-panel").open = false;
+    $("connection-status").textContent = "Connected. The token stays in this tab’s memory. Keep it private.";
+    $("connection-summary").textContent = "Laptop connected";
+    $("connection-badge").classList.add("connected"); $("setup-title").textContent = "Laptop connected";
+    $("model-status").textContent = `${caps.mode === "demo" ? "Synthetic demo — answers do not describe the camera" : caps.cloud_processing ? "Cloud AI enabled" : "Models run on your laptop"} · ${caps.model}`;
+    $("processing-badge").textContent = caps.mode === "demo" ? "Synthetic demo · not camera answers" : caps.cloud_processing ? "Cloud processing" : "Processing on your laptop";
+    $("memory-policy").textContent = `Frames expire after ${caps.retention_minutes} minutes, including saved frames.`;
+    $("privacy-status").textContent = caps.privacy_ready ? "Model available" : "Model missing";
+    $("voice-status").textContent = caps.voice_input ? "Available" : "Unavailable in this mode";
+    $("retention-status").textContent = `${caps.retention_minutes} minutes`;
+    for (const option of $("language").options) option.disabled = !caps.languages.includes(option.value);
+    if (!caps.languages.includes($("language").value)) $("language").value = caps.languages.find(lang => ["en", "fr"].includes(lang)) || "en";
+    if (!caps.privacy_ready) error("Face protection model is missing. Run the model download script before streaming.");
+    $("stream-detail").textContent = "Ready when you are. Choose a mode, then start with permission.";
+    if ($("role").value === "viewer") await refreshSessions().catch(e => error(e.message));
+  } catch (e) { state.token = oldToken; error(e.message); }
+  finally { state.busy = false; controls(); }
+};
+$("start").onclick = start; $("stop").onclick = stopStream; $("revoke").onclick = revoke;
+$("ask").onclick = ask; $("record").onclick = record;
+$("speak").onclick = () => readQuestion(state.answerId, state.answerLanguage);
+$("silence").onclick = () => { state.playback++; state.speechExpires = null; window.speechSynthesis?.cancel(); };
+$("read-permission").onclick = () => say($("permission-copy").textContent);
+$("use-memory").onclick = () => selectFrame(null);
+$("mode").onchange = () => { $("target-label").hidden = $("mode").value !== "find"; };
+$("refresh-sessions").onclick = () => refreshSessions().catch(e => error(e.message));
+$("role").onchange = () => {
+  state.generation++; state.allowed = false; state.session = null; clearMemory();
+  const viewer = $("role").value === "viewer"; $("viewer-controls").hidden = !viewer;
+  $("device-label").textContent = viewer ? "YOUR LAPTOP DASHBOARD" : "YOUR CAMERA COMPANION";
+  $("camera-empty-title").textContent = viewer ? "A window into your session" : "Your camera is off";
+  $("camera-empty-copy").textContent = viewer ? "Choose a phone session to view its live feed or recent memory." : "Start when everyone is ready. Permission comes first.";
+  $("mode").parentElement.hidden = viewer; $("target-label").hidden = viewer || $("mode").value !== "find";
+  $("start").textContent = viewer ? "Open selected session" : "Start with permission";
+  if (viewer && state.caps) void refreshSessions().catch(e => error(e.message)); controls();
+};
+for (const name of ["live", "memory", "settings"]) $("nav-" + name).onclick = () => showView(name);
+$("show-frames").onclick = () => showMemory("frames");
+$("show-questions").onclick = () => showMemory("questions");
+$("open-questions").onclick = () => { showMemory("questions"); showView("memory"); };
+$("memory-to-live").onclick = $("settings-to-live").onclick = () => showView("live");
+$("edit-connection").onclick = () => { $("connection-panel").open = true; $("connection-panel").scrollIntoView({block: "start"}); $("token").focus(); };
+$("large-text").onchange = () => document.documentElement.classList.toggle("large-text", $("large-text").checked);
+$("auto-speak").onchange = () => { if (!$("auto-speak").checked) { state.playback++; window.speechSynthesis?.cancel(); } };
+window.addEventListener("hashchange", () => { const view = location.hash.slice(1); if (["live", "memory", "settings"].includes(view)) showView(view); });
+showView(location.hash.slice(1), false); controls();
+if (location.pathname === "/dashboard") { $("role").value = "viewer"; $("role").onchange(); }
+document.addEventListener("visibilitychange", () => {
+  expireMemory();
+  if (document.hidden && (state.pc || state.audio || state.busy || state.recordRequest)) void stopStream();
+  if (!document.hidden) void poll();
+});
+window.addEventListener("pageshow", () => { expireMemory(); void poll(); });
+window.addEventListener("pagehide", () => {
+  if (state.session && $("role").value === "publisher") void fetch(`/sessions/${state.session}/stop`, {method: "POST", keepalive: true, headers: {Authorization: `Bearer ${state.token}`}}).catch(() => {});
+  state.generation++; requests.abort(); requests = new AbortController(); stopMedia(); clearMemory();
+});
+// Does not depend on an HTTP request completing. Browsers may suspend timers;
+// resume events and every user action above recheck expiry before use.
+setInterval(expireMemory, 1000);
+setInterval(() => { void pollStatus(); }, 3000);
+setInterval(() => { void poll(); }, 3000);

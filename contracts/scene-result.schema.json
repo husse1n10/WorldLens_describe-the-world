@@ -1,0 +1,434 @@
+{
+  "$defs": {
+    "FindResult": {
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "default": "not_requested",
+          "enum": [
+            "not_requested",
+            "found",
+            "not_seen",
+            "uncertain"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "detail": {
+          "default": "",
+          "maxLength": 400,
+          "title": "Detail",
+          "type": "string"
+        },
+        "positions": {
+          "items": {
+            "enum": [
+              "left",
+              "center",
+              "right",
+              "unknown"
+            ],
+            "type": "string"
+          },
+          "maxItems": 10,
+          "title": "Positions",
+          "type": "array"
+        }
+      },
+      "title": "FindResult",
+      "type": "object"
+    },
+    "Finding": {
+      "additionalProperties": false,
+      "properties": {
+        "category": {
+          "enum": [
+            "obstacle",
+            "stairs",
+            "step",
+            "ramp",
+            "curb",
+            "door",
+            "restriction_sign",
+            "warning_sign",
+            "entrance",
+            "room",
+            "elevator",
+            "button",
+            "seat",
+            "person",
+            "animal",
+            "object",
+            "product",
+            "traffic_signal"
+          ],
+          "title": "Category",
+          "type": "string"
+        },
+        "label": {
+          "maxLength": 120,
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "position": {
+          "default": "unknown",
+          "enum": [
+            "left",
+            "center",
+            "right",
+            "unknown"
+          ],
+          "title": "Position",
+          "type": "string"
+        },
+        "detail": {
+          "default": "",
+          "maxLength": 300,
+          "title": "Detail",
+          "type": "string"
+        },
+        "evidence": {
+          "maxLength": 300,
+          "minLength": 1,
+          "title": "Evidence",
+          "type": "string"
+        },
+        "uncertain": {
+          "default": true,
+          "title": "Uncertain",
+          "type": "boolean"
+        },
+        "state": {
+          "default": "unknown",
+          "enum": [
+            "unknown",
+            "open",
+            "closed",
+            "partly_open",
+            "ascending",
+            "descending",
+            "red",
+            "amber",
+            "green",
+            "walk",
+            "dont_walk"
+          ],
+          "title": "State",
+          "type": "string"
+        },
+        "handle_position": {
+          "default": "unknown",
+          "enum": [
+            "left",
+            "center",
+            "right",
+            "unknown"
+          ],
+          "title": "Handle Position",
+          "type": "string"
+        },
+        "signal_type": {
+          "default": "unknown",
+          "enum": [
+            "unknown",
+            "pedestrian",
+            "vehicle"
+          ],
+          "title": "Signal Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "category",
+        "label",
+        "evidence"
+      ],
+      "title": "Finding",
+      "type": "object"
+    },
+    "ImageQuality": {
+      "additionalProperties": false,
+      "properties": {
+        "issues": {
+          "items": {
+            "enum": [
+              "dark",
+              "blurred",
+              "glare",
+              "obstructed",
+              "poor_framing"
+            ],
+            "type": "string"
+          },
+          "maxItems": 5,
+          "title": "Issues",
+          "type": "array"
+        }
+      },
+      "title": "ImageQuality",
+      "type": "object"
+    },
+    "Observation": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "maxLength": 120,
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "position": {
+          "default": "unknown",
+          "enum": [
+            "left",
+            "center",
+            "right",
+            "unknown"
+          ],
+          "title": "Position",
+          "type": "string"
+        },
+        "detail": {
+          "default": "",
+          "maxLength": 300,
+          "title": "Detail",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "title": "Observation",
+      "type": "object"
+    },
+    "OcrRegion": {
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "maxLength": 500,
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        },
+        "score": {
+          "description": "OCR engine score, not a calibrated probability",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Score",
+          "type": "number"
+        },
+        "box": {
+          "items": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "title": "Box",
+          "type": "array"
+        },
+        "engine": {
+          "default": "rapidocr-onnxruntime",
+          "enum": [
+            "rapidocr-onnxruntime",
+            "rapidocr",
+            "rapidocr-arabic"
+          ],
+          "title": "Engine",
+          "type": "string"
+        },
+        "engine_version": {
+          "maxLength": 50,
+          "title": "Engine Version",
+          "type": "string"
+        },
+        "model_revision": {
+          "default": "",
+          "maxLength": 100,
+          "title": "Model Revision",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "score",
+        "box",
+        "engine_version"
+      ],
+      "title": "OcrRegion",
+      "type": "object"
+    },
+    "Sign": {
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "default": "",
+          "maxLength": 300,
+          "title": "Text",
+          "type": "string"
+        },
+        "meaning": {
+          "maxLength": 300,
+          "minLength": 1,
+          "title": "Meaning",
+          "type": "string"
+        },
+        "restriction": {
+          "default": false,
+          "title": "Restriction",
+          "type": "boolean"
+        },
+        "uncertain": {
+          "default": true,
+          "title": "Uncertain",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "meaning"
+      ],
+      "title": "Sign",
+      "type": "object"
+    },
+    "TextTranslation": {
+      "additionalProperties": false,
+      "properties": {
+        "source_text": {
+          "maxLength": 500,
+          "minLength": 1,
+          "title": "Source Text",
+          "type": "string"
+        },
+        "english": {
+          "maxLength": 500,
+          "minLength": 1,
+          "title": "English",
+          "type": "string"
+        },
+        "text": {
+          "maxLength": 500,
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        },
+        "language": {
+          "enum": [
+            "en",
+            "fr"
+          ],
+          "title": "Language",
+          "type": "string"
+        },
+        "model_revision": {
+          "maxLength": 100,
+          "title": "Model Revision",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source_text",
+        "english",
+        "text",
+        "language",
+        "model_revision"
+      ],
+      "title": "TextTranslation",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "description": {
+      "maxLength": 2400,
+      "minLength": 1,
+      "title": "Description",
+      "type": "string"
+    },
+    "objects": {
+      "items": {
+        "$ref": "#/$defs/Observation"
+      },
+      "maxItems": 40,
+      "title": "Objects",
+      "type": "array"
+    },
+    "readable_text": {
+      "items": {
+        "maxLength": 500,
+        "type": "string"
+      },
+      "maxItems": 30,
+      "title": "Readable Text",
+      "type": "array"
+    },
+    "ocr_evidence": {
+      "items": {
+        "$ref": "#/$defs/OcrRegion"
+      },
+      "maxItems": 30,
+      "title": "Ocr Evidence",
+      "type": "array"
+    },
+    "pipeline_revision": {
+      "default": "",
+      "maxLength": 50,
+      "title": "Pipeline Revision",
+      "type": "string"
+    },
+    "ocr_profile": {
+      "default": "",
+      "maxLength": 100,
+      "title": "Ocr Profile",
+      "type": "string"
+    },
+    "text_translations": {
+      "items": {
+        "$ref": "#/$defs/TextTranslation"
+      },
+      "maxItems": 30,
+      "title": "Text Translations",
+      "type": "array"
+    },
+    "signs": {
+      "items": {
+        "$ref": "#/$defs/Sign"
+      },
+      "maxItems": 20,
+      "title": "Signs",
+      "type": "array"
+    },
+    "limitations": {
+      "items": {
+        "maxLength": 500,
+        "type": "string"
+      },
+      "maxItems": 15,
+      "title": "Limitations",
+      "type": "array"
+    },
+    "findings": {
+      "items": {
+        "$ref": "#/$defs/Finding"
+      },
+      "maxItems": 40,
+      "title": "Findings",
+      "type": "array"
+    },
+    "image_quality": {
+      "$ref": "#/$defs/ImageQuality"
+    },
+    "find_result": {
+      "$ref": "#/$defs/FindResult"
+    }
+  },
+  "required": [
+    "description"
+  ],
+  "title": "SceneResult",
+  "type": "object"
+}

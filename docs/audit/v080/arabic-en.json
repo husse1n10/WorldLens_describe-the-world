@@ -1,0 +1,253 @@
+{
+  "scope": "Generated printed-text development cases only; not held-out camera, scene-understanding, or device acceptance.",
+  "python": "3.12.14",
+  "rapidocr": "3.10.0",
+  "onnxruntime": "1.31.1",
+  "torch": "2.14.1+cpu",
+  "transformers": "5.19.0",
+  "font": "NotoSansArabic-Regular.ttf",
+  "answer_language": "en",
+  "ocr_revision": "ppocrv5-ar-c1192e63-det-4d97c44a-lines2",
+  "translation_revision": "c5b2a50db78d6be98ae207223f8d4f63bc7a0ff1",
+  "arabic_positive_cases": 11,
+  "exact_arabic_positive": 7,
+  "negative_cases": 2,
+  "false_arabic_on_negative_cases": 0,
+  "cases": [
+    {
+      "case": "no_entry",
+      "expected_arabic": [
+        "ممنوع الدخول"
+      ],
+      "actual_arabic": [
+        "ممنوع الدخول"
+      ],
+      "exact_arabic": true,
+      "display": [
+        "Translation from Arabic (may contain errors): No access."
+      ],
+      "translations": [
+        {
+          "source_text": "ممنوع الدخول",
+          "english": "No access.",
+          "text": "No access.",
+          "language": "en",
+          "model_revision": "c5b2a50db78d6be98ae207223f8d4f63bc7a0ff1"
+        }
+      ],
+      "seconds": 11.009
+    },
+    {
+      "case": "exit",
+      "expected_arabic": [
+        "خروج"
+      ],
+      "actual_arabic": [
+        "خروج"
+      ],
+      "exact_arabic": true,
+      "display": [
+        "Translation from Arabic (may contain errors): Out."
+      ],
+      "translations": [
+        {
+          "source_text": "خروج",
+          "english": "Out.",
+          "text": "Out.",
+          "language": "en",
+          "model_revision": "c5b2a50db78d6be98ae207223f8d4f63bc7a0ff1"
+        }
+      ],
+      "seconds": 1.148
+    },
+    {
+      "case": "pharmacy",
+      "expected_arabic": [
+        "صيدلية"
+      ],
+      "actual_arabic": [
+        "صيدلية"
+      ],
+      "exact_arabic": true,
+      "display": [
+        "Translation from Arabic (may contain errors): Pharmacy."
+      ],
+      "translations": [
+        {
+          "source_text": "صيدلية",
+          "english": "Pharmacy.",
+          "text": "Pharmacy.",
+          "language": "en",
+          "model_revision": "c5b2a50db78d6be98ae207223f8d4f63bc7a0ff1"
+        }
+      ],
+      "seconds": 1.164
+    },
+    {
+      "case": "room_number",
+      "expected_arabic": [
+        "غرفة ٢٠٤"
+      ],
+      "actual_arabic": [
+        "غرفة ٢٤"
+      ],
+      "exact_arabic": false,
+      "display": [
+        "Arabic text detected, but its numbers are not reliable enough to read."
+      ],
+      "translations": [],
+      "seconds": 0.852
+    },
+    {
+      "case": "emergency_exit",
+      "expected_arabic": [
+        "مخرج الطوارئ"
+      ],
+      "actual_arabic": [
+        "مخرج الطوارئ"
+      ],
+      "exact_arabic": true,
+      "display": [
+        "Translation from Arabic (may contain errors): Emergency exit."
+      ],
+      "translations": [
+        {
+          "source_text": "مخرج الطوارئ",
+          "english": "Emergency exit.",
+          "text": "Emergency exit.",
+          "language": "en",
+          "model_revision": "c5b2a50db78d6be98ae207223f8d4f63bc7a0ff1"
+        }
+      ],
+      "seconds": 1.212
+    },
+    {
+      "case": "no_smoking",
+      "expected_arabic": [
+        "ممنوع التدخين"
+      ],
+      "actual_arabic": [
+        "ممنوع التدخين"
+      ],
+      "exact_arabic": true,
+      "display": [
+        "Translation from Arabic (may contain errors): No smoking."
+      ],
+      "translations": [
+        {
+          "source_text": "ممنوع التدخين",
+          "english": "No smoking.",
+          "text": "No smoking.",
+          "language": "en",
+          "model_revision": "c5b2a50db78d6be98ae207223f8d4f63bc7a0ff1"
+        }
+      ],
+      "seconds": 1.193
+    },
+    {
+      "case": "price_challenge",
+      "expected_arabic": [
+        "السعر ٥٠٠٠ ليرة"
+      ],
+      "actual_arabic": [
+        "السعر٥٠٠ ليرة"
+      ],
+      "exact_arabic": false,
+      "display": [
+        "Arabic text detected, but its numbers are not reliable enough to read."
+      ],
+      "translations": [],
+      "seconds": 0.821
+    },
+    {
+      "case": "mixed_lines",
+      "expected_arabic": [
+        "صيدلية"
+      ],
+      "actual_arabic": [
+        "صيدلية"
+      ],
+      "exact_arabic": true,
+      "display": [
+        "Translation from Arabic (may contain errors): Pharmacy.",
+        "OPEN"
+      ],
+      "translations": [
+        {
+          "source_text": "صيدلية",
+          "english": "Pharmacy.",
+          "text": "Pharmacy.",
+          "language": "en",
+          "model_revision": "c5b2a50db78d6be98ae207223f8d4f63bc7a0ff1"
+        }
+      ],
+      "seconds": 1.156
+    },
+    {
+      "case": "mixed_line",
+      "expected_arabic": [
+        "صيدلية Pharmacy"
+      ],
+      "actual_arabic": [],
+      "exact_arabic": false,
+      "display": [],
+      "translations": [],
+      "seconds": 0.842
+    },
+    {
+      "case": "small_text",
+      "expected_arabic": [
+        "ممنوع الدخول"
+      ],
+      "actual_arabic": [
+        "ممنوع الدخول"
+      ],
+      "exact_arabic": true,
+      "display": [
+        "Translation from Arabic (may contain errors): No access."
+      ],
+      "translations": [
+        {
+          "source_text": "ممنوع الدخول",
+          "english": "No access.",
+          "text": "No access.",
+          "language": "en",
+          "model_revision": "c5b2a50db78d6be98ae207223f8d4f63bc7a0ff1"
+        }
+      ],
+      "seconds": 1.014
+    },
+    {
+      "case": "blurred",
+      "expected_arabic": [
+        "ممنوع الدخول"
+      ],
+      "actual_arabic": [],
+      "exact_arabic": false,
+      "display": [],
+      "translations": [],
+      "seconds": 0.786
+    },
+    {
+      "case": "latin_only",
+      "expected_arabic": [],
+      "actual_arabic": [],
+      "exact_arabic": true,
+      "display": [
+        "OPEN",
+        "EXIT 204"
+      ],
+      "translations": [],
+      "seconds": 0.593
+    },
+    {
+      "case": "blank",
+      "expected_arabic": [],
+      "actual_arabic": [],
+      "exact_arabic": true,
+      "display": [],
+      "translations": [],
+      "seconds": 0.761
+    }
+  ]
+}
