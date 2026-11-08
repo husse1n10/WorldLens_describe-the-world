@@ -32,9 +32,44 @@ def normalize(value):
     return ' '.join(unicodedata.normalize('NFKC', value).split())
 
 
-def evaluate(cache, font_path, latin_font, language):
-    if not features.check_feature('raqm'):
-        raise RuntimeError('This generated Arabic test needs Pillow with RAQM text shaping.')
+def choose_renderer(requested='auto'):
+    if requested not in ('auto', 'raqm', 'basic'):
+        raise ValueError('Unknown text renderer.')
+    has_raqm = features.check_feature('raqm')
+    if requested == 'raqm' and not has_raqm:
+        raise RuntimeError('RAQM was requested, but this Pillow installation does not have it. Use --renderer auto.')
+    if requested == 'raqm' or (requested == 'auto' and has_raqm):
+        return 'raqm'
+    try:
+        import arabic_reshaper  # noqa: F401
+        from bidi.algorithm import get_display  # noqa: F401
+    except ImportError as exc:
+        raise RuntimeError(
+            'The non-RAQM renderer needs arabic-reshaper and python-bidi. '
+            'From backend, install the updated requirements-arabic.txt with your virtual-environment Python.'
+        ) from exc
+    return 'reshaper-bidi'
+
+
+def draw_test_text(draw, position, text, font_path, size, renderer):
+    """Shape only generated pixels; OCR expectations keep logical Unicode text."""
+    raqm = renderer == 'raqm'
+    font = ImageFont.truetype(str(font_path), size,
+                             layout_engine=ImageFont.Layout.RAQM if raqm else ImageFont.Layout.BASIC)
+    if raqm:
+        draw.text(position, text, fill='black', font=font, anchor='ra',
+                  direction='rtl' if has_arabic(text) else 'ltr')
+    else:
+        if has_arabic(text):
+            import arabic_reshaper
+            from bidi.algorithm import get_display
+            text = get_display(arabic_reshaper.reshape(text))
+        # BASIC cannot accept a direction argument. Text is already in visual order.
+        draw.text(position, text, fill='black', font=font, anchor='ra')
+
+
+def evaluate(cache, font_path, latin_font, language, renderer='auto'):
+    renderer = choose_renderer(renderer)
     models = LocalModels(SimpleNamespace(ai_mode='local', model_cache=cache, inference_threads=2, arabic_text_enabled=True))
     rows = []
     try:
@@ -45,8 +80,8 @@ def evaluate(cache, font_path, latin_font, language):
                 size = 24 if name == 'small_text' else 64
                 for i, text in enumerate(lines):
                     arabic = has_arabic(text)
-                    font = ImageFont.truetype(str(font_path if arabic else latin_font), size)
-                    draw.text((930, 20+i*160), text, fill='black', font=font, anchor='ra', direction='rtl' if arabic else 'ltr')
+                    draw_test_text(draw, (930, 20+i*160), text,
+                                   font_path if arabic else latin_font, size, renderer)
                 if name == 'blurred':
                     image = image.filter(ImageFilter.GaussianBlur(2))
                 path = Path(temporary) / (name+'.png')
@@ -64,8 +99,12 @@ def evaluate(cache, font_path, latin_font, language):
         models.pool.shutdown(wait=True)
     return {'scope': 'Generated printed-text development cases only; not held-out camera, scene-understanding, or device acceptance.',
             'python': platform.python_version(), 'rapidocr': version('rapidocr'), 'onnxruntime': version('onnxruntime'),
-            'torch': version('torch'), 'transformers': version('transformers'), 'font': font_path.name,
-            'answer_language': language, 'ocr_revision': OCR_REVISION, 'translation_revision': TRANSLATION_REVISION,
+            'torch': version('torch'), 'transformers': version('transformers'),
+            'font': font_path.name, 'latin_font': latin_font.name,
+            'answer_language': language, 'text_renderer': renderer,
+            'reshaper_version': version('arabic-reshaper') if renderer == 'reshaper-bidi' else None,
+            'bidi_version': version('python-bidi') if renderer == 'reshaper-bidi' else None,
+            'ocr_revision': OCR_REVISION, 'translation_revision': TRANSLATION_REVISION,
             'arabic_positive_cases': sum(bool(row['expected_arabic']) for row in rows),
             'exact_arabic_positive': sum(bool(row['expected_arabic']) and row['exact_arabic'] for row in rows),
             'negative_cases': sum(not row['expected_arabic'] for row in rows),
@@ -79,9 +118,11 @@ def main():
     parser.add_argument('--font', type=Path, required=True)
     parser.add_argument('--latin-font', type=Path)
     parser.add_argument('--language', choices=['en', 'fr'], default='en')
+    parser.add_argument('--renderer', choices=['auto', 'raqm', 'basic'], default='auto',
+                        help='Auto uses RAQM when available, otherwise reshaper + bidi with BASIC layout.')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
-    report = evaluate(args.model_cache, args.font, args.latin_font or args.font, args.language)
+    report = evaluate(args.model_cache, args.font, args.latin_font or args.font, args.language, args.renderer)
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
     print(f"Arabic exact positives: {report['exact_arabic_positive']}/{report['arabic_positive_cases']}; "
           f"false Arabic on negatives: {report['false_arabic_on_negative_cases']}/{report['negative_cases']}. "

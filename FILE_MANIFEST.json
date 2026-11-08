@@ -38,7 +38,7 @@
     "backend/model-revisions.json": "fa7a3e2d014463aa1e970d98c2d0424ef4ca03a1269d4f1f3379223b9aa585bf",
     "backend/pyproject.toml": "1100b592024441379e1243c2520898043af3dd4baf5a8b4071e3afbf065ffe0c",
     "backend/requirements-ai.txt": "f50708b1bec561171878cb61b18b017b5a52616b1d062384961cc440a0640a0a",
-    "backend/requirements-arabic.txt": "849e06d1f8326ea227987dd50024e889fa29f76bc9769e6ae4047859b593e064",
+    "backend/requirements-arabic.txt": "29ddcc3fdaf7582f75f0b85070e28e3394392a9f09cbcceb65e686cae431a2fe",
     "backend/requirements-audit.txt": "9ec8fba7ae6ea9928219c18f9f2072f1ddefb177208a5aaab4d5b152d7f856c3",
     "backend/requirements-dev.txt": "9ff292ff57eb856b15f3cba592f85ec706cf729568993834e67aadb0086d1a86",
     "backend/requirements.txt": "b71dacc5b5fda327f4e0e259dd71b3740bcde219d9d667142839c0f47379852e",
@@ -47,7 +47,7 @@
     "backend/scripts/configure_database.py": "c8c50a47b9ae55b6fd788e677701c82ccc167993372b419abb9e63bafe1f48fd",
     "backend/scripts/create_dev_certificate.py": "aabe5dddd5f025599b1cbe771f7d0665ff72b87a56371c16e7647127f6fe148a",
     "backend/scripts/download_models.py": "93e39981f77a83aa98d169d0707b28e05688cd6edef5831cd4703a4db71e5955",
-    "backend/scripts/evaluate_arabic.py": "b88b27af4cff8f2b2aaad87aee1e53740b76f7ee447ad0429d14fa8f715da2c8",
+    "backend/scripts/evaluate_arabic.py": "6eeee216240909c696b3d166d687d0ba27a49a8e3f25552b66edd1ad4975f528",
     "backend/scripts/evaluate_ocr.py": "dccefefee6f963f97a07e57f838b0f3c33a68b2b670d583b56402db2100f5eda",
     "backend/scripts/evaluate_question.py": "813337740b8c047da2b63b45bba15c3ed8dc93d4110d227df59cfead6c127c7d",
     "backend/scripts/export_contracts.py": "18503cf78ef75b94134291a3a8a6acf1bb368fd8f481c72ee1fd13ff3aae6494",
@@ -104,7 +104,7 @@
     "docs/V060_TEST_RESULTS.md": "5ce8f50fe7ae3201f4f34ea946a7234575265b3d2f0e0476a4f311cebe18ee1f",
     "docs/V070_PERFORMANCE_AND_RETRIEVAL.md": "267a012cc7a289ebf07a4487142c843e909f1efac007243ea8c4007790ef37c4",
     "docs/V070_TEST_RESULTS.md": "e1b12a2d716979b3f513a51bbe4c1ef1b9e0363660e4956f86895064fdca32ba",
-    "docs/V080_ARABIC_TEXT.md": "6c3a148805b455a88ced03b5baf3b77d7176ddc5c459e241c495689127a23d15",
+    "docs/V080_ARABIC_TEXT.md": "f2aa6eae007cec9ba1ffe3ec54897360beeed7fe9f743be759fefc047bdff2c8",
     "docs/V080_TEST_RESULTS.md": "6bbcbcde5277203e854e4c8c367ecc91e08f6cf28cf99dc74856ea0ab53c285f",
     "docs/audit/ADDITIONAL_CHECKS.md": "f273aead378ae0370311d6d5ca57cd26e519753b559cf4f1de53dc428866e820",
     "docs/audit/BASELINE.json": "e54b1ad803353406512919a4727d813fc7c12feeea4f3cce08cbfc26b8658723",
@@ -265,6 +265,8 @@
     "mobile/test/preview_test.dart": "1d327d5dff4ac946b71addad3a444578fd598b216ac30fc082f9b543642741fd",
     "mobile/test/store_test.dart": "26491c8c9bbafe813a707115aeb231bdc9a46b608c4228db835e78909f72727f",
     "mobile/test/widget_test.dart": "3ea263f89f27792eb0a60f4e80a1091e849fc576e02844c1a232382d1f13fb24",
-    "scripts/package_release.py": "9204834d442fda7db8afea823bb4277bc81e12d885e100de6beec483385674aa"
+    "scripts/package_release.py": "9204834d442fda7db8afea823bb4277bc81e12d885e100de6beec483385674aa",
+    "backend/tests/test_arabic_evaluation.py": "81565c604f7e2f6fecd850cd84ffdf48255cb434e20118cfe89b48e8d482c614",
+    "docs/V080_WINDOWS_EVALUATION_FIX.md": "cbc474e5a450ccf7d309b72df618adae5b9a8814dfa9a77fc8c9bf78ff9e859e"
   }
 }

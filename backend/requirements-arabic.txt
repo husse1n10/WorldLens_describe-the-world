@@ -2,3 +2,5 @@
 rapidocr==3.10.0
 python-bidi==0.6.7
 onnxruntime==1.31.1
+# Generate Arabic evaluation images on Pillow builds without RAQM.
+arabic-reshaper==3.0.1
