@@ -6,7 +6,7 @@ Keep your current environment, app token, certificates, database, captures and d
 
 This also works when the existing app was extracted from a ZIP and has no Git history. It requires the `git` command and access to the private repository. Sign into GitHub if Git prompts you. The current update is on `fix/worldlens-reading-0.8.1`; `main` does not yet contain it.
 
-The commands create a separate temporary source checkout, validate the runtime file hashes and Python syntax, then update the existing backend. They keep source backups and preserve `.env`, the database, captures, certificates and other cached models. The object detector is fetched automatically only if its pinned weights are missing or invalid. No Python packages are reinstalled.
+The commands create a separate temporary source checkout and run its included self-contained installer. The installer reads the original runtime bytes from inside the small checked-in patch, independently of Git's source checkout format, and validates the file hashes and Python syntax before replacement. It keeps source backups and preserves `.env`, the database, captures, certificates and other cached models. The object detector is fetched automatically only if its pinned weights are missing or invalid. No Python packages are reinstalled.
 
 ```powershell
 cd "C:\Users\Hussein\Downloads\WorldLens_describe-the-world-main\WorldLens_describe-the-world-main\backend"
@@ -14,7 +14,7 @@ if (-not (Get-Command git -ErrorAction SilentlyContinue)) { throw 'Git is not in
 $worldLensUpdate = Join-Path $env:TEMP ("WorldLens-update-" + [guid]::NewGuid().ToString('N'))
 git clone --config core.autocrlf=false --depth 1 --branch fix/worldlens-reading-0.8.1 https://github.com/husse1n10/WorldLens_describe-the-world.git $worldLensUpdate
 if ($LASTEXITCODE -ne 0) { throw 'GitHub checkout failed. No update was applied.' }
-.\.venv\Scripts\python "$worldLensUpdate\backend\scripts\apply_update.py" --source "$worldLensUpdate\backend" --backend .
+.\.venv\Scripts\python "$worldLensUpdate\updates\WorldLens_v0.8.2_patch.zip" --backend .
 if ($LASTEXITCODE -ne 0) { throw 'Runtime update failed. The backend was not restarted.' }
 .\.venv\Scripts\python scripts/download_models.py --only objects
 if ($LASTEXITCODE -ne 0) { throw 'Object model setup failed. The backend was not restarted.' }
@@ -25,16 +25,15 @@ Refresh the browser and check for **v0.8.2 · Visual evidence** and object detec
 
 ### Recover a checkout that reports a checksum mismatch
 
-Git for Windows can convert LF line endings to CRLF during checkout. The runtime installer correctly refuses the changed bytes. New checkouts preserve backend bytes through `.gitattributes` and the explicit clone configuration above.
+Git checkout conversion or attributes can change the source bytes. The source-mode installer correctly refuses a checksum mismatch. `.gitattributes` and `core.autocrlf=false` cover the normal checkout case, but a higher-priority attribute can still force another format; the exact cause on a particular PC needs its hashes/configuration to establish.
 
-For an already downloaded temporary checkout from the commands above, keep the same PowerShell window and `$worldLensUpdate` value. Disable conversion only in that temporary checkout, then restore its tracked files from the existing Git objects. This does not fetch anything, modify global Git settings or reset your installed backend. Use this recovery only for the temporary update checkout, where you have not edited files.
+For an already downloaded temporary checkout from the commands above, keep the same PowerShell window and `$worldLensUpdate` value. Use the small self-contained patch already included in that checkout. Do not download another ZIP, reclone, edit expected hashes or disable verification. The SHA-256 check below verifies the tested 86,710-byte patch before executing it. The installer then verifies its own embedded runtime files. Only the object-model setup can require a download, if that weight is not already valid in the cache.
 
 ```powershell
-git -C $worldLensUpdate config core.autocrlf false
-if ($LASTEXITCODE -ne 0) { throw 'Could not configure the temporary checkout.' }
-git -C $worldLensUpdate checkout-index --all --force
-if ($LASTEXITCODE -ne 0) { throw 'Could not restore the temporary checkout.' }
-.\.venv\Scripts\python "$worldLensUpdate\backend\scripts\apply_update.py" --source "$worldLensUpdate\backend" --backend .
+$patch = Join-Path $worldLensUpdate 'updates\WorldLens_v0.8.2_patch.zip'
+if (-not (Test-Path -LiteralPath $patch -PathType Leaf)) { throw 'The included patch was not found. No update applied.' }
+if ((Get-FileHash -LiteralPath $patch -Algorithm SHA256).Hash -ne 'ae8b44171e11e3ab681d78170685fba456a5d85ca7c872bab61276204c219983') { throw 'Patch checksum mismatch. No update applied.' }
+.\.venv\Scripts\python $patch --backend .
 if ($LASTEXITCODE -ne 0) { throw 'Runtime update failed. The backend was not restarted.' }
 .\.venv\Scripts\python scripts/download_models.py --only objects
 if ($LASTEXITCODE -ne 0) { throw 'Object model setup failed. The backend was not restarted.' }

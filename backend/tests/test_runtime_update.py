@@ -173,8 +173,8 @@ def test_source_checkout_preflights_all_files_without_network(updater, tmp_path,
     assert (backend / 'models-cache/model.bin').read_bytes() == b'model weights'
 
 
-@pytest.mark.parametrize('with_attributes', [False, True])
-def test_windows_git_checkout_preserves_hashes_and_existing_checkout_recovers(updater, tmp_path, with_attributes):
+@pytest.mark.parametrize(('with_attributes', 'forced_eol'), [(False, False), (True, False), (True, True)])
+def test_windows_git_checkout_preserves_hashes_and_existing_checkout_recovers(updater, tmp_path, with_attributes, forced_eol):
     git = shutil.which('git')
     if git is None:
         pytest.skip('Git is required to exercise real checkout line-ending conversion.')
@@ -191,6 +191,9 @@ def test_windows_git_checkout_preserves_hashes_and_existing_checkout_recovers(up
         path.write_bytes(data)
     (repository / 'backend' / updater.MANIFEST_NAME).write_bytes(
         (root / 'backend' / updater.MANIFEST_NAME).read_bytes())
+    (repository / 'updates').mkdir()
+    (repository / 'updates/WorldLens_v0.8.2_patch.zip').write_bytes(
+        (root / 'updates/WorldLens_v0.8.2_patch.zip').read_bytes())
     if with_attributes:
         (repository / '.gitattributes').write_bytes((root / '.gitattributes').read_bytes())
     environment = dict(os.environ, GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull,
@@ -205,13 +208,21 @@ def test_windows_git_checkout_preserves_hashes_and_existing_checkout_recovers(up
     git_command('-C', str(repository), '-c', 'user.name=WorldLens test',
                 '-c', 'user.email=worldlens-test@example.invalid', 'commit', '-m', 'Test source')
     git_command('clone', '--config', 'core.autocrlf=true', str(repository), str(checkout))
+    if forced_eol:
+        # A local attribute has precedence over both core.autocrlf and root attributes.
+        (checkout / '.git/info/attributes').write_text('backend/** text eol=crlf\n')
+        for name in [*updater.RUNTIME_FILES, updater.MANIFEST_NAME]:
+            (checkout / 'backend' / name).unlink()
+        git_command('-C', str(checkout), 'checkout-index', '--all', '--force')
 
-    def install():
-        return subprocess.run([sys.executable, str(checkout / 'backend/scripts/apply_update.py'),
-                               '--source', str(checkout / 'backend'), '--backend', str(installed)],
+    def install(archive=False):
+        command = ([sys.executable, str(checkout / 'updates/WorldLens_v0.8.2_patch.zip')]
+                   if archive else [sys.executable, str(checkout / 'backend/scripts/apply_update.py'),
+                                    '--source', str(checkout / 'backend')])
+        return subprocess.run([*command, '--backend', str(installed)],
                               capture_output=True, text=True, env=environment, timeout=30)
 
-    if not with_attributes:
+    if not with_attributes or forced_eol:
         assert b'\r\n' in (checkout / 'backend/app/__init__.py').read_bytes()
         result = install()
         assert result.returncode == 1
@@ -222,8 +233,14 @@ def test_windows_git_checkout_preserves_hashes_and_existing_checkout_recovers(up
         git_command('-C', str(checkout), 'config', 'core.autocrlf', 'false')
         git_command('-C', str(checkout), 'checkout-index', '--all', '--force')
 
-    assert all((checkout / 'backend' / name).read_bytes() == data for name, data in canonical.items())
-    result = install()
+    if forced_eol:
+        # Configuration alone cannot repair an explicitly forced checkout format.
+        assert install().returncode == 1
+        assert all((installed / name).read_bytes() == data for name, data in old.items())
+        result = install(archive=True)
+    else:
+        assert all((checkout / 'backend' / name).read_bytes() == data for name, data in canonical.items())
+        result = install()
     assert result.returncode == 0, result.stderr
     assert all((installed / name).read_bytes() == data for name, data in canonical.items())
     assert (installed / '.env').read_text() == 'PRIVATE SETTINGS'
