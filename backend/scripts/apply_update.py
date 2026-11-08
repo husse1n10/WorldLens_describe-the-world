@@ -1,7 +1,8 @@
 """Apply the v0.8.2 runtime patch after stopping the backend.
 
-Downloads and validates the complete patch before replacing source files. Uses
-only the standard library and leaves a backup for rollback or review.
+Validates the complete patch before replacing source files. Accepts an archive,
+a Git checkout or a pinned public revision. Uses only the standard library and
+leaves a backup for rollback or review.
 """
 
 import argparse
@@ -66,6 +67,27 @@ def archive_reader(archive):
     return read
 
 
+def source_reader(source):
+    """Read the runtime allowlist from an authenticated local Git checkout."""
+    root = Path(source).resolve(strict=True)
+    if not root.is_dir():
+        raise ValueError('Choose the source checkout\'s backend directory.')
+
+    def read(relative):
+        if relative not in RUNTIME_FILES | {MANIFEST_NAME}:
+            raise ValueError('Unexpected source file in the update.')
+        path = root / relative
+        if path.is_symlink() or root not in path.resolve().parents:
+            raise ValueError('Update source escapes the checkout directory.')
+        with path.open('rb') as item:
+            data = item.read(2 * 1024 * 1024 + 1)
+        if len(data) > 2 * 1024 * 1024:
+            raise ValueError('Update file exceeds the size limit.')
+        return data
+
+    return read
+
+
 def write_atomic(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     descriptor, name = tempfile.mkstemp(prefix='.worldlens-', dir=path.parent)
@@ -78,14 +100,19 @@ def write_atomic(path, data):
         temporary.unlink(missing_ok=True)
 
 
-def apply_update(backend, revision=None, fetch=download, archive=None):
-    if archive is None and not re.fullmatch(r'[0-9a-f]{40}', revision or ''):
+def apply_update(backend, revision=None, fetch=download, archive=None, source=None):
+    if sum(value is not None for value in (revision, archive, source)) != 1:
+        raise ValueError('Choose exactly one revision, archive or source checkout.')
+    if revision is not None and not re.fullmatch(r'[0-9a-f]{40}', revision):
         raise ValueError('Use the full pinned GitHub commit SHA.')
     backend = Path(backend).resolve()
     if not (backend / 'app/main.py').is_file():
         raise ValueError('Choose the backend directory containing app/main.py.')
     if archive is not None:
         fetch = archive_reader(archive)
+        base = ''
+    elif source is not None:
+        fetch = source_reader(source)
         base = ''
     else:
         base = f'https://raw.githubusercontent.com/husse1n10/WorldLens_describe-the-world/{revision}/backend/'
@@ -148,13 +175,14 @@ def apply_update(backend, revision=None, fetch=download, archive=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    source = parser.add_mutually_exclusive_group(required=True)
-    source.add_argument('--revision')
-    source.add_argument('--archive', type=Path)
+    inputs = parser.add_mutually_exclusive_group(required=True)
+    inputs.add_argument('--revision')
+    inputs.add_argument('--archive', type=Path)
+    inputs.add_argument('--source', type=Path, help='Backend directory in an authenticated Git checkout.')
     parser.add_argument('--backend', type=Path, default=Path(__file__).resolve().parents[1])
     args = parser.parse_args()
     try:
-        backup = apply_update(args.backend, args.revision, archive=args.archive)
+        backup = apply_update(args.backend, args.revision, archive=args.archive, source=args.source)
     except (OSError, ValueError, SyntaxError, RuntimeError, BadZipFile, KeyError) as error:
         parser.exit(1, f'Update not completed: {error}\n')
     print(f'Updated {len(RUNTIME_FILES)} runtime files to v{VERSION}. Previous source files: {backup}')

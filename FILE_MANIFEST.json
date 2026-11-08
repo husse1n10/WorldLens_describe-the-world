@@ -12,7 +12,7 @@
     "UPGRADE_V070_WINDOWS.md": "97605c19de97dc12c471814411a6cc69af3acdea303eb81ff62d977d35267cca",
     "UPGRADE_V080_WINDOWS.md": "9447112ffd6541403889fab8a67b71e28c958e56e5fa9e556c078b136ce74a0c",
     "UPGRADE_V081_WINDOWS.md": "e1cb3cd8942d8d7afb057ce4f1f15606c6a0bb9e0a0b12ebe2153b5eec0b5522",
-    "UPGRADE_V082_WINDOWS.md": "81bcd0d11884a0fcc27ea60096661c8d2fd1adf6f44a6fc80d4cecfc034c80f0",
+    "UPGRADE_V082_WINDOWS.md": "83dbee796200401b59c5f69c3aadc7eb7b99a99972a52b90a136f9085488e9f1",
     "backend/.env.example": "02752a7b61161589e4f10eafb2657d47eae1218d6d1804f02f0e5bf2486d97a7",
     "backend/app/__init__.py": "8e4b8f4a7daae8f6bc392d140b587ce9d6d725447fb98117f877124afc755346",
     "backend/app/answer_policy.py": "025b02b46ef226bfb78c8ac099b908403ef5f8bd672715e14003cddf4436616f",
@@ -47,9 +47,9 @@
     "backend/requirements-dev.txt": "9ff292ff57eb856b15f3cba592f85ec706cf729568993834e67aadb0086d1a86",
     "backend/requirements.txt": "b71dacc5b5fda327f4e0e259dd71b3740bcde219d9d667142839c0f47379852e",
     "backend/runtime-update-v081.json": "8567e20bb5dc1fd7ab3376f6c6b240c02859015a5c0edc7fab8fb863c5eb9af4",
-    "backend/runtime-update-v082.json": "be484a6d98b712915456d9792388149a1f8f9039ea2bac25f5293ca43093106c",
+    "backend/runtime-update-v082.json": "fd9e1d03b4012538b37140bc71462bb4af5a47e543f0354c573d18da0e381dfb",
     "backend/schema/create_database.sql": "7c6fcd1a92521dfaac7841eb9b5957b005298f245a0d4d9238c320657cb65686",
-    "backend/scripts/apply_update.py": "7315f78ea6a8bd8d9c97adc0feb85776687ac3cfe80a6a703975df5cf169924c",
+    "backend/scripts/apply_update.py": "baf055497e6080ed29f9ac1e1eb654c65847dbc91209d58428ec50f821ce374d",
     "backend/scripts/check_provider.py": "8f243002e2f30ee5bfaced7ea351d71aab372cebc1ae646a44059e56d3e464c7",
     "backend/scripts/configure_database.py": "c8c50a47b9ae55b6fd788e677701c82ccc167993372b419abb9e63bafe1f48fd",
     "backend/scripts/create_dev_certificate.py": "aabe5dddd5f025599b1cbe771f7d0665ff72b87a56371c16e7647127f6fe148a",
@@ -81,7 +81,7 @@
     "backend/tests/test_question_migration.py": "dbfbd5fa6aa223d04dcffc02ad1f3d6dd16ac06174778c3528e61508571ba189",
     "backend/tests/test_retention_v06.py": "14256b385b61d176d3564dcbc415de1f23c6354109c718440819569477c899b7",
     "backend/tests/test_retrieval_v07.py": "9d17e67a9735bb678c0d620037f6ac9e7cad7b77ac7a7dd9520871652e3d54f4",
-    "backend/tests/test_runtime_update.py": "e80d6379849e1f304c2f809183259ce4c43ad225f22bfc50af158ed62aac0ecb",
+    "backend/tests/test_runtime_update.py": "3fdcb5529a33bf86c0a4748ee2c6e4c69f4da7fe7cfaef79463bbd668ccf172a",
     "backend/tests/test_setup.py": "0fdcf5a2d453fcf7979a8234ba92fac3dc0a7997ccf48291dd8a3e462f85a80a",
     "backend/tests/test_v04.py": "d988192aaa8f54e9104ed2613f52a71fd87b73fc0249559989fe4d88189f2e80",
     "backend/tests/test_visual_evidence.py": "e73e0bcb7cc5367718d06e3ba871e168a557e905e1027fc5431146909d9ef640",
@@ -316,6 +316,6 @@
     "scripts/package_release.py": "82c5e7d6fc7ff900d0cfb467448e64c60b5e455c3bb557a5dc40bd378350e230",
     "updates/WorldLens_test_tools.zip": "9b2a81a73f4fd04ff0b863ca4ef827ace0b06b202d6c84f1ceaf83ebe7a5b584",
     "updates/WorldLens_v0.8.1_patch.zip": "f1816b36c98358c32e90a81e0b38d5b9feac648728dff28521c784a3d9594fba",
-    "updates/WorldLens_v0.8.2_patch.zip": "9133afe466b6c7490b86f1311f07b9ac79b3ac73c3d0adc1fc5f79da5525d06d"
+    "updates/WorldLens_v0.8.2_patch.zip": "ae8b44171e11e3ab681d78170685fba456a5d85ca7c872bab61276204c219983"
   }
 }

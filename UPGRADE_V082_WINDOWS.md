@@ -2,6 +2,27 @@
 
 Keep your current environment, app token, certificates, database, captures and downloaded models. Stop the backend with **Ctrl+C in its PowerShell window** before installing.
 
+## Direct GitHub update, without a manual ZIP download
+
+This also works when the existing app was extracted from a ZIP and has no Git history. It requires the `git` command and access to the private repository. Sign into GitHub if Git prompts you. The current update is on `fix/worldlens-reading-0.8.1`; `main` does not yet contain it.
+
+The commands create a separate temporary source checkout, validate the runtime file hashes and Python syntax, then update the existing backend. They keep source backups and preserve `.env`, the database, captures, certificates and other cached models. The object detector is fetched automatically only if its pinned weights are missing or invalid. No Python packages are reinstalled.
+
+```powershell
+cd "C:\Users\Hussein\Downloads\WorldLens_describe-the-world-main\WorldLens_describe-the-world-main\backend"
+if (-not (Get-Command git -ErrorAction SilentlyContinue)) { throw 'Git is not installed. No files were changed.' }
+$worldLensUpdate = Join-Path $env:TEMP ("WorldLens-update-" + [guid]::NewGuid().ToString('N'))
+git clone --depth 1 --branch fix/worldlens-reading-0.8.1 https://github.com/husse1n10/WorldLens_describe-the-world.git $worldLensUpdate
+if ($LASTEXITCODE -ne 0) { throw 'GitHub checkout failed. No update was applied.' }
+.\.venv\Scripts\python "$worldLensUpdate\backend\scripts\apply_update.py" --source "$worldLensUpdate\backend" --backend .
+if ($LASTEXITCODE -ne 0) { throw 'Runtime update failed. The backend was not restarted.' }
+.\.venv\Scripts\python scripts/download_models.py --only objects
+if ($LASTEXITCODE -ne 0) { throw 'Object model setup failed. The backend was not restarted.' }
+.\.venv\Scripts\python scripts/run.py
+```
+
+Refresh the browser and check for **v0.8.2 · Visual evidence** and object detection available in Settings. These commands do not turn the existing ZIP folder into a Git checkout, so do not run `git pull` there. Keep using the separate source checkout for future updates. The clone contains the evaluation tooling too; its documentation is under `docs/EVALUATION_WORKFLOW.md`.
+
 ## Offline update with the object model included
 
 Save `WorldLens_v0.8.2_offline.zip` to Downloads. This is a Python-executable ZIP; **do not extract it**. The installer checks the complete source and the pinned YOLOX model before replacement, keeps source backups under `upgrade-backups/`, and attempts rollback if a write fails. It adds the one object model and leaves the existing OCR, translation, vision, CLIP and Whisper weights alone. The Apache model license is included.

@@ -110,14 +110,20 @@ def test_local_private_repo_archive_needs_no_network_and_validates_before_instal
         assert (tmp_path / '.env').read_text() == 'PRIVATE SETTINGS'
 
 
-def test_self_contained_patch_runs_in_a_fresh_python_process(updater, tmp_path):
+@pytest.mark.parametrize('method', ['archive', 'source'])
+def test_patch_runs_in_a_fresh_python_process(updater, tmp_path, method):
     old, _, _, _ = fixture_update(updater, tmp_path)
     root = Path(__file__).parents[2]
     spec = importlib.util.spec_from_file_location('build_patch_test', root / 'scripts/build_runtime_patch.py')
     builder = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(builder)
-    archive = builder.build(tmp_path / 'WorldLens_v0.8.2_patch.zip')
-    result = subprocess.run([sys.executable, str(archive), '--backend', str(tmp_path)],
+    if method == 'archive':
+        archive = builder.build(tmp_path / 'WorldLens_v0.8.2_patch.zip')
+        command = [sys.executable, str(archive)]
+    else:
+        command = [sys.executable, str(root / 'backend/scripts/apply_update.py'),
+                   '--source', str(root / 'backend')]
+    result = subprocess.run([*command, '--backend', str(tmp_path)],
                             capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
     assert f'Updated {len(updater.RUNTIME_FILES)} runtime files to v0.8.2' in result.stdout
@@ -125,6 +131,44 @@ def test_self_contained_patch_runs_in_a_fresh_python_process(updater, tmp_path):
         assert (tmp_path / name).read_bytes() == (root / 'backend' / name).read_bytes()
     assert (tmp_path / '.env').read_text() == 'PRIVATE SETTINGS'
     assert (tmp_path / 'models-cache/model.bin').read_bytes() == b'model weights'
+
+
+@pytest.mark.parametrize('problem', [None, 'checksum', 'missing', 'escape', 'oversize'])
+def test_source_checkout_preflights_all_files_without_network(updater, tmp_path, problem):
+    backend = tmp_path / 'installed'
+    old, new, manifest, _ = fixture_update(updater, backend)
+    checkout = tmp_path / 'checkout/backend'
+    checkout.mkdir(parents=True)
+    for name, data in new.items():
+        path = checkout / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    (checkout / updater.MANIFEST_NAME).write_text(json.dumps(manifest))
+    (checkout / '.env').write_text('DO NOT INSTALL THIS')
+    changed = checkout / 'app/main.py'
+    if problem == 'checksum':
+        changed.write_bytes(b'corrupt')
+    elif problem == 'missing':
+        changed.unlink()
+    elif problem == 'escape':
+        changed.unlink()
+        changed.symlink_to(backend / 'app/main.py')
+    elif problem == 'oversize':
+        changed.write_bytes(b'x' * (2 * 1024 * 1024 + 1))
+
+    def forbidden(*args):
+        pytest.fail('Local checkout attempted a network request')
+
+    if problem:
+        with pytest.raises((OSError, ValueError)):
+            updater.apply_update(backend, fetch=forbidden, source=checkout)
+        assert all((backend / name).read_bytes() == data for name, data in old.items())
+        assert not (backend / 'upgrade-backups').exists()
+    else:
+        updater.apply_update(backend, fetch=forbidden, source=checkout)
+        assert all((backend / name).read_bytes() == data for name, data in new.items())
+    assert (backend / '.env').read_text() == 'PRIVATE SETTINGS'
+    assert (backend / 'models-cache/model.bin').read_bytes() == b'model weights'
 
 
 @pytest.mark.parametrize('problem', [None, 'checksum', 'outside', 'missing'])

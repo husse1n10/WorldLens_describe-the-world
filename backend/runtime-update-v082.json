@@ -16,7 +16,7 @@
     "app/telemetry.py": "242a73f9ea73f394783e424d515e20f3cd17ea93a3c9f2d2b43ca460172eb744",
     "app/worker.py": "b8ccaa8a4774e44337556dce956ba4e334f20b9d4487a86a934a8e8f8c06e517",
     "model-revisions.json": "21813b16ed91c38248ac4a2c8d0e20f02b600ac2a12473f9a35e294d07c77f52",
-    "scripts/apply_update.py": "7315f78ea6a8bd8d9c97adc0feb85776687ac3cfe80a6a703975df5cf169924c",
+    "scripts/apply_update.py": "baf055497e6080ed29f9ac1e1eb654c65847dbc91209d58428ec50f821ce374d",
     "scripts/download_models.py": "d38256b792ba7d9dee2ebc6aca47cb7506704771cb397025ea0425bde35c6548",
     "scripts/evaluate_visual.py": "b82180eb9bf92cc6f2225787d3e3114eeb37a5ea952217f2348ad3bfcb25440f",
     "scripts/summarize_performance.py": "05dae916028ab0a6c6b650bfc2a094bec9bc2e9662266851bb6c1c258211e1e7",
