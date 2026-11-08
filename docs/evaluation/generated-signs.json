@@ -1,0 +1,17 @@
+{
+  "dataset_label": "Five previously used generated development signs; not held-out camera data",
+  "consent_confirmed": true,
+  "images": [
+    {"id":"reception","file":"Front-facing Arabic reception sign.png","mode":"read","ocr_reference":"مكتب الاستقبال"},
+    {"id":"library","file":"Arabic Library Notice on a Wooden Desk.png","mode":"read","ocr_reference":"تفتح المكتبة أبوابها من الصباح حتى المساء. يرجى المحافظة على الهدوء وإعادة الكتب إلى أماكنها. للمساعدة، اسأل الموظف عند مكتب الاستقبال."},
+    {"id":"pharmacy","file":"Bilingual pharmacy sign in daylight.png","mode":"read","ocr_reference":"صيدلية Pharmacy"},
+    {"id":"price","file":"Arabic price card on shop counter.png","mode":"read","ocr_reference":"السعر ٥٠٠٠ ليرة"},
+    {"id":"no-smoking","file":"Warm-lit Arabic no-smoking sign.png","mode":"read","ocr_reference":"ممنوع التدخين"}
+  ],
+  "questions": [
+    {"id":"reception-selected","scope":"selected","source_case_id":"reception","question":"What does the reception sign say?","language":"en","expected_case_ids":["reception"]},
+    {"id":"pharmacy-memory","scope":"recent","question":"What does the pharmacy sign say?","language":"en","expected_case_ids":["pharmacy"]},
+    {"id":"unrelated-timetable","scope":"recent","question":"What did the train timetable say?","language":"en","expected_case_ids":[]},
+    {"id":"no-smoking-french","scope":"selected","source_case_id":"no-smoking","question":"Que signifie le panneau ?","language":"fr","expected_case_ids":["no-smoking"]}
+  ]
+}

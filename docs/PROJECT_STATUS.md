@@ -4,6 +4,8 @@ The assignment PDF is mapped in [ASSIGNMENT_REQUIREMENTS.md](ASSIGNMENT_REQUIREM
 
 Install using [UPGRADE_V082_WINDOWS.md](../UPGRADE_V082_WINDOWS.md). The [v0.8.1 Windows baseline](V081_WINDOWS_BASELINE.md) confirmed reading/memory fixes and exposed weak clear-sign Find/Describe behavior. YOLOX now supplies supported common-object evidence; generic signs/doors remain outside its vocabulary, with cautious text-location feedback instead of an invented physical detection.
 
+Additional evaluation tooling now records speed, raw OCR error, recent-memory source quality and actual human judgments/feedback; see [EVALUATION_WORKFLOW.md](EVALUATION_WORKFLOW.md). The current full backend suite has **307 passing tests with the explicit synthetic loopback option**, including 15 new evaluator checks. The default WebRTC discovery path is still restricted here. This is separate from the earlier default 291-pass/one-blocked run, and does not establish phone acceptance. The new evaluator has not yet collected target-laptop quality/feedback results. Runtime source, the v0.8.2 offline update and the diagram are unchanged by this diagnostics-only work.
+
 ## Historical v0.8.0 snapshot
 
 The table and counts below are retained as earlier development history. They are not the current v0.8.2 test totals or acceptance status.

@@ -74,6 +74,8 @@ flutter test
 
 Backend tests use an isolated temporary SQLite database by default. For MySQL validation, set `TEST_DATABASE_URL` to a dedicated disposable database whose name ends in `_test`; the tests reset it. Never point tests at a database you want to keep.
 
+For a synthetic WebRTC run in environments that cannot enumerate interfaces, use `python -m pytest -q --webrtc-loopback` from `backend`. The explicit option applies only to the synthetic stream test and records loopback scope; it does not verify phone/LAN streaming. The normal discovery test is retained. See [evaluation workflow](docs/EVALUATION_WORKFLOW.md) for a camera-free HTTP runner that records actual speed/source/OCR observations and keeps unjudged answers and missing tester feedback marked as unmeasured. Its executable [test tools ZIP](updates/WorldLens_test_tools.zip) works with the existing environment without updating app source.
+
 Run one server process only. The bounded AI worker, WebRTC peers and consent locks live in that process. This is a classroom LAN prototype, not a multi-user public service. It must not be used to decide whether walking or crossing is safe.
 
 Older files under `docs/` are retained as development history. Use `docs/V082_VISUAL_EVIDENCE.md` and `docs/ASSIGNMENT_REQUIREMENTS.md` for the current code and submission checklist. Earlier logs and screenshots are historical evidence, not new v0.8.2 device validation.

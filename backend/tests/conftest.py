@@ -17,6 +17,23 @@ from app.privacy import RedactedFrame
 TOKEN = "test-only-" + "a" * 40
 
 
+def pytest_addoption(parser):
+    parser.addoption('--webrtc-loopback', action='store_true', default=False,
+                     help='Use 127.0.0.1 for the synthetic WebRTC integration test only; does not verify phone/LAN.')
+
+
+@pytest.fixture(autouse=True)
+def synthetic_loopback_transport(request, monkeypatch, record_testsuite_property):
+    if (request.config.getoption('--webrtc-loopback')
+            and request.node.name == 'test_real_webrtc_sends_only_processed_video_and_stops_on_revoke'):
+        import aioice.ice
+
+        # Only interface discovery is substituted. Real peer negotiation,
+        # sockets, encoded video, protected output and revocation still run.
+        monkeypatch.setattr(aioice.ice, 'get_host_addresses', lambda use_ipv4, use_ipv6: ['127.0.0.1'] if use_ipv4 else [])
+        record_testsuite_property('webrtc_transport_scope', 'synthetic IPv4 loopback; phone/LAN not tested')
+
+
 @pytest.fixture
 def image_bytes():
     output = io.BytesIO()
