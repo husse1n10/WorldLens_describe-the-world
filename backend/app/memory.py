@@ -45,12 +45,14 @@ def tokens(value):
 
 def _texts(row):
     result = row.get('result') or {}
+    detected = ' '.join(str(item.get(field, '')) for item in result.get('objects', [])
+                        if item.get('source') == 'yolox' for field in ('label', 'source_label', 'detail'))
     evidence = result.get('ocr_evidence', [])
     ocr = ' '.join(r.get('text', '') for r in evidence
                    if not (has_arabic(r.get('text', '')) and any(c.isdecimal() for c in r.get('text', '')))) if evidence else ' '.join(str(value) for value in result.get('readable_text', []))
     # A requested Find target or a cautious miss is not evidence it was seen.
     if result.get('scan_options', {}).get('mode') == 'find' and result.get('find_result', {}).get('status') != 'found':
-        return ocr, ''
+        return ocr, detected
     if not result:
         return ocr, row.get('search_text') or ''  # Legacy fallback, never treated as OCR.
     parts = [result.get('description', '')]
@@ -58,7 +60,7 @@ def _texts(row):
                           ('findings', ('label', 'detail', 'evidence'))]:
         for item in result.get(group, []):
             parts.extend(str(item.get(field, '')) for field in fields)
-    return ocr, ' '.join(parts)
+    return ocr, ' '.join(parts) + ' ' + detected
 
 
 def _cosine(a, b):

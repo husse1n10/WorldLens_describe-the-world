@@ -1,6 +1,12 @@
-# Current status — v0.8.0, 7 November 2026
+# Current status — v0.8.2, 8 November 2026
 
-Use README, UPGRADE_V080_WINDOWS.md, V080_ARABIC_TEXT.md and V080_TEST_RESULTS.md as current entry points. The first optional Arabic camera-text implementation is complete, with measured limitations and opt-in installation. Real-camera and Windows/Samsung acceptance remain open. The actual assignment rubric is still needed for course-completion claims.
+The assignment PDF is mapped in [ASSIGNMENT_REQUIREMENTS.md](ASSIGNMENT_REQUIREMENTS.md). The v0.8.2 code adds local YOLOX object metadata and original-preserving visual enhancement. It has 291 passing backend tests with one environment-blocked WebRTC test, 68 passing browser-controller tests, 18 actual object/enhancement component cases, and unchanged OCR readings on the five generated signs. See [V082_VISUAL_EVIDENCE.md](V082_VISUAL_EVIDENCE.md). Windows installation/acceptance of v0.8.2, final phone/accessibility checks, measured evaluation, feedback and submission materials remain open. The Flutter source is older and separately unverified.
+
+Install using [UPGRADE_V082_WINDOWS.md](../UPGRADE_V082_WINDOWS.md). The [v0.8.1 Windows baseline](V081_WINDOWS_BASELINE.md) confirmed reading/memory fixes and exposed weak clear-sign Find/Describe behavior. YOLOX now supplies supported common-object evidence; generic signs/doors remain outside its vocabulary, with cautious text-location feedback instead of an invented physical detection.
+
+## Historical v0.8.0 snapshot
+
+The table and counts below are retained as earlier development history. They are not the current v0.8.2 test totals or acceptance status.
 
 | Area | Current state | Remaining evidence/work |
 |---|---|---|

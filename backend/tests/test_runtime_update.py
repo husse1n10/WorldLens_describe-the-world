@@ -32,11 +32,11 @@ def fixture_update(module, tmp_path):
     (tmp_path / '.env').write_text('PRIVATE SETTINGS')
     (tmp_path / 'models-cache').mkdir()
     (tmp_path / 'models-cache/model.bin').write_bytes(b'model weights')
-    manifest = {'version': '0.8.1', 'files': {name: hashlib.sha256(data).hexdigest() for name, data in new.items()}}
+    manifest = {'version': '0.8.2', 'files': {name: hashlib.sha256(data).hexdigest() for name, data in new.items()}}
 
     def fetch(url):
         name = url.split('/backend/', 1)[1]
-        return json.dumps(manifest).encode() if name == 'runtime-update-v081.json' else new[name]
+        return json.dumps(manifest).encode() if name == 'runtime-update-v082.json' else new[name]
 
     return old, new, manifest, fetch
 
@@ -89,9 +89,9 @@ def test_local_private_repo_archive_needs_no_network_and_validates_before_instal
     old, new, manifest, _ = fixture_update(updater, tmp_path)
     archive = tmp_path / 'downloaded.zip'
     with ZipFile(archive, 'w', ZIP_DEFLATED) as target:
-        target.writestr('WorldLens-branch/backend/runtime-update-v081.json', json.dumps(manifest))
+        target.writestr('WorldLens-branch/backend/runtime-update-v082.json', json.dumps(manifest))
         if problem == 'duplicate':
-            target.writestr('another/backend/runtime-update-v081.json', json.dumps(manifest))
+            target.writestr('another/backend/runtime-update-v082.json', json.dumps(manifest))
         for name, data in new.items():
             if name == 'app/main.py' and problem in ('oversize', 'corrupt'):
                 data = b'broken' if problem == 'corrupt' else b'x' * (2 * 1024 * 1024 + 1)
@@ -116,12 +116,38 @@ def test_self_contained_patch_runs_in_a_fresh_python_process(updater, tmp_path):
     spec = importlib.util.spec_from_file_location('build_patch_test', root / 'scripts/build_runtime_patch.py')
     builder = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(builder)
-    archive = builder.build(tmp_path / 'WorldLens_v0.8.1_patch.zip')
+    archive = builder.build(tmp_path / 'WorldLens_v0.8.2_patch.zip')
     result = subprocess.run([sys.executable, str(archive), '--backend', str(tmp_path)],
                             capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
-    assert 'Updated 9 runtime files to v0.8.1' in result.stdout
+    assert f'Updated {len(updater.RUNTIME_FILES)} runtime files to v0.8.2' in result.stdout
     for name in old:
         assert (tmp_path / name).read_bytes() == (root / 'backend' / name).read_bytes()
+    assert (tmp_path / '.env').read_text() == 'PRIVATE SETTINGS'
+    assert (tmp_path / 'models-cache/model.bin').read_bytes() == b'model weights'
+
+
+@pytest.mark.parametrize('problem', [None, 'checksum', 'outside', 'missing'])
+def test_bundled_model_is_pinned_and_installed_atomically_without_touching_other_weights(updater, tmp_path, monkeypatch, problem):
+    old, new, manifest, _ = fixture_update(updater, tmp_path)
+    data = b'controlled-test-model-bytes'
+    digest = hashlib.sha256(data).hexdigest()
+    monkeypatch.setattr(updater, 'MODEL_SHA256', digest)
+    manifest['models'] = {updater.MODEL_PATH if problem != 'outside' else 'models-cache/other.onnx': digest}
+    archive = tmp_path / 'offline.zip'
+    with ZipFile(archive, 'w', ZIP_DEFLATED) as target:
+        target.writestr('backend/' + updater.MANIFEST_NAME, json.dumps(manifest))
+        for name, content in new.items():
+            target.writestr('backend/' + name, content)
+        if problem != 'missing':
+            target.writestr('backend/' + updater.MODEL_PATH, b'corrupt' if problem == 'checksum' else data)
+    if problem:
+        with pytest.raises(ValueError):
+            updater.apply_update(tmp_path, archive=archive)
+        assert all((tmp_path / name).read_bytes() == content for name, content in old.items())
+        assert not (tmp_path / 'upgrade-backups').exists()
+    else:
+        updater.apply_update(tmp_path, archive=archive)
+        assert (tmp_path / updater.MODEL_PATH).read_bytes() == data
     assert (tmp_path / '.env').read_text() == 'PRIVATE SETTINGS'
     assert (tmp_path / 'models-cache/model.bin').read_bytes() == b'model weights'

@@ -1,4 +1,4 @@
-"""Apply the pinned v0.8.1 runtime patch after stopping the backend.
+"""Apply the v0.8.2 runtime patch after stopping the backend.
 
 Downloads and validates the complete patch before replacing source files. Uses
 only the standard library and leaves a backup for rollback or review.
@@ -16,10 +16,19 @@ from urllib.request import urlopen
 from uuid import uuid4
 from zipfile import BadZipFile, ZipFile
 
+VERSION = '0.8.2'
+MANIFEST_NAME = 'runtime-update-v082.json'
+MODEL_PATH = 'models-cache/object_detection_yolox_2022nov.onnx'
+MODEL_SHA256 = 'c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063'
 RUNTIME_FILES = frozenset({
     'app/__init__.py', 'app/answer_policy.py', 'app/arabic_text.py',
     'app/local_models.py', 'app/main.py', 'app/memory.py', 'app/providers.py',
     'web/app.js', 'web/index.html',
+    'app/config.py', 'app/schemas.py', 'app/assistance.py', 'app/worker.py',
+    'app/telemetry.py', 'app/object_detection.py', 'app/image_processing.py',
+    'model-revisions.json', 'scripts/download_models.py', 'scripts/evaluate_visual.py',
+    'scripts/summarize_performance.py', 'scripts/apply_update.py',
+    'third_party/yolox/LICENSE', 'third_party/yolox/NOTICE.md',
 })
 
 
@@ -35,21 +44,22 @@ def archive_reader(archive):
     """Read only known patch members; never extract archive paths to disk."""
     with ZipFile(archive) as source:
         manifests = [name for name in source.namelist()
-                     if name.endswith('backend/runtime-update-v081.json')]
+                     if name.endswith('backend/' + MANIFEST_NAME)]
         if len(manifests) != 1:
-            raise ValueError('Choose one complete WorldLens v0.8.1 patch archive.')
-        prefix = manifests[0][:-len('runtime-update-v081.json')]
+            raise ValueError('Choose one complete WorldLens v0.8.2 patch archive.')
+        prefix = manifests[0][:-len(MANIFEST_NAME)]
 
     def read(relative):
         with ZipFile(archive) as source:
             name = prefix + relative
             if source.namelist().count(name) != 1:
                 raise ValueError(f'Missing or duplicate patch member: {relative}')
-            if source.getinfo(name).file_size > 2 * 1024 * 1024:
+            maximum = 40_000_000 if relative == MODEL_PATH else 2 * 1024 * 1024
+            if source.getinfo(name).file_size > maximum:
                 raise ValueError('Update file exceeds the size limit.')
             with source.open(name) as item:
-                data = item.read(2 * 1024 * 1024 + 1)
-            if len(data) > 2 * 1024 * 1024:
+                data = item.read(maximum + 1)
+            if len(data) > maximum:
                 raise ValueError('Update file exceeds the size limit.')
             return data
 
@@ -79,12 +89,17 @@ def apply_update(backend, revision=None, fetch=download, archive=None):
         base = ''
     else:
         base = f'https://raw.githubusercontent.com/husse1n10/WorldLens_describe-the-world/{revision}/backend/'
-    manifest = json.loads(fetch(base + 'runtime-update-v081.json'))
+    manifest = json.loads(fetch(base + MANIFEST_NAME))
     files = manifest.get('files', {})
-    if manifest.get('version') != '0.8.1' or not isinstance(files, dict) or set(files) != RUNTIME_FILES:
-        raise ValueError('The update manifest does not match the v0.8.1 runtime patch.')
+    if manifest.get('version') != VERSION or not isinstance(files, dict) or set(files) != RUNTIME_FILES:
+        raise ValueError('The update manifest does not match the v0.8.2 runtime patch.')
+    models = manifest.get('models', {})
+    if models not in ({}, {MODEL_PATH: MODEL_SHA256}):
+        raise ValueError('Unexpected model path or revision in the update.')
+    if models and archive is None:
+        raise ValueError('Bundled model installation requires a local archive.')
     staged = {}
-    for relative, expected in files.items():
+    for relative, expected in (files | models).items():
         # The fixed allowlist excludes environment, model, media and data paths.
         if not isinstance(expected, str) or not re.fullmatch(r'[0-9a-f]{64}', expected):
             raise ValueError('Invalid update checksum.')
@@ -96,9 +111,11 @@ def apply_update(backend, revision=None, fetch=download, archive=None):
             raise ValueError(f'Checksum mismatch: {relative}. No source files were changed.')
         if relative.endswith('.py'):
             compile(data, relative, 'exec')  # Syntax-check; do not import or run it.
+        if relative == MODEL_PATH and target.is_file() and hashlib.sha256(target.read_bytes()).hexdigest() == expected:
+            continue  # Do not replace or back up identical cached model weights.
         staged[relative] = data
     stamp = datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S') + '-' + uuid4().hex[:8]
-    backup = backend / 'upgrade-backups' / ('v0.8.1-' + stamp)
+    backup = backend / 'upgrade-backups' / ('v0.8.2-' + stamp)
     originals = {}
     for relative in staged:
         target = backend / relative
@@ -140,8 +157,8 @@ def main():
         backup = apply_update(args.backend, args.revision, archive=args.archive)
     except (OSError, ValueError, SyntaxError, RuntimeError, BadZipFile, KeyError) as error:
         parser.exit(1, f'Update not completed: {error}\n')
-    print(f'Updated 9 runtime files to v0.8.1. Previous source files: {backup}')
-    print('Start the backend with your usual command, then refresh the browser. Check for v0.8.1 in Settings.')
+    print(f'Updated {len(RUNTIME_FILES)} runtime files to v{VERSION}. Previous source files: {backup}')
+    print('Start the backend with your usual command, then refresh the browser. Check for v0.8.2 in Settings.')
 
 
 if __name__ == '__main__':

@@ -1,6 +1,8 @@
-> v0.8.1 patch: see [reading/memory fixes and validation](docs/V081_FIXES.md) and [Windows update](UPGRADE_V081_WINDOWS.md). Windows acceptance of the patched runtime is pending.
+> v0.8.2: see [object evidence, image enhancement and validation](docs/V082_VISUAL_EVIDENCE.md) and [Windows update](UPGRADE_V082_WINDOWS.md). Source/components are tested; final Windows/phone acceptance remains open. The earlier [v0.8.1 Windows baseline](docs/V081_WINDOWS_BASELINE.md) is retained as development evidence.
 
-# Describe the World — v0.8.0
+# WorldLens — v0.8.2
+
+This update adds a pinned local **YOLOX-S object detector** with positions/boxes/model scores in every scan mode, original-preserving image enhancement for visual analysis, evidence-based fallback descriptions, and searchable object metadata. It keeps OCR on the original protected pixels. The source-only update needs one new model download; the offline update includes that model. See the linked update guide before replacing files in a running installation.
 
 **Camera-free testing:** Live now has **Test a saved image → Upload image → Analyze image**, using the same protected analysis and memory flow. See [saved-image testing and installation](docs/V080_IMAGE_UPLOAD.md). A [generated Arabic pharmacy image](docs/test-images/arabic-pharmacy.png) is included for a first functional test. Settings also shows whether Arabic text processing is enabled on the server.
 
@@ -38,7 +40,7 @@ The first model download is several GB and can take a long time. It is not train
 - **Permission:** camera access follows explicit confirmation that everyone agrees. A separate confirmation is required if optional cloud AI is enabled. No or unclear means no capture. “Stop & delete session” stops the session and deletes all its retained frames, OCR, descriptions, embeddings and answers. Locked files remain in a durable deletion queue and are retried.
 - **Face protection:** OpenCV YuNet detects faces; generously sized solid covers are applied before AI, dashboard video or image storage. It does not identify people. If processing fails, the frame is discarded. Detection is imperfect, so test with consenting people in a controlled scene.
 - **Remember:** sharp, well-lit, changed frames are sampled, with one active analysis per camera and a bounded queue. All frames, including bookmarked ones, expire after 15 minutes by default. No full video is saved.
-- **Local AI:** SmolVLM-500M describes images; RapidOCR reads text; OpenAI CLIP matches questions with stored images; Whisper base transcribes speech. English/French translation uses pretrained Marian models. CLIP is for retrieval, not answer generation.
+- **Local AI:** SmolVLM-500M describes images; YOLOX-S supplies possible object detections; RapidOCR reads text; OpenAI CLIP matches questions with stored images; Whisper base transcribes speech. English/French translation uses pretrained Marian models. CLIP is for retrieval, not answer generation. Generic doors/signs are outside YOLOX's fixed vocabulary; a missed detection does not establish absence.
 - **Ask and hear:** select a frame or ask about the last five minutes. Replies include the evidence frame’s timestamp. The phone’s installed voice reads answers aloud. Browser voice recording accepts Android WebM and iPhone MP4 audio.
 - **Dashboard:** open `/dashboard` on the laptop to view protected video, recent frames and questions. `/app` is the accessible phone page.
 - **Database:** SQLite provides an immediate local start. MySQL remains supported for the course database deployment. Additive migration leaves existing v0.3 data intact but inaccessible to the new privacy flow until normal retention removes it; old sessions do not acquire consent automatically.
@@ -50,10 +52,10 @@ The first model download is several GB and can take a long time. It is not train
 | `backend/app` | API, consent, WebRTC, model inference, database and retention |
 | `backend/web` | Phone browser and separate dashboard |
 | `backend/scripts` | Setup, model downloads, database migration, HTTPS, launch |
-| `mobile` | Updated Flutter Android/iOS application |
+| `mobile` | Flutter source retained at v0.4; final native/device validation is separate |
 | `cloud/space` | Optional personal Hugging Face Space source; not deployed |
 | `contracts` | Generated API and scene schemas |
-| `docs/V080_TEST_RESULTS.md` | Current checks and remaining device acceptance |
+| `docs/V082_VISUAL_EVIDENCE.md` | Current update, checks and remaining device acceptance |
 | `docs/V04_ARCHITECTURE.md` | Final architecture and limitations |
 
 ## Tests
@@ -74,4 +76,4 @@ Backend tests use an isolated temporary SQLite database by default. For MySQL va
 
 Run one server process only. The bounded AI worker, WebRTC peers and consent locks live in that process. This is a classroom LAN prototype, not a multi-user public service. It must not be used to decide whether walking or crossing is safe.
 
-Older files under `docs/` are retained as development history. Use `docs/V080_TEST_RESULTS.md` for this release. Earlier logs and screenshots are historical evidence, not new v0.8.0 validation.
+Older files under `docs/` are retained as development history. Use `docs/V082_VISUAL_EVIDENCE.md` and `docs/ASSIGNMENT_REQUIREMENTS.md` for the current code and submission checklist. Earlier logs and screenshots are historical evidence, not new v0.8.2 device validation.

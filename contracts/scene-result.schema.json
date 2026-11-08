@@ -33,6 +33,17 @@
           "maxItems": 10,
           "title": "Positions",
           "type": "array"
+        },
+        "evidence_source": {
+          "default": "none",
+          "enum": [
+            "none",
+            "vision",
+            "detector",
+            "text_region"
+          ],
+          "title": "Evidence Source",
+          "type": "string"
         }
       },
       "title": "FindResult",
@@ -147,6 +158,91 @@
       "title": "Finding",
       "type": "object"
     },
+    "ImageProcessing": {
+      "additionalProperties": false,
+      "properties": {
+        "profile": {
+          "default": "original",
+          "maxLength": 60,
+          "title": "Profile",
+          "type": "string"
+        },
+        "steps": {
+          "items": {
+            "enum": [
+              "gamma",
+              "local_contrast",
+              "unsharp"
+            ],
+            "type": "string"
+          },
+          "maxItems": 3,
+          "title": "Steps",
+          "type": "array"
+        },
+        "brightness_before": {
+          "anyOf": [
+            {
+              "maximum": 255,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Brightness Before"
+        },
+        "brightness_after": {
+          "anyOf": [
+            {
+              "maximum": 255,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Brightness After"
+        },
+        "sharpness_before": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sharpness Before"
+        },
+        "sharpness_after": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sharpness After"
+        },
+        "source_unchanged": {
+          "default": true,
+          "title": "Source Unchanged",
+          "type": "boolean"
+        }
+      },
+      "title": "ImageProcessing",
+      "type": "object"
+    },
     "ImageQuality": {
       "additionalProperties": false,
       "properties": {
@@ -193,6 +289,50 @@
           "default": "",
           "maxLength": 300,
           "title": "Detail",
+          "type": "string"
+        },
+        "source": {
+          "default": "unverified_caption",
+          "enum": [
+            "unverified_caption",
+            "yolox"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "source_label": {
+          "default": "",
+          "maxLength": 120,
+          "title": "Source Label",
+          "type": "string"
+        },
+        "score": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Model score, not a calibrated probability",
+          "title": "Score"
+        },
+        "box": {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 4,
+          "title": "Box",
+          "type": "array"
+        },
+        "model_revision": {
+          "default": "",
+          "maxLength": 100,
+          "title": "Model Revision",
           "type": "string"
         }
       },
@@ -424,6 +564,19 @@
     },
     "find_result": {
       "$ref": "#/$defs/FindResult"
+    },
+    "image_processing": {
+      "$ref": "#/$defs/ImageProcessing"
+    },
+    "object_detection_status": {
+      "default": "disabled",
+      "enum": [
+        "disabled",
+        "completed",
+        "unavailable"
+      ],
+      "title": "Object Detection Status",
+      "type": "string"
     }
   },
   "required": [

@@ -19,8 +19,10 @@ This patch follows the 8 November 2026 camera-free acceptance test. It is not a 
 - The self-contained patch ZIP supports private repositories through an authenticated browser download; installation makes no network requests and needs no token. Archive ambiguity, oversize and corruption are rejected before source changes. A subprocess test executes the actual ZIP against a disposable backend.
 - Updater tests cover successful replacement, backup preservation, checksum/path/revision/syntax rejection before replacement, and rollback after a simulated write failure.
 
-## Still to verify on Windows
+## Targeted Windows baseline
 
-Install this patch and restart the backend, then repeat the five uploads, English/French source questions, unrelated timetable memory question, Find-to-Read/Describe transitions and the reception photo in Describe/Find. Full translation and scene-model inference of the patched code have not yet been run in the user's Windows server. The corrective retry is covered by controlled tests; it cannot guarantee that SmolVLM will recognize a sign.
+On 8 November, the running Windows browser app displayed v0.8.1 and was exercised through eight image analyses and four text questions. Paragraph/mixed-script reading, English/French sourced answers, a relevant recent-memory source, unrelated-timetable abstention and the mode transitions worked in these development cases. Find still declined the clear reception sign, and Describe withheld unsupported visual writing/number output instead of providing a useful physical description. See [V081_WINDOWS_BASELINE.md](V081_WINDOWS_BASELINE.md) and its raw UI observations. The bounded retry does not guarantee recognition.
+
+## Still to verify
 
 Camera/microphone, audible speech, phone streaming, real face masking, sustained performance and physical deletion acceptance remain as listed in the full test report. Use `UPGRADE_V081_WINDOWS.md` for the existing ZIP-based installation.

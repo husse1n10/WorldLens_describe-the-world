@@ -1,0 +1,61 @@
+{
+  "scope": "Actual pinned Latin/Arabic OCR on original normalized images with new features enabled; no translation/VLM, no camera.",
+  "cases": [
+    {
+      "case": "reception",
+      "before": [
+        "مكتب الاستقبال"
+      ],
+      "after": [
+        "مكتب الاستقبال"
+      ],
+      "unchanged": true
+    },
+    {
+      "case": "paragraph",
+      "before": [
+        "تفتح المكتبة أبوابها من الصباح حتى المساء",
+        "يرجى المحافظة على الهدوء وإعادة الكتب إلى أماكنها",
+        "للمساعدة، اسأل الموظف عند مكتب الاستقبال"
+      ],
+      "after": [
+        "تفتح المكتبة أبوابها من الصباح حتى المساء",
+        "يرجى المحافظة على الهدوء وإعادة الكتب إلى أماكنها",
+        "للمساعدة، اسأل الموظف عند مكتب الاستقبال"
+      ],
+      "unchanged": true
+    },
+    {
+      "case": "mixed",
+      "before": [
+        "صيدلية",
+        "Pharmacy"
+      ],
+      "after": [
+        "صيدلية",
+        "Pharmacy"
+      ],
+      "unchanged": true
+    },
+    {
+      "case": "price",
+      "before": [
+        "السعر ٥٠٠٠ ليرة"
+      ],
+      "after": [
+        "السعر ٥٠٠٠ ليرة"
+      ],
+      "unchanged": true
+    },
+    {
+      "case": "dim-angle",
+      "before": [
+        "ممنوع التدخين"
+      ],
+      "after": [
+        "ممنوع التدخين"
+      ],
+      "unchanged": true
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "version": "0.8.2",
+  "files": {
+    "app/__init__.py": "8e4b8f4a7daae8f6bc392d140b587ce9d6d725447fb98117f877124afc755346",
+    "app/answer_policy.py": "025b02b46ef226bfb78c8ac099b908403ef5f8bd672715e14003cddf4436616f",
+    "app/arabic_text.py": "b4598adca0471fbb609e35b62874d28ec3c5f1740a1e0f96367dae161100ec72",
+    "app/assistance.py": "fec1685517159a265ff60a2a707067e05621c85418305d6c6152fc7c233a3745",
+    "app/config.py": "7e6291a668cd480eeb4e6e25621ca65bf393dab98e1584faa98518ba580aa7e5",
+    "app/image_processing.py": "a7205bfaf08ce1e783c34d19823c4225be480c7732837334ca6cd822f3a04c4c",
+    "app/local_models.py": "d4616cb15d65ffe9f21e1a8ac121688e412976d3f9d589aeaaba54fb53cb361d",
+    "app/main.py": "99969f98062413c2f394725c2f5fa265735de23ed34e3d20bc35eb772dbcba1a",
+    "app/memory.py": "f68d14e4a8859d5a5dba950264a3b3b3e4433064dfb0ef91c5f8d7bd5f0146f2",
+    "app/object_detection.py": "1ed88c380147b142532adfc7f19895739f3717af4d14d37dd9c802bd4ecc7e17",
+    "app/providers.py": "4c9a7ddf706a4789ed7ef55f568208d220c0957391bc513d24f7c073b9b3a2df",
+    "app/schemas.py": "b210c9d5dc78db0ac68d1a90e1ce40e31f7212f89c3a2863a0500a04a3071b22",
+    "app/telemetry.py": "242a73f9ea73f394783e424d515e20f3cd17ea93a3c9f2d2b43ca460172eb744",
+    "app/worker.py": "b8ccaa8a4774e44337556dce956ba4e334f20b9d4487a86a934a8e8f8c06e517",
+    "model-revisions.json": "21813b16ed91c38248ac4a2c8d0e20f02b600ac2a12473f9a35e294d07c77f52",
+    "scripts/apply_update.py": "7315f78ea6a8bd8d9c97adc0feb85776687ac3cfe80a6a703975df5cf169924c",
+    "scripts/download_models.py": "d38256b792ba7d9dee2ebc6aca47cb7506704771cb397025ea0425bde35c6548",
+    "scripts/evaluate_visual.py": "b82180eb9bf92cc6f2225787d3e3114eeb37a5ea952217f2348ad3bfcb25440f",
+    "scripts/summarize_performance.py": "05dae916028ab0a6c6b650bfc2a094bec9bc2e9662266851bb6c1c258211e1e7",
+    "third_party/yolox/LICENSE": "0ec3668d3274bcf29e8a29e9576d5a2cd96fc78d3c5bec4387355a796e5d9088",
+    "third_party/yolox/NOTICE.md": "19224399545d1f26ab156106280e34d70c9397e2255e56ca1b455d606c675154",
+    "web/app.js": "3db1770717bb615e14337d143f488fd736044b9b0fb9043e4c78d33b3e07a9fc",
+    "web/index.html": "263c1fff17fae3007cabbbf7da9bccc594a0188cc8b342e819abffc27da6829d"
+  }
+}

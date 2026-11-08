@@ -67,7 +67,7 @@ def test_quality_guidance_and_uncertainty_are_localized(language, word):
     assert word in result["image_quality"]["guidance"][0]
     assert result["findings"][0]["uncertain"] is True
     assert result["findings"][0]["message"] != "Door is locked"
-    assert result["schema_version"] == 3
+    assert result["schema_version"] == 5
 
 
 def test_traffic_signal_is_opt_in_and_does_not_echo_model_instructions():
@@ -253,7 +253,7 @@ def test_scan_task_is_persisted_idempotent_and_visible_in_history(env, image_byt
     assert value["result"]["find_result"]["target"] == "sac"
     assert client.patch("/analyses/" + identifier, json={"saved": True}).status_code == 200
     assert client.get("/history", params={"q": "poignées"}).json()["items"][0]["id"] == identifier
-    assert client.get("/status").json()["schema_version"] == 4
+    assert client.get("/status").json()["schema_version"] == 5
 
 
 @pytest.mark.parametrize(

@@ -8,7 +8,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
-PIPELINE_REVISION = "evidence-0.8.1"
+PIPELINE_REVISION = "evidence-0.8.2"
 OCR_MIN_SCORE = 0.65
 MESSAGES = {
     "en": {

@@ -1,0 +1,93 @@
+........................................................................ [ 24%]
+........................................................................ [ 49%]
+........................................................................ [ 73%]
+..................................................F..................... [ 98%]
+....                                                                     [100%]
+=================================== FAILURES ===================================
+_______ test_real_webrtc_sends_only_processed_video_and_stops_on_revoke ________
+
+env = (<fastapi.applications.FastAPI object at 0x7f4d980f7c50>, <starlette.testclient.TestClient object at 0x7f4d98127e30>, ...='', tts_api_key=SecretStr(''), tts_model='', tts_voice='af_heart', tts_voice_en='', tts_voice_ar='', tts_voice_fr=''))
+
+    @pytest.mark.asyncio
+    async def test_real_webrtc_sends_only_processed_video_and_stops_on_revoke(env):
+        app, client, cfg = env
+        identifier = allowed_session(client)
+    
+        class SolidRedactor:
+            calls = 0
+    
+            def apply(self, data):
+                self.calls += 1
+                out = io.BytesIO()
+                Image.new("RGB", (160, 120), (32, 32, 32)).save(out, "JPEG")
+                return RedactedFrame(out.getvalue(), 1)
+    
+        class Camera(VideoStreamTrack):
+            async def recv(self):
+                pts, base = await self.next_timestamp()
+                frame = VideoFrame.from_image(Image.new("RGB", (160, 120), "white"))
+                frame.pts, frame.time_base = pts, base
+                return frame
+    
+        protector = SolidRedactor()
+        hub = StreamHub(app.state.factory, cfg, protector)
+        publisher = RTCPeerConnection(RTCConfiguration(iceServers=[]))
+        viewer = RTCPeerConnection(RTCConfiguration(iceServers=[]))
+        received = asyncio.Future()
+    
+        @viewer.on("track")
+        def on_track(track):
+            if not received.done():
+                received.set_result(track)
+    
+        try:
+            publisher.addTrack(Camera())
+>           await publisher.setLocalDescription(await publisher.createOffer())
+
+tests/test_v04.py:242: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+../../../test_env/lib/python3.12/site-packages/aiortc/rtcpeerconnection.py:859: in setLocalDescription
+    await self.__gather()
+../../../test_env/lib/python3.12/site-packages/aiortc/rtcpeerconnection.py:1107: in __gather
+    await asyncio.gather(*coros)
+../../../test_env/lib/python3.12/site-packages/aiortc/rtcicetransport.py:218: in gather
+    await self._connection.gather_candidates()
+../../../test_env/lib/python3.12/site-packages/aioice/ice.py:546: in gather_candidates
+    addresses = get_host_addresses(
+../../../test_env/lib/python3.12/site-packages/aioice/ice.py:86: in get_host_addresses
+    for adapter in ifaddr.get_adapters():
+                   ^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+include_unconfigured = False
+
+    def get_adapters(include_unconfigured: bool = False) -> Iterable[shared.Adapter]:
+    
+        addr0 = addr = ctypes.POINTER(ifaddrs)()
+        retval = libc.getifaddrs(ctypes.byref(addr))
+        if retval != 0:
+            eno = ctypes.get_errno()
+>           raise OSError(eno, os.strerror(eno))
+E           PermissionError: [Errno 1] Operation not permitted
+
+../../../test_env/lib/python3.12/site-packages/ifaddr/_posix.py:56: PermissionError
+------------------------------ Captured log call -------------------------------
+INFO     world.audit.e145e85acc33477aae9d67a96f579ace:audit.py:36 {"timestamp":"2026-11-08T18:02:24.097423+00:00","event":"http_request","request_id":"c2191c00-7610-4569-b6b7-870af6218199","method":"POST","route":"/sessions","status":201,"duration_ms":3}
+INFO     world.audit.e145e85acc33477aae9d67a96f579ace:audit.py:36 {"timestamp":"2026-11-08T18:02:24.100740+00:00","event":"http_request","request_id":"1b158e90-4fa5-4504-991f-b2566849fe53","method":"POST","route":"/sessions/{identifier}/consent","status":200,"duration_ms":2}
+=============================== warnings summary ===============================
+../../../test_env/lib/python3.12/site-packages/fastapi/testclient.py:1
+  /workspace/scratch/af126b56fbc8/test_env/lib/python3.12/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+tests/test_question_migration.py::test_sqlite_upgrade_preserves_answers_and_supports_new_history
+tests/test_question_migration.py::test_upgrade_failure_after_drop_rolls_back_original_table
+tests/test_question_migration.py::test_legacy_answer_without_retention_is_not_given_a_new_lifetime
+tests/test_question_migration.py::test_orphaned_legacy_answer_aborts_instead_of_dropping_data
+tests/test_question_migration.py::test_old_schema_startup_explains_required_upgrade
+  /workspace/scratch/af126b56fbc8/test_env/lib/python3.12/site-packages/sqlalchemy/engine/default.py:1192: DeprecationWarning: The default datetime adapter is deprecated as of Python 3.12; see the sqlite3 documentation for suggested replacement recipes
+    cursor.execute(statement, parameters)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/test_v04.py::test_real_webrtc_sends_only_processed_video_and_stops_on_revoke
+1 failed, 291 passed, 6 warnings in 5.37s

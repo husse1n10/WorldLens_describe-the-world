@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     sample_interval_seconds: float = 4.0
     inference_threads: int = 4
     arabic_text_enabled: bool = False
+    object_detection_enabled: bool = True
+    image_enhancement_enabled: bool = True
     auto_initialize: bool = False
     vlm_base_url: str = ""
     vlm_api_key: SecretStr = SecretStr("")

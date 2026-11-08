@@ -90,6 +90,7 @@ def finish(factory, job_id, *, result=None, error=None, embedding=None, embeddin
                 result["description"],
                 *result["readable_text"],
                 *(o["label"] for o in result["objects"]),
+                *(o.get('source_label', '') for o in result['objects']),
                 *(o["detail"] for o in result["objects"]),
                 *(s["text"] for s in result["signs"]),
                 *(s["meaning"] for s in result["signs"]),
