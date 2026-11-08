@@ -6,7 +6,8 @@ const state = {token: "", caps: null, session: null, allowed: false, selected: n
   polling: false, frames: new Map(), questions: new Map(), signature: "", questionSignature: "", answer: "",
   view: "live", deleting: false, deletePending: false, recordRequest: false,
   answerId: null, answerLanguage: "en", answerExpires: null, playback: 0, timer: null,
-  clock: null, speechExpires: null, candidates: [], selectedFrame: null, statusPolling: false};
+  clock: null, speechExpires: null, candidates: [], selectedFrame: null, statusPolling: false,
+  imageSession: false, imageSequence: 0, imageJob: null, imageResult: null};
 let requests = new AbortController();
 // Server time handles phone/laptop clock differences. Elapsed monotonic time
 // prevents a clock rollback extending retention; wall time covers device sleep.
@@ -48,6 +49,10 @@ function expireMemory() {
   }
   const candidates = state.candidates.filter(frame => !expired(frame.expires_at));
   if (candidates.length !== state.candidates.length) renderCandidates(candidates);
+  if (state.imageResult && expired(state.imageResult.expires_at)) clearImageResult("This image result expired. Choose an image to test again.");
+  if (state.imageJob && expired(state.imageJob.expires_at)) {
+    state.imageJob = null; clearImageResult("This image expired before its result was available. Choose an image to test again.");
+  }
   controls();
 }
 function error(message = "") { $("error").textContent = message; $("error").hidden = !message; }
@@ -55,7 +60,11 @@ function controls() {
   const recording = state.recorder?.state === "recording";
   const locked = !!state.pc || state.busy || !!state.audio || state.recordRequest;
   const viewer = $("role").value === "viewer";
-  $("start").disabled = !state.caps || locked || state.deletePending || (!viewer && !state.caps.privacy_ready);
+  $("start").disabled = !state.caps || locked || !!state.imageJob || state.deletePending || (!viewer && !state.caps.privacy_ready);
+  $("image-file").disabled = !state.caps || !state.caps.privacy_ready || locked || !!state.imageJob || state.deletePending || viewer;
+  $("analyse-image").disabled = $("image-file").disabled || !$("image-file").files?.length;
+  $("ask-image").disabled = !state.allowed || !state.imageResult || locked;
+  $("image-test").hidden = viewer;
   $("stop").disabled = !state.pc && !state.media && !state.audio && !state.recordRequest;
   $("revoke").disabled = !state.session || state.deleting;
   $("ask").disabled = !state.allowed || state.busy || !!state.audio || state.recordRequest;
@@ -67,7 +76,7 @@ function controls() {
   $("refresh-sessions").disabled = locked || !state.caps;
   for (const name of ["role", "language", "mode", "target"]) $(name).disabled = locked || state.deletePending;
   $("session-bar").hidden = !state.session;
-  $("session-label").textContent = state.deletePending ? "Deletion needs attention" : state.pc ? "Session open" : "Stream stopped";
+  $("session-label").textContent = state.deletePending ? "Deletion needs attention" : state.imageSession ? "Saved-image session" : state.pc ? "Session open" : "Stream stopped";
   $("session-detail").textContent = state.deletePending ? "Keep this tab open and retry Stop & delete session." : "Stop the stream to pause. Stop & delete if anyone says no.";
   $("options-hint").textContent = locked ? "Stop the stream or finish your question before changing these options." : viewer ? "The phone controls capture mode. Choose the language for your questions." : "Choose your mode and language before starting.";
   $("voice-hint").textContent = recording ? "Recording… Select Stop recording when you are done (15 seconds maximum)." : state.recordRequest ? "Waiting for microphone permission…" : !state.caps ? "Connect to check voice availability. You can also type a question." : !state.caps.voice_input ? "Voice input is unavailable in this server mode. Type your question instead." : "Record up to 15 seconds, then review the transcript.";
@@ -156,6 +165,15 @@ function clearMemory() {
   $("memory-count").textContent = "0 frames"; $("question-count").textContent = "0";
   $("question").value = ""; $("question-source").textContent = "Search recent session memory";
   $("use-memory").hidden = true;
+  resetImageTest();
+}
+function clearImageResult(message = "Choose an image, then select Analyze image.") {
+  state.imageResult = null; $("image-result").textContent = ""; $("image-result").hidden = true;
+  $("ask-image").hidden = true; $("image-status").textContent = message;
+}
+function resetImageTest() {
+  $("image-file").value = ""; state.imageJob = null; state.imageSession = false; state.imageSequence = 0;
+  clearImageResult(state.caps ? undefined : "Connect to your laptop, then choose an image.");
 }
 function clearAnswer(message = "A little context starts with a question.") {
   state.answer = ""; state.answerId = null; state.answerExpires = null;
@@ -193,7 +211,7 @@ async function pollStatus() {
   state.statusPolling = true;
   try {
     const caps = await api("/status");
-    if (generation === state.generation) showInference(caps.inference);
+    if (generation === state.generation) { showInference(caps.inference); $("arabic-status").textContent = caps.arabic_text_enabled ? "Enabled · models load when needed" : "Off in server settings"; }
   } catch (_) { if (generation === state.generation) inferenceStatus("Unable to refresh model status. Check the laptop connection."); }
   finally { state.statusPolling = false; }
 }
@@ -324,7 +342,7 @@ function stopMedia() {
   window.speechSynthesis?.cancel(); controls();
 }
 async function stopStream() {
-  state.generation++; stopMedia();
+  state.generation++; state.imageSession = false; stopMedia();
   if (state.session && $("role").value === "publisher") {
     try { await api(`/sessions/${state.session}/stop`, {method: "POST"}); }
     catch (e) { error(e.message); }
@@ -348,10 +366,13 @@ async function revoke() {
   } catch (e) { error(`Camera stopped. Server deletion is not confirmed: ${e.message} Reconnect and retry the delete button.`); }
   state.deleting = false; controls();
 }
-function permission() {
+function permission(kind = "camera") {
+  const image = kind === "image";
   $("everyone").checked = false; $("cloud").checked = false; $("permission-error").hidden = true;
   $("cloud-label").hidden = !state.caps.cloud_processing;
-  $("permission-copy").textContent = state.caps.consent_text;
+  $("permission-copy").textContent = image ? "Analyze a saved image without using your camera. Only use an image you have permission to upload, and confirm anyone pictured agrees. Detected faces are covered before AI, sharing and temporary storage; detection can miss people. Images and answers expire with session memory. Stop & delete session removes them." + (state.caps.cloud_processing ? " This server uses cloud AI: selected covered images will be sent to the configured cloud provider. Local deletion cannot guarantee deletion by that provider." : " Processing runs on your laptop.") : state.caps.consent_text;
+  $("everyone-copy").textContent = image ? "I have permission to use this image, and anyone pictured has agreed." : "Everyone present has explicitly agreed to this session.";
+  $("allow").textContent = image ? "Agree — analyze image" : "They agree — start";
   const dialog = $("permission-dialog"); dialog.showModal();
   return new Promise(resolve => {
     const finish = value => { state.playback++; window.speechSynthesis?.cancel(); dialog.close(); dialog.oncancel = null; resolve(value); };
@@ -366,6 +387,72 @@ function permission() {
     $("deny").onclick = () => finish(false);
     dialog.oncancel = event => { event.preventDefault(); finish(false); };
   });
+}
+async function uploadImage() {
+  if ($("analyse-image").disabled) return;
+  const file = $("image-file").files?.[0];
+  if (!file) return;
+  if (!file.size || file.size > 6 * 1024 * 1024) { error("Choose an image between 1 byte and 6 MB."); return; }
+  if (!/\.(jpe?g|png|webp)$/i.test(file.name)) { error("Use a JPEG, PNG or WebP image."); return; }
+  const options = {language: $("language").value, scan_mode: $("mode").value, target: $("target").value.trim()};
+  if (options.scan_mode === "find" && !options.target) { error("Enter the object to find."); return; }
+  const restoreFocus = document.activeElement === $("analyse-image");
+  state.busy = true; error(); controls();
+  let generation = state.generation, pendingSession = null;
+  try {
+    const agreed = await permission("image");
+    if (!agreed || generation !== state.generation || document.hidden) {
+      if (generation === state.generation) clearImageResult("Image analysis cancelled. Choose an image when ready.");
+      return;
+    }
+    if (!state.imageSession || !state.session || !state.allowed) {
+      pendingSession = (await api("/sessions", {method: "POST"})).id;
+      if (generation !== state.generation || document.hidden) return;
+      await api(`/sessions/${pendingSession}/consent`, {method: "POST", body: {decision: "allow", cloud_allowed: state.caps.cloud_processing, version: state.caps.consent_version}});
+      if (generation !== state.generation || document.hidden) return;
+      clearMemory(); state.session = pendingSession; pendingSession = null;
+      state.allowed = true; state.imageSession = true; generation = ++state.generation;
+    }
+    const body = new FormData();
+    body.append("session_id", state.session); body.append("request_id", crypto.randomUUID());
+    body.append("sequence", String(++state.imageSequence));
+    // Upload time, not the photo's EXIF date. The server strips metadata and validates pixels.
+    body.append("captured_at", new Date(retentionNow()).toISOString());
+    body.append("image", file, "uploaded-image" + file.name.slice(file.name.lastIndexOf(".")).toLowerCase());
+    for (const [name, value] of Object.entries(options)) body.append(name, value);
+    clearImageResult("Uploading image for protected analysis…");
+    const job = await api("/analyses", {method: "POST", body});
+    if (generation !== state.generation || document.hidden) return;
+    if (expired(job.expires_at)) { clearImageResult("The uploaded image expired. Choose an image to try again."); return; }
+    state.imageJob = {id: job.id, session: state.session, expires_at: job.expires_at};
+    $("image-status").textContent = "Image uploaded. Analysis is pending; first model loading can take longer.";
+    $("stream-detail").textContent = "Saved-image testing. Your camera is off. Results appear below and in Memory.";
+  } catch (e) {
+    if (generation === state.generation && e.name !== "AbortError") {
+      if (e.status === 409) state.imageSession = false;
+      if ([403, 404].includes(e.status)) { state.generation++; state.allowed = false; clearMemory(); }
+      error(e.message); $("image-status").textContent = "Image was not analysed. Check the error above and choose an image to retry.";
+    }
+  } finally {
+    if (pendingSession) await api(`/sessions/${pendingSession}`, {method: "DELETE"}).catch(() => {});
+    $("image-file").value = ""; state.busy = false; controls();
+    if (restoreFocus && generation === state.generation && state.view === "live" && document.activeElement === document.body) $("image-status").focus({preventScroll: true});
+    void poll();
+  }
+}
+function showImageResult(items) {
+  const pending = state.imageJob;
+  if (!pending || pending.session !== state.session) return;
+  const job = items.find(frame => frame.id === pending.id);
+  if (!job || !["completed", "failed"].includes(job.status)) return;
+  state.imageJob = null;
+  if (expired(job.expires_at)) { clearImageResult("This image result has expired."); return; }
+  if (job.status === "failed") { clearImageResult("Image analysis failed. " + (job.error || "Choose an image to try again.")); return; }
+  state.imageResult = {id: job.id, captured_at: job.captured_at, expires_at: job.expires_at};
+  $("image-status").textContent = "Image ready. It is also available in Memory until it expires.";
+  $("image-result").textContent = [job.result?.description, ...(job.result?.readable_text || [])].filter(Boolean).join("\n");
+  $("image-result").lang = job.request_options?.language || "en";
+  $("image-result").hidden = false; $("ask-image").hidden = false;
 }
 async function gather(pc) {
   if (pc.iceGatheringState === "complete") return;
@@ -461,6 +548,7 @@ async function poll() {
     if (generation !== state.generation) return;
     await renderFrames(data.items, generation);
     if (generation !== state.generation) return;
+    showImageResult(data.items);
     renderQuestions(questions.items);
     expireMemory();
   } catch (e) {
@@ -544,6 +632,7 @@ $("connect-form").onsubmit = async event => {
     $("memory-policy").textContent = `Frames expire after ${caps.retention_minutes} minutes, including saved frames.`;
     $("privacy-status").textContent = caps.privacy_ready ? "Model available" : "Model missing";
     $("voice-status").textContent = caps.voice_input ? "Available" : "Unavailable in this mode";
+    $("arabic-status").textContent = caps.arabic_text_enabled ? "Enabled · models load when needed" : "Off in server settings";
     $("retention-status").textContent = `${caps.retention_minutes} minutes`;
     for (const option of $("language").options) option.disabled = !caps.languages.includes(option.value);
     if (!caps.languages.includes($("language").value)) $("language").value = caps.languages.find(lang => ["en", "fr"].includes(lang)) || "en";
@@ -554,6 +643,9 @@ $("connect-form").onsubmit = async event => {
   finally { state.busy = false; controls(); }
 };
 $("start").onclick = start; $("stop").onclick = stopStream; $("revoke").onclick = revoke;
+$("analyse-image").onclick = uploadImage;
+$("image-file").onchange = () => { clearImageResult($("image-file").files?.length ? "Image selected. Select Analyze image to review permission and send it." : undefined); error(); controls(); };
+$("ask-image").onclick = () => { if (state.imageResult) selectFrame(state.imageResult); };
 $("ask").onclick = ask; $("record").onclick = record;
 $("speak").onclick = () => readQuestion(state.answerId, state.answerLanguage);
 $("silence").onclick = () => { state.playback++; state.speechExpires = null; window.speechSynthesis?.cancel(); };

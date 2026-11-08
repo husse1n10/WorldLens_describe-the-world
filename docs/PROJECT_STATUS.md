@@ -4,6 +4,7 @@ Use README, UPGRADE_V080_WINDOWS.md, V080_ARABIC_TEXT.md and V080_TEST_RESULTS.m
 
 | Area | Current state | Remaining evidence/work |
 |---|---|---|
+| Saved-image testing | Upload JPEG/PNG/WebP without a camera, explicit image consent, protected results, sourced questions and expiry | Install updated browser assets and test in the Windows browser; see V080_IMAGE_UPLOAD.md |
 | Arabic words/signs | Pinned local OCR + Arabic→English; existing English→French; two-crop agreement; separate raw/translated evidence; translated memory matching | Real phone cases, diverse fonts/angles/lighting, longer text, false readings, latency/RAM |
 | Arabic numbers/mixed lines | Numeric Arabic-containing lines withheld; unstable readings rejected | Improve numeric and same-line Arabic/Latin recognition; handwriting unvalidated |
 | Languages | UI, questions, microphone and speech remain English/French | Arabic UI/conversation/speech are outside the agreed scope |
@@ -16,4 +17,4 @@ Use README, UPGRADE_V080_WINDOWS.md, V080_ARABIC_TEXT.md and V080_TEST_RESULTS.m
 | French/Find | Original-task routing, constraints, bounded retry, translated queries, cautious Find misses | Original bottle wording, voice and clear/occluded/absent target cases |
 | Other deployments | Flutter, MySQL and optional cloud source retained | Separate validation; no newly verified APK, iOS or cloud release |
 
-Next step: install/enable v0.8.0 using the upgrade guide and record the Windows/Samsung and original F01–F04 checks. The backend run has **234 passing tests and one WebRTC failure** caused by this environment's network-interface restriction; **46 browser-controller tests pass**. Real models on 13 generated images gave exact Arabic in 7/11 positive cases and 0/2 false Arabic negatives, in both output-language runs. This tiny development set is not a camera-accuracy estimate. Older reports remain historical evidence.
+Next step: install the three updated browser assets using V080_IMAGE_UPLOAD.md, try the included non-personal image, then record consented real-photo, Windows/Samsung and original F01–F04 checks. The backend run has **241 passing tests and one WebRTC failure** caused by this environment's network-interface restriction; **62 browser-controller tests pass**. Real models on 13 generated images gave exact Arabic in 7/11 positive cases and 0/2 false Arabic negatives, in both output-language runs. This tiny development set is not a camera-accuracy estimate. Older reports remain historical evidence.

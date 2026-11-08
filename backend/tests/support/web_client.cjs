@@ -5,7 +5,9 @@ const vm = require('node:vm');
 function client() {
   let document;
   class Element {
-    constructor(tag) { this.tagName = tag; this.children = []; this.value = ''; this._text = ''; this.className = ''; this.hidden = false; this.checked = false; this.disabled = false; }
+    constructor(tag) { this.tagName = tag; this.children = []; this._value = ''; this._text = ''; this.className = ''; this.hidden = false; this.checked = false; this.disabled = false; }
+    get value() { return this._value; }
+    set value(value) { this._value = value; if (this.type === 'file' && value === '') this.files = []; }
     get textContent() { return this._text + this.children.map(n => n.textContent).join(''); }
     set textContent(value) { this._text = String(value); this.replaceChildren(); }
     get firstChild() { return this.children[0] || null; }
@@ -30,7 +32,7 @@ function client() {
   const elements = new Map(), spoken = [], calls = [], revoked = [], listeners = {}, intervals = [];
   let wall = Date.now(), monotonic = 0, cancellations = 0;
   class ClockDate extends Date { constructor(...args) {super(...(args.length ? args : [wall]));} static now() {return wall;} }
-  const get = id => { if (!elements.has(id)) elements.set(id, new Element('div')); return elements.get(id); };
+  const get = id => { if (!elements.has(id)) { const node=new Element('div'); if (id==='image-file') {node.type='file';node.files=[];} elements.set(id,node); } return elements.get(id); };
   const speech = {cancel() {cancellations++;}, getVoices: () => [], speak: value => spoken.push(value)};
   document = {getElementById: get, createElement: tag => new Element(tag), documentElement: new Element('html'), body: new Element('body'),
     createDocumentFragment: () => new Element('fragment'), addEventListener(name, fn) {listeners[name] = fn;}, hidden: false};
@@ -39,7 +41,7 @@ function client() {
     document, window: {speechSynthesis: speech, addEventListener(name, fn) {listeners[name] = fn;}, scrollTo() {}}, speechSynthesis: speech,
     SpeechSynthesisUtterance: class {constructor(text) {this.text = text;}},
     location, history: {replaceState(_state, _title, hash) {location.hash = hash;}},
-    AbortController, FormData, Blob, URL: {createObjectURL: () => 'blob:test-' + ++blobCount, revokeObjectURL: url => revoked.push(url)}, Date: ClockDate,
+    crypto: require('node:crypto').webcrypto, AbortController, FormData, Blob, URL: {createObjectURL: () => 'blob:test-' + ++blobCount, revokeObjectURL: url => revoked.push(url)}, Date: ClockDate,
     performance: {now: () => monotonic},
     setInterval(fn, ms) {intervals.push({fn, ms});}, clearTimeout() {}, setTimeout() {}, navigator: {},
     fetch: async (url, options) => { calls.push({url, options}); return {ok: true, status: 200, json: async () => ({text: 'Réponse enregistrée.', expires_at: '2099-01-01T00:00:00Z'}), blob: async () => new Blob(['image'])}; },
@@ -48,7 +50,7 @@ function client() {
   get('auto-speak').checked = true; get('mode').parentElement = new Element('label');
   for (const code of ['en', 'fr']) {const option = new Element('option'); option.value = code; get('language').append(option);}
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../../web/app.js'), 'utf8') +
-    '\nglobalThis.hooks = {state, controls, showView, showMemory, renderQuestions, renderFrames, selectFrame, readQuestion, clearMemory, ask, start, revoke, permission, record, stopStream, poll, expireMemory, syncClock, retentionNow, renderCandidates, showInference, pollStatus};', context);
+    '\nglobalThis.hooks = {state, controls, showView, showMemory, renderQuestions, renderFrames, selectFrame, readQuestion, clearMemory, ask, start, revoke, permission, record, stopStream, poll, expireMemory, syncClock, retentionNow, renderCandidates, showInference, pollStatus, uploadImage, showImageResult};', context);
   const hooks = context.hooks;
   Object.assign(hooks.state, {allowed: true, session: 'session-1', token: 'test'}); hooks.controls();
   return {context, ...hooks, get, spoken, calls, revoked, listeners, document, intervals,

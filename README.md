@@ -1,5 +1,7 @@
 # Describe the World — v0.8.0
 
+**Camera-free testing:** Live now has **Test a saved image → Upload image → Analyze image**, using the same protected analysis and memory flow. See [saved-image testing and installation](docs/V080_IMAGE_UPLOAD.md). A [generated Arabic pharmacy image](docs/test-images/arabic-pharmacy.png) is included for a first functional test. Settings also shows whether Arabic text processing is enabled on the server.
+
 This release adds optional, experimental **Arabic camera text reading with English/French meanings**. It uses local pretrained OCR and translation models. The interface, questions and speech remain English/French. Clear printed words/signs are the first scope; Arabic-containing lines with digits are withheld because testing exposed recognition errors. Two crops must agree before a reading is accepted. See [measured results and limitations](docs/V080_ARABIC_TEXT.md).
 
 Follow [UPGRADE_V080_WINDOWS.md](UPGRADE_V080_WINDOWS.md) to reuse your existing environment, settings and certificates, install the optional models/dependencies, and set `ARABIC_TEXT_ENABLED=true`. It defaults to false. See [v0.8 test results](docs/V080_TEST_RESULTS.md) and [current status](docs/PROJECT_STATUS.md). Windows/Samsung acceptance and broader camera accuracy remain open.
@@ -59,7 +61,7 @@ cd backend
 .venv\Scripts\python -m pip install -r requirements-dev.txt
 .venv\Scripts\python -m pytest -q
 .venv\Scripts\python -m ruff check .
-node --test tests/web_question_history.test.cjs tests/web_redesign.test.cjs tests/web_retention.test.cjs tests/web_retrieval.test.cjs
+node --test tests/web_question_history.test.cjs tests/web_redesign.test.cjs tests/web_retention.test.cjs tests/web_retrieval.test.cjs tests/web_image_upload.test.cjs
 cd ..\mobile
 flutter pub get
 flutter analyze

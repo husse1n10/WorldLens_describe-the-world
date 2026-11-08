@@ -57,6 +57,16 @@
           <div class="capture-options"><label for="mode">What would you like to do?<select id="mode"><option value="describe">Describe the scene</option><option value="read">Read text</option><option value="find">Find an object</option></select></label><label for="language">Answer language<select id="language"><option value="en">English</option><option value="fr">Français</option></select></label><label id="target-label" for="target" hidden>Object to find<input id="target" maxlength="80" placeholder="For example, a red cup" dir="auto"></label></div>
           <p class="small" id="options-hint">Choose your mode and language before starting.</p>
           <button id="start" class="start-button" type="button" disabled>Start with permission</button>
+          <section id="image-test" class="image-test" aria-labelledby="image-test-heading">
+            <h3 id="image-test-heading">Test a saved image</h3>
+            <p class="small">Use the mode and language above. Your camera stays off.</p>
+            <label for="image-file">Upload image<input id="image-file" type="file" accept="image/jpeg,image/png,image/webp" aria-describedby="image-file-hint" disabled></label>
+            <p id="image-file-hint" class="small">JPEG, PNG or WebP, up to 6 MB. Times in Memory show when you add the photo.</p>
+            <button id="analyse-image" class="secondary" type="button" disabled>Analyze image</button>
+            <p id="image-status" class="small" role="status" tabindex="-1">Connect to your laptop, then choose an image.</p>
+            <div id="image-result" class="image-result" dir="auto" hidden></div>
+            <button id="ask-image" class="text-button" type="button" hidden>Ask about this image</button>
+          </section>
           <p id="stream-detail" class="small" role="status">Connect your laptop above to start a session.</p>
           <p id="preview-label" class="small">Camera access begins only after permission is confirmed.</p>
         </div>
@@ -85,19 +95,19 @@
     <div id="questions-content" hidden><p class="small">Up to 50 recent, unexpired questions from this session.</p><div id="question-history"><div class="empty-state"><h2>No questions yet</h2><p>Your questions and answers will appear here, including answers with no matching image.</p></div></div></div>
   </section>
   <section id="view-settings" aria-labelledby="settings-heading" hidden>
-    <div class="page-heading"><div><p class="eyebrow">MAKE IT WORK FOR YOU</p><h1 id="settings-heading" tabindex="-1">Settings</h1><p>Your device, voice, and session preferences.</p></div><span class="pill">v0.8.0</span></div>
+    <div class="page-heading"><div><p class="eyebrow">MAKE IT WORK FOR YOU</p><h1 id="settings-heading" tabindex="-1">Settings</h1><p>Your device, voice, and session preferences.</p></div><span class="pill">v0.8.0 · Image upload</span></div>
     <div class="settings-grid">
       <section class="panel settings-card"><span class="settings-icon"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg></span><h2>This device</h2><p>Use your phone as the camera or watch a phone session from your laptop.</p><label for="role">Device role<select id="role"><option value="publisher">Phone camera</option><option value="viewer">Laptop dashboard</option></select></label><p class="small">Stop the stream before changing the device role. Live mode and answer language are set on the Live screen.</p><button id="settings-to-live" class="text-button" type="button">Open Live controls →</button></section>
       <section class="panel settings-card"><span class="settings-icon"><svg class="icon" aria-hidden="true"><use href="#i-voice"/></svg></span><h2>Voice &amp; reading</h2><p>Listen to answers or read at your own pace.</p><label class="check preference"><input id="auto-speak" type="checkbox" checked><span>Read new answers aloud<small>Uses your device’s available voice.</small></span></label><label class="check preference"><input id="large-text" type="checkbox"><span>Larger text<small>More space for reading and controls.</small></span></label><p class="small">Preferences last for this tab. English and French answers are available when supported by the server.</p></section>
-      <section class="panel settings-card"><span class="settings-icon"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg></span><h2>Connection &amp; processing</h2><p id="model-status">Connect to your laptop to check processing and voice availability.</p><dl class="readiness"><div><dt>Face protection</dt><dd id="privacy-status">Not checked</dd></div><div><dt>Voice input</dt><dd id="voice-status">Not checked</dd></div><div><dt>Memory retention</dt><dd id="retention-status">Not checked</dd></div></dl><button id="edit-connection" class="secondary" type="button">Connection setup</button><p class="small">No access token or camera frame is saved in browser storage.</p></section>
+      <section class="panel settings-card"><span class="settings-icon"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg></span><h2>Connection &amp; processing</h2><p id="model-status">Connect to your laptop to check processing and voice availability.</p><dl class="readiness"><div><dt>Face protection</dt><dd id="privacy-status">Not checked</dd></div><div><dt>Voice input</dt><dd id="voice-status">Not checked</dd></div><div><dt>Arabic text</dt><dd id="arabic-status">Not checked</dd></div><div><dt>Memory retention</dt><dd id="retention-status">Not checked</dd></div></dl><button id="edit-connection" class="secondary" type="button">Connection setup</button><p class="small">No access token or camera frame is saved in browser storage.</p></section>
       <section class="panel settings-card privacy-card"><span class="settings-icon"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg></span><h2>You control the session</h2><p>Ask everyone before starting. If anyone says no, use <strong>Stop &amp; delete session</strong> at the top of any screen.</p><p><strong>Stop stream</strong> turns the camera off while keeping consented memory until it expires. <strong>Stop &amp; delete</strong> also revokes permission and deletes the session’s stored frames and answers.</p><p class="small">Face covering can miss people. Use this app in a controlled setting with everyone’s agreement.</p></section>
     </div>
   </section>
-  <footer class="app-footer"><span>DESCRIBE THE WORLD</span><span>v0.8.0 · Thoughtful assistance. You stay in control.</span></footer>
+  <footer class="app-footer"><span>DESCRIBE THE WORLD</span><span>v0.8.0 · Image upload · You stay in control.</span></footer>
 </main>
 <dialog id="permission-dialog" aria-labelledby="permission-title" aria-describedby="permission-copy">
   <span class="settings-icon"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg></span><p class="eyebrow">BEFORE YOU START</p><h2 id="permission-title">Everyone gets a say.</h2><p id="permission-copy"></p>
-  <label class="check"><input id="everyone" type="checkbox"> Everyone present has explicitly agreed to this session.</label>
+  <label class="check"><input id="everyone" type="checkbox"><span id="everyone-copy">Everyone present has explicitly agreed to this session.</span></label>
   <label class="check" id="cloud-label" hidden><input id="cloud" type="checkbox"> They also agree to sending selected covered images to the configured cloud AI provider.</label>
   <p id="permission-error" role="alert" hidden>Please confirm everyone’s agreement before starting.</p>
   <div class="dialog-actions"><button id="allow" type="button">They agree — start</button><button id="deny" class="secondary" type="button" autofocus>No / unsure — cancel</button><button id="read-permission" class="text-button" type="button">Read this aloud</button></div>
