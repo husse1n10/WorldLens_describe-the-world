@@ -11,11 +11,12 @@ This patch follows the 8 November 2026 camera-free acceptance test. It is not a 
 
 ## Validation
 
-- Full backend suite: 259 passed; one WebRTC integration test still fails before streaming assertions because the execution environment denies network-interface enumeration (`getifaddrs`, EPERM).
+- Full backend suite: 264 passed; one WebRTC integration test still fails before streaming assertions because the execution environment denies network-interface enumeration (`getifaddrs`, EPERM).
 - Browser-controller suite: 64 passed.
 - Ruff lint and JavaScript syntax checks pass.
 - The five generated images were rerun through actual pinned OCR models: reception and angled no-smoking readings retained; all paragraph words recovered; both scripts preserved on the bilingual sign; price remains withheld by the numeric guard.
 - The 13 existing generated OCR development cases produced the same Arabic readings before and after the patch, including the same unreadable cases and no Arabic output on Latin-only/blank negatives. This comparison used DejaVu Sans; it is not the user's earlier Tahoma/Windows evaluation or a general accuracy score.
+- The self-contained patch ZIP supports private repositories through an authenticated browser download; installation makes no network requests and needs no token. Archive ambiguity, oversize and corruption are rejected before source changes. A subprocess test executes the actual ZIP against a disposable backend.
 - Updater tests cover successful replacement, backup preservation, checksum/path/revision/syntax rejection before replacement, and rollback after a simulated write failure.
 
 ## Still to verify on Windows

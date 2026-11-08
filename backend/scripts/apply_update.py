@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.request import urlopen
 from uuid import uuid4
+from zipfile import BadZipFile, ZipFile
 
 RUNTIME_FILES = frozenset({
     'app/__init__.py', 'app/answer_policy.py', 'app/arabic_text.py',
@@ -30,6 +31,31 @@ def download(url):
     return data
 
 
+def archive_reader(archive):
+    """Read only known patch members; never extract archive paths to disk."""
+    with ZipFile(archive) as source:
+        manifests = [name for name in source.namelist()
+                     if name.endswith('backend/runtime-update-v081.json')]
+        if len(manifests) != 1:
+            raise ValueError('Choose one complete WorldLens v0.8.1 patch archive.')
+        prefix = manifests[0][:-len('runtime-update-v081.json')]
+
+    def read(relative):
+        with ZipFile(archive) as source:
+            name = prefix + relative
+            if source.namelist().count(name) != 1:
+                raise ValueError(f'Missing or duplicate patch member: {relative}')
+            if source.getinfo(name).file_size > 2 * 1024 * 1024:
+                raise ValueError('Update file exceeds the size limit.')
+            with source.open(name) as item:
+                data = item.read(2 * 1024 * 1024 + 1)
+            if len(data) > 2 * 1024 * 1024:
+                raise ValueError('Update file exceeds the size limit.')
+            return data
+
+    return read
+
+
 def write_atomic(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     descriptor, name = tempfile.mkstemp(prefix='.worldlens-', dir=path.parent)
@@ -42,13 +68,17 @@ def write_atomic(path, data):
         temporary.unlink(missing_ok=True)
 
 
-def apply_update(backend, revision, fetch=download):
-    if not re.fullmatch(r'[0-9a-f]{40}', revision):
+def apply_update(backend, revision=None, fetch=download, archive=None):
+    if archive is None and not re.fullmatch(r'[0-9a-f]{40}', revision or ''):
         raise ValueError('Use the full pinned GitHub commit SHA.')
     backend = Path(backend).resolve()
     if not (backend / 'app/main.py').is_file():
         raise ValueError('Choose the backend directory containing app/main.py.')
-    base = f'https://raw.githubusercontent.com/husse1n10/WorldLens_describe-the-world/{revision}/backend/'
+    if archive is not None:
+        fetch = archive_reader(archive)
+        base = ''
+    else:
+        base = f'https://raw.githubusercontent.com/husse1n10/WorldLens_describe-the-world/{revision}/backend/'
     manifest = json.loads(fetch(base + 'runtime-update-v081.json'))
     files = manifest.get('files', {})
     if manifest.get('version') != '0.8.1' or not isinstance(files, dict) or set(files) != RUNTIME_FILES:
@@ -101,12 +131,14 @@ def apply_update(backend, revision, fetch=download):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--revision', required=True)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument('--revision')
+    source.add_argument('--archive', type=Path)
     parser.add_argument('--backend', type=Path, default=Path(__file__).resolve().parents[1])
     args = parser.parse_args()
     try:
-        backup = apply_update(args.backend, args.revision)
-    except (OSError, ValueError, SyntaxError, RuntimeError) as error:
+        backup = apply_update(args.backend, args.revision, archive=args.archive)
+    except (OSError, ValueError, SyntaxError, RuntimeError, BadZipFile, KeyError) as error:
         parser.exit(1, f'Update not completed: {error}\n')
     print(f'Updated 9 runtime files to v0.8.1. Previous source files: {backup}')
     print('Start the backend with your usual command, then refresh the browser. Check for v0.8.1 in Settings.')

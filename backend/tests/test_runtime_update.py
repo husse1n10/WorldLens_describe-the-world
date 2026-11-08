@@ -3,7 +3,10 @@
 import hashlib
 import importlib.util
 import json
+import subprocess
+import sys
 from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZipFile
 
 import pytest
 
@@ -79,3 +82,46 @@ def test_copy_failure_restores_already_replaced_sources(updater, tmp_path, monke
     with pytest.raises(RuntimeError, match='were restored'):
         updater.apply_update(tmp_path, 'a' * 40, fetch)
     assert all((tmp_path / name).read_bytes() == data for name, data in old.items())
+
+
+@pytest.mark.parametrize('problem', [None, 'duplicate', 'oversize', 'corrupt'])
+def test_local_private_repo_archive_needs_no_network_and_validates_before_install(updater, tmp_path, problem):
+    old, new, manifest, _ = fixture_update(updater, tmp_path)
+    archive = tmp_path / 'downloaded.zip'
+    with ZipFile(archive, 'w', ZIP_DEFLATED) as target:
+        target.writestr('WorldLens-branch/backend/runtime-update-v081.json', json.dumps(manifest))
+        if problem == 'duplicate':
+            target.writestr('another/backend/runtime-update-v081.json', json.dumps(manifest))
+        for name, data in new.items():
+            if name == 'app/main.py' and problem in ('oversize', 'corrupt'):
+                data = b'broken' if problem == 'corrupt' else b'x' * (2 * 1024 * 1024 + 1)
+            target.writestr('WorldLens-branch/backend/' + name, data)
+
+    def forbidden(*args):
+        pytest.fail('Local archive attempted a network request')
+
+    if problem:
+        with pytest.raises(ValueError):
+            updater.apply_update(tmp_path, fetch=forbidden, archive=archive)
+        assert all((tmp_path / name).read_bytes() == data for name, data in old.items())
+    else:
+        updater.apply_update(tmp_path, fetch=forbidden, archive=archive)
+        assert all((tmp_path / name).read_bytes() == data for name, data in new.items())
+        assert (tmp_path / '.env').read_text() == 'PRIVATE SETTINGS'
+
+
+def test_self_contained_patch_runs_in_a_fresh_python_process(updater, tmp_path):
+    old, _, _, _ = fixture_update(updater, tmp_path)
+    root = Path(__file__).parents[2]
+    spec = importlib.util.spec_from_file_location('build_patch_test', root / 'scripts/build_runtime_patch.py')
+    builder = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(builder)
+    archive = builder.build(tmp_path / 'WorldLens_v0.8.1_patch.zip')
+    result = subprocess.run([sys.executable, str(archive), '--backend', str(tmp_path)],
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    assert 'Updated 9 runtime files to v0.8.1' in result.stdout
+    for name in old:
+        assert (tmp_path / name).read_bytes() == (root / 'backend' / name).read_bytes()
+    assert (tmp_path / '.env').read_text() == 'PRIVATE SETTINGS'
+    assert (tmp_path / 'models-cache/model.bin').read_bytes() == b'model weights'
