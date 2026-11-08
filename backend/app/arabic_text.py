@@ -8,11 +8,12 @@ from importlib.metadata import version
 from pathlib import Path
 
 import numpy as np
+from PIL import ImageOps
 
 from .providers import ProviderError
 from .schemas import OcrRegion
 
-OCR_REVISION = 'ppocrv5-ar-c1192e63-det-4d97c44a-lines2'
+OCR_REVISION = 'ppocrv5-ar-c1192e63-det-4d97c44a-words3'
 TRANSLATION_REVISION = 'c5b2a50db78d6be98ae207223f8d4f63bc7a0ff1'
 ARABIC_SCORE = 0.80  # Engine score, not a probability of a correct reading.
 
@@ -27,31 +28,39 @@ def bounds(box):
             float(points[:, 0].max()), float(points[:, 1].max()))
 
 
-def line_boxes(boxes):
-    """Join nearby, vertically overlapping pieces before recognizing joined letters."""
+def group_bounds(group):
+    return bounds(np.concatenate(group))
+
+
+def line_groups(boxes):
+    """Group detector words into nearby rows without losing their own boxes."""
     groups = []
     for box in list(boxes)[:60]:
         x, y, r, b = bounds(box)
         if r <= x or b <= y or not np.isfinite([x, y, r, b]).all():
             continue
-        groups.append((x, y, r, b))
+        groups.append([np.asarray(box, dtype=float)])
     changed = True
     while changed:
         changed = False
-        for i, a in enumerate(groups):
+        for i, first in enumerate(groups):
+            a = group_bounds(first)
             for j in range(i + 1, len(groups)):
-                b = groups[j]
+                b = group_bounds(groups[j])
                 overlap = min(a[3], b[3]) - max(a[1], b[1])
                 heights = (a[3] - a[1], b[3] - b[1])
                 gap = max(0, max(a[0], b[0]) - min(a[2], b[2]))
                 if overlap >= 0.5 * min(heights) and gap <= 1.5 * max(heights):
-                    groups[i] = (min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3]))
-                    groups.pop(j)
+                    groups[i].extend(groups.pop(j))
                     changed = True
                     break
             if changed:
                 break
-    return sorted(groups, key=lambda a: (a[1], -a[2]))[:30]
+    return sorted(groups, key=lambda g: (group_bounds(g)[1], -group_bounds(g)[2]))[:30]
+
+
+def line_boxes(boxes):
+    return [group_bounds(group) for group in line_groups(boxes)]
 
 
 def overlaps(a, b):
@@ -90,7 +99,7 @@ class ArabicReader:
         import onnxruntime
         onnxruntime.disable_telemetry_events()
         try:
-            from rapidocr import RapidOCR, LangDet, LangRec, OCRVersion
+            from rapidocr import LangDet, LangRec, OCRVersion, RapidOCR
         except ImportError as exc:
             raise ProviderError('Arabic OCR dependencies unavailable. Install requirements-arabic.txt.') from exc
         if version('rapidocr') != '3.10.0':
@@ -111,34 +120,96 @@ class ArabicReader:
             'EngineConfig.onnxruntime.inter_op_num_threads': 1,
         })
 
+    def _agreed(self, first_image, second_image):
+        first = self.engine(first_image, use_det=False, use_rec=True, use_cls=False)
+        second = self.engine(second_image, use_det=False, use_rec=True, use_cls=False)
+        text = unicodedata.normalize('NFKC', first.txts[0]).strip() if first.txts else ''
+        other = unicodedata.normalize('NFKC', second.txts[0]).strip() if second.txts else ''
+        score = float(first.scores[0]) if first.txts else 0
+        other_score = float(second.scores[0]) if second.txts else 0
+        valid = (bool(text) and np.isfinite([score, other_score]).all()
+                 and min(score, other_score) >= ARABIC_SCORE and len(text) <= 500
+                 and re.sub(r'\s+', '', text) == re.sub(r'\s+', '', other))
+        return (text, min(score, other_score)) if valid else None, has_arabic(text) or has_arabic(other)
+
+    def _word_readings(self, image, group, context=False):
+        values = []
+        for box in sorted(group, key=lambda value: -bounds(value)[2]):
+            x, y, r, b = bounds(box)
+            left, top = max(0, int(x)), max(0, int(y))
+            right, bottom = min(image.width, int(r)+1), min(image.height, int(b)+1)
+            if right <= left or bottom <= top:
+                values.append((None, box))
+                continue
+            crop = image.crop((left, top, right, bottom))
+            border = max(2, round(min(crop.size) * 0.04))
+            if context:
+                first = image.crop((max(0, int(x)-6), max(0, int(y)-4),
+                                    min(image.width, int(r)+7), min(image.height, int(b)+5)))
+                second = image.crop((max(0, int(x)-12), max(0, int(y)-8),
+                                     min(image.width, int(r)+13), min(image.height, int(b)+9)))
+                reading, _ = self._agreed(first, second)
+                box = [[max(0, x-6), max(0, y-4)], [min(image.width, r+7), max(0, y-4)],
+                       [min(image.width, r+7), min(image.height, b+5)], [max(0, x-6), min(image.height, b+5)]]
+            else:
+                reading, _ = self._agreed(crop, ImageOps.expand(crop, border=border, fill='white'))
+            values.append((reading, box))
+        return values
+
+    @staticmethod
+    def _join_words(values):
+        pieces = []
+        for text in values:
+            # Adjacent detector boxes can both contain the same punctuation.
+            if pieces and pieces[-1][-1:] in ('،', ',', ';', '؛'):
+                text = text.lstrip(pieces[-1][-1]).lstrip()
+            if text:
+                pieces.append(text)
+        return ' '.join(pieces)
+
     def read(self, image):
         self.uncertain_boxes = []
         found = self.engine(image, use_det=True, use_rec=False, use_cls=False)
         if found.boxes is None:
             return []
         evidence = []
-        for x, y, r, b in line_boxes(found.boxes):
-            left, top = max(0, int(x)-6), max(0, int(y)-4)
-            right, bottom = min(image.width, int(r)+7), min(image.height, int(b)+5)
-            if right <= left or bottom <= top:
+        for group in line_groups(found.boxes):
+            x, y, r, b = group_bounds(group)
+            if min(image.width, int(r)+7) <= max(0, int(x)-6) or min(image.height, int(b)+5) <= max(0, int(y)-4):
                 continue
-            result = self.engine(image.crop((left, top, right, bottom)), use_det=False, use_rec=True, use_cls=False)
-            if not result.txts:
+            row_box = [[x, y], [r, y], [r, b], [x, b]]
+            reading, arabic = self._agreed(
+                image.crop((max(0, int(x)-6), max(0, int(y)-4),
+                            min(image.width, int(r)+7), min(image.height, int(b)+5))),
+                image.crop((max(0, int(x)-12), max(0, int(y)-8),
+                            min(image.width, int(r)+13), min(image.height, int(b)+9))))
+            word_values = None
+            if reading is None and arabic and len(group) >= 3 and r-x > 6*(b-y):
+                # A long line may lose letters when squeezed into the recognizer.
+                # Accept it only when EVERY detected word independently agrees in
+                # tight and padded views. Never drop an unstable word or digit.
+                word_values = self._word_readings(image, group)
+                if all(value is not None for value, _ in word_values):
+                    text = self._join_words([value[0] for value, _ in word_values])
+                    if has_arabic(text) and len(text) <= 500:
+                        reading = text, min(value[1] for value, _ in word_values)
+            if reading is None or not has_arabic(reading[0]):
+                if arabic:
+                    self.uncertain_boxes.append(row_box)
                 continue
-            text = unicodedata.normalize('NFKC', result.txts[0]).strip()
-            score = float(result.scores[0])
-            if not has_arabic(text):
-                continue
-            box = [[x, y], [r, y], [r, b], [x, b]]
-            check = self.engine(image.crop((max(0, int(x)-12), max(0, int(y)-8),
-                                           min(image.width, int(r)+13), min(image.height, int(b)+9))),
-                                use_det=False, use_rec=True, use_cls=False)
-            second = unicodedata.normalize('NFKC', check.txts[0]).strip() if check.txts else ''
-            second_score = float(check.scores[0]) if check.txts else 0
-            if (not np.isfinite([score, second_score]).all() or min(score, second_score) < ARABIC_SCORE
-                    or len(text) > 500 or re.sub(r'\s+', '', text) != re.sub(r'\s+', '', second)):
-                self.uncertain_boxes.append(box)
-                continue
-            evidence.append(OcrRegion(text=text, score=min(score, second_score), box=box,
-                                      engine='rapidocr-arabic', engine_version='3.10.0', model_revision=OCR_REVISION))
+            text, score = reading
+            if len(group) > 1:
+                word_values = word_values or self._word_readings(image, group, context=True)
+                # Locate only the words actually verified by the whole-line
+                # reading. This keeps a neighboring English word outside its
+                # Arabic evidence box instead of erasing that Latin OCR region.
+                selected = [(value, box) for value, box in word_values
+                            if value and value[0] in text]
+                if (selected and self._join_words([value[0] for value, _ in selected]) == text):
+                    x, y, r, b = group_bounds([box for _, box in selected])
+                    row_box = [[x, y], [r, y], [r, b], [x, b]]
+                    score = min(score, *(value[1] for value, _ in selected))
+            evidence.append(OcrRegion(text=text, score=score, box=row_box,
+                                      engine='rapidocr-arabic', engine_version='3.10.0',
+                                      model_revision=OCR_REVISION))
         return evidence

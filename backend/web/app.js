@@ -388,14 +388,18 @@ function permission(kind = "camera") {
     dialog.oncancel = event => { event.preventDefault(); finish(false); };
   });
 }
+function captureOptions() {
+  const mode = $("mode").value;
+  return {language: $("language").value, mode, target: mode === "find" ? $("target").value.trim() : ""};
+}
 async function uploadImage() {
   if ($("analyse-image").disabled) return;
   const file = $("image-file").files?.[0];
   if (!file) return;
   if (!file.size || file.size > 6 * 1024 * 1024) { error("Choose an image between 1 byte and 6 MB."); return; }
   if (!/\.(jpe?g|png|webp)$/i.test(file.name)) { error("Use a JPEG, PNG or WebP image."); return; }
-  const options = {language: $("language").value, scan_mode: $("mode").value, target: $("target").value.trim()};
-  if (options.scan_mode === "find" && !options.target) { error("Enter the object to find."); return; }
+  const options = captureOptions();
+  if (options.mode === "find" && !options.target) { error("Enter the object to find."); return; }
   const restoreFocus = document.activeElement === $("analyse-image");
   state.busy = true; error(); controls();
   let generation = state.generation, pendingSession = null;
@@ -419,7 +423,7 @@ async function uploadImage() {
     // Upload time, not the photo's EXIF date. The server strips metadata and validates pixels.
     body.append("captured_at", new Date(retentionNow()).toISOString());
     body.append("image", file, "uploaded-image" + file.name.slice(file.name.lastIndexOf(".")).toLowerCase());
-    for (const [name, value] of Object.entries(options)) body.append(name, value);
+    body.append("language", options.language); body.append("scan_mode", options.mode); body.append("target", options.target);
     clearImageResult("Uploading image for protected analysis…");
     const job = await api("/analyses", {method: "POST", body});
     if (generation !== state.generation || document.hidden) return;
@@ -520,7 +524,7 @@ async function start() {
       if (["failed", "disconnected"].includes(pc.connectionState)) { error("Stream disconnected. Start a new connection on the same Wi-Fi."); void stopStream(); }
     };
     await pc.setLocalDescription(await pc.createOffer()); await gather(pc);
-    const answer = await api(`/sessions/${state.session}/webrtc`, {method: "POST", body: {sdp: pc.localDescription.sdp, type: "offer", role: publisher ? "publisher" : "viewer", options: {language: $("language").value, mode: $("mode").value, target: $("target").value.trim()}}});
+    const answer = await api(`/sessions/${state.session}/webrtc`, {method: "POST", body: {sdp: pc.localDescription.sdp, type: "offer", role: publisher ? "publisher" : "viewer", options: captureOptions()}});
     if (generation !== state.generation) return;
     await pc.setRemoteDescription(answer);
     $("stream-detail").textContent = "Useful covered frames are remembered automatically. The first AI result may take a few minutes on a laptop.";

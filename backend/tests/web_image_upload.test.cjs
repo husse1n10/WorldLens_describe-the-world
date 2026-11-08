@@ -115,6 +115,40 @@ test('Find target and language are taken from the shared controls',async()=>{
   assert.equal(body.get('scan_mode'),'find');assert.equal(body.get('target'),'red cup');
 });
 
+test('Find to Read or Describe never submits the remembered hidden target',async()=>{
+  for(const mode of ['read','describe']) {
+    const {app,sent}=setup();
+    app.get('mode').value='find';app.get('target').value='red cup';app.get('mode').onchange();
+    app.get('mode').value=mode;app.get('mode').onchange();
+    assert.equal(app.get('target-label').hidden,true);
+    await agree(app);
+    const body=sent.find(c=>c.url==='/analyses').options.body;
+    assert.equal(body.get('scan_mode'),mode);assert.equal(body.get('target'),'');
+    assert.equal(app.get('target').value,'red cup'); // Available when returning to Find.
+  }
+});
+
+test('stream negotiation also omits a remembered target outside Find',async()=>{
+  const {app,sent}=setup();
+  app.get('role').value='viewer';app.get('sessions').value='camera-session';
+  app.get('target').value='red cup';app.get('mode').value='read';
+  app.context.RTCPeerConnection=class {
+    constructor(){this.iceGatheringState='complete';}
+    addTransceiver(){}
+    async createOffer(){return {type:'offer',sdp:'test-offer'};}
+    async setLocalDescription(value){this.localDescription=value;}
+    async setRemoteDescription(){}
+    close(){}
+  };
+  app.context.fetch=async(url,options)=>{
+    sent.push({url,options});
+    return ok(url.endsWith('/webrtc')?{type:'answer',sdp:'test-answer'}:{consent:'allowed',streaming:true});
+  };
+  app.controls();await app.start();
+  const offer=sent.find(c=>c.url.endsWith('/webrtc'));
+  assert.ok(offer);assert.deepEqual(JSON.parse(offer.options.body).options,{mode:'read',language:'en',target:''});
+});
+
 test('ready image result stays literal, preserves navigation, and can target a sourced question',async()=>{
   const {app}=setup();await agree(app);app.showView('settings');
   app.showImageResult([{...frame,result:{description:'<img onerror=bad>',readable_text:['Pharmacy.']}}]);app.controls();

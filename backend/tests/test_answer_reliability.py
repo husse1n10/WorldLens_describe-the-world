@@ -11,7 +11,7 @@ from PIL import Image
 from test_api import complete
 from test_providers import config
 
-from app.answer_policy import PIPELINE_REVISION, MESSAGES, question_intent, words
+from app.answer_policy import MESSAGES, PIPELINE_REVISION, question_intent, words
 from app.assistance import enrich_scene, scene_speech
 from app.local_models import LocalModels
 from app.models import Analysis
@@ -57,6 +57,37 @@ def test_ordinary_description_is_retained_separately_from_ocr(local, monkeypatch
     result = models._analyze(path, ScanOptions())
     assert result.description == "Possible observation: A clear bottle with a blue cap."
     assert result.readable_text == ["10"]
+
+
+@pytest.mark.parametrize('mode', ['describe', 'find'])
+def test_one_bounded_retry_recovers_physical_features_instead_of_generated_writing(local, monkeypatch, mode):
+    models, path = local
+    outputs = iter(['The sign reads "Hello".', 'A rectangular white sign is mounted on a wall.'])
+    prompts = []
+
+    def vision(_path, prompt):
+        prompts.append(prompt)
+        return next(outputs)
+
+    monkeypatch.setattr(models, '_vision', vision)
+    result = models._analyze(path, ScanOptions(mode=mode, target='sign' if mode == 'find' else ''))
+    assert len(prompts) == 2 and 'Correction:' in prompts[1]
+    assert 'rectangular white sign' in result.description
+    assert result.readable_text == ['10'] and 'Hello' not in result.description
+    if mode == 'find':
+        assert result.find_result.status == 'found'
+
+
+def test_analysis_retry_is_bounded_and_does_not_upgrade_a_cautious_find_miss(local, monkeypatch):
+    models, path = local
+    calls = []
+    monkeypatch.setattr(models, '_vision', lambda *args: calls.append(1) or 'The sign reads "Hello".')
+    assert models._analyze(path, ScanOptions()).description == MESSAGES['en']['caption']
+    assert len(calls) == 2
+    calls.clear()
+    monkeypatch.setattr(models, '_vision', lambda *args: calls.append(1) or 'I cannot reliably identify a sign in this image.')
+    result = models._analyze(path, ScanOptions(mode='find', target='sign'))
+    assert result.find_result.status == 'uncertain' and len(calls) == 1
 
 
 @pytest.mark.parametrize("language,question", [

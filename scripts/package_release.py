@@ -64,7 +64,7 @@ def include(path):
 def package():
     files = [path for path in sorted(ROOT.rglob("*")) if include(path)]
     manifest = {
-        "release": "0.8.0",
+        "release": "0.8.1",
         "algorithm": "SHA256",
         "files": {
             path.relative_to(ROOT).as_posix(): hashlib.sha256(
@@ -76,7 +76,7 @@ def package():
     manifest_path = ROOT / "FILE_MANIFEST.json"
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     files.append(manifest_path)
-    output = ROOT.parent / "AI_Describes_World_v0.8.0.zip"
+    output = ROOT.parent / "AI_Describes_World_v0.8.1.zip"
     with ZipFile(output, "w", ZIP_DEFLATED) as archive:
         for path in files:
             archive.write(path, ROOT.name + "/" + path.relative_to(ROOT).as_posix())

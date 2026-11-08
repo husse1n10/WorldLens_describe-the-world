@@ -92,7 +92,7 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
                     connection.execute(select(Question).limit(1))
             except SQLAlchemyError as exc:
                 raise RuntimeError(
-                    "Database needs initialization or upgrade. Run scripts/init_db.py before starting v0.8.0."
+                    "Database needs initialization or upgrade. Run scripts/init_db.py before starting v0.8.1."
                 ) from exc
 
         await asyncio.to_thread(verify_database)
@@ -117,7 +117,7 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             await asyncio.to_thread(engine.dispose)
             audit.close()
 
-    app = FastAPI(title="AI That Describes the World", version="0.8.0", lifespan=lifespan)
+    app = FastAPI(title="AI That Describes the World", version="0.8.1", lifespan=lifespan)
     app.add_middleware(RequestMiddleware, token=cfg.app_token.get_secret_value(), audit=audit)
     app.state.audit = audit
     app.state.factory, app.state.engine = factory, engine

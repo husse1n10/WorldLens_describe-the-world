@@ -1,3 +1,5 @@
+> v0.8.1 patch: see [reading/memory fixes and validation](docs/V081_FIXES.md) and [Windows update](UPGRADE_V081_WINDOWS.md). Windows acceptance of the patched runtime is pending.
+
 # Describe the World — v0.8.0
 
 **Camera-free testing:** Live now has **Test a saved image → Upload image → Analyze image**, using the same protected analysis and memory flow. See [saved-image testing and installation](docs/V080_IMAGE_UPLOAD.md). A [generated Arabic pharmacy image](docs/test-images/arabic-pharmacy.png) is included for a first functional test. Settings also shows whether Arabic text processing is enabled on the server.

@@ -1,0 +1,134 @@
+{
+  "scope": "Actual pinned Arabic OCR on the 13 existing generated development fixtures, DejaVu Sans, before vs patched source. No translation or browser test.",
+  "renderer": "raqm",
+  "cases": [
+    {
+      "case": "no_entry",
+      "expected": [
+        "ممنوع الدخول"
+      ],
+      "before": [],
+      "after": []
+    },
+    {
+      "case": "exit",
+      "expected": [
+        "خروج"
+      ],
+      "before": [
+        "خروج"
+      ],
+      "after": [
+        "خروج"
+      ]
+    },
+    {
+      "case": "pharmacy",
+      "expected": [
+        "صيدلية"
+      ],
+      "before": [
+        "صيدلية"
+      ],
+      "after": [
+        "صيدلية"
+      ]
+    },
+    {
+      "case": "room_number",
+      "expected": [
+        "غرفة ٢٠٤"
+      ],
+      "before": [
+        "غرفة ٢٠٤"
+      ],
+      "after": [
+        "غرفة ٢٠٤"
+      ]
+    },
+    {
+      "case": "emergency_exit",
+      "expected": [
+        "مخرج الطوارئ"
+      ],
+      "before": [
+        "مخرج الطوارئ"
+      ],
+      "after": [
+        "مخرج الطوارئ"
+      ]
+    },
+    {
+      "case": "no_smoking",
+      "expected": [
+        "ممنوع التدخين"
+      ],
+      "before": [],
+      "after": []
+    },
+    {
+      "case": "price_challenge",
+      "expected": [
+        "السعر ٥٠٠٠ ليرة"
+      ],
+      "before": [
+        "السعر ٥٠٠٠ ليرة"
+      ],
+      "after": [
+        "السعر ٥٠٠٠ ليرة"
+      ]
+    },
+    {
+      "case": "mixed_lines",
+      "expected": [
+        "صيدلية",
+        "OPEN 24"
+      ],
+      "before": [
+        "صيدلية"
+      ],
+      "after": [
+        "صيدلية"
+      ]
+    },
+    {
+      "case": "mixed_line",
+      "expected": [
+        "صيدلية Pharmacy"
+      ],
+      "before": [],
+      "after": []
+    },
+    {
+      "case": "small_text",
+      "expected": [
+        "ممنوع الدخول"
+      ],
+      "before": [],
+      "after": []
+    },
+    {
+      "case": "blurred",
+      "expected": [
+        "ممنوع الدخول"
+      ],
+      "before": [],
+      "after": []
+    },
+    {
+      "case": "latin_only",
+      "expected": [
+        "OPEN 24",
+        "EXIT 204"
+      ],
+      "before": [],
+      "after": []
+    },
+    {
+      "case": "blank",
+      "expected": [],
+      "before": [],
+      "after": []
+    }
+  ]
+}

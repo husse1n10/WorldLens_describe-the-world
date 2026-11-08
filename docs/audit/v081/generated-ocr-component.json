@@ -1,0 +1,129 @@
+{
+  "scope": "Actual LocalModels._ocr on app-normalized generated images with pinned Arabic model and installed Latin rapidocr-onnxruntime; numeric price guard executed. No translation models, face detector or browser upload of these five images.",
+  "rapidocr": "3.10.0",
+  "rapidocr-onnxruntime": "1.2.3",
+  "onnxruntime": "1.31.1",
+  "cases": [
+    {
+      "case": "reception",
+      "expected_lines": [
+        "مكتب الاستقبال"
+      ],
+      "combined_lines": [
+        "مكتب الاستقبال"
+      ],
+      "engines": [
+        "rapidocr-arabic"
+      ],
+      "seconds": 2.721
+    },
+    {
+      "case": "paragraph",
+      "expected_lines": [
+        "تفتح المكتبة أبوابها من الصباح حتى المساء.",
+        "يرجى المحافظة على الهدوء وإعادة الكتب إلى أماكنها.",
+        "للمساعدة، اسأل الموظف عند مكتب الاستقبال."
+      ],
+      "combined_lines": [
+        "تفتح المكتبة أبوابها من الصباح حتى المساء",
+        "يرجى المحافظة على الهدوء وإعادة الكتب إلى أماكنها",
+        "للمساعدة، اسأل الموظف عند مكتب الاستقبال"
+      ],
+      "engines": [
+        "rapidocr-arabic",
+        "rapidocr-arabic",
+        "rapidocr-arabic"
+      ],
+      "seconds": 3.783,
+      "diagnostic_rejected_lines": [
+        {
+          "first_texts": [
+            "تفتح المكتبة أبوابها من الصباح حتى المساء"
+          ],
+          "first_scores": [
+            0.96662
+          ],
+          "second_texts": [
+            "تفتح الكتبة أبوابها من الصباح حتى المساء"
+          ],
+          "second_scores": [
+            0.89464
+          ]
+        },
+        {
+          "first_texts": [
+            "يرجى المحافظة على الهدوء وإعادة الكتب إلى أماكنها"
+          ],
+          "first_scores": [
+            0.91319
+          ],
+          "second_texts": [
+            "يرجى المحافظة على اهدوء وإعادة الكتب إلى أماكنها"
+          ],
+          "second_scores": [
+            0.86089
+          ]
+        },
+        {
+          "first_texts": [
+            "لمساعدة ، اسأل الموظف عند مكتب الاستقبال"
+          ],
+          "first_scores": [
+            0.89832
+          ],
+          "second_texts": [
+            "للمساعدة، اسأل الموظف عند مكتب الاستقبال"
+          ],
+          "second_scores": [
+            0.81918
+          ]
+        }
+      ]
+    },
+    {
+      "case": "mixed",
+      "expected_lines": [
+        "صيدلية Pharmacy"
+      ],
+      "combined_lines": [
+        "صيدلية",
+        "Pharmacy"
+      ],
+      "engines": [
+        "rapidocr-arabic",
+        "rapidocr-onnxruntime"
+      ],
+      "seconds": 1.492
+    },
+    {
+      "case": "price",
+      "expected_lines": [
+        "السعر ٥٠٠٠ ليرة"
+      ],
+      "combined_lines": [
+        "السعر ٥٠٠٠ ليرة"
+      ],
+      "engines": [
+        "rapidocr-arabic"
+      ],
+      "seconds": 2.451,
+      "actual_guard_display": [
+        "Arabic text detected, but its numbers are not reliable enough to read."
+      ],
+      "translation_records": []
+    },
+    {
+      "case": "dim-angle",
+      "expected_lines": [
+        "ممنوع التدخين"
+      ],
+      "combined_lines": [
+        "ممنوع التدخين"
+      ],
+      "engines": [
+        "rapidocr-arabic"
+      ],
+      "seconds": 1.81
+    }
+  ]
+}
