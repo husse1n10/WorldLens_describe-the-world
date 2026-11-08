@@ -12,7 +12,7 @@ The commands create a separate temporary source checkout, validate the runtime f
 cd "C:\Users\Hussein\Downloads\WorldLens_describe-the-world-main\WorldLens_describe-the-world-main\backend"
 if (-not (Get-Command git -ErrorAction SilentlyContinue)) { throw 'Git is not installed. No files were changed.' }
 $worldLensUpdate = Join-Path $env:TEMP ("WorldLens-update-" + [guid]::NewGuid().ToString('N'))
-git clone --depth 1 --branch fix/worldlens-reading-0.8.1 https://github.com/husse1n10/WorldLens_describe-the-world.git $worldLensUpdate
+git clone --config core.autocrlf=false --depth 1 --branch fix/worldlens-reading-0.8.1 https://github.com/husse1n10/WorldLens_describe-the-world.git $worldLensUpdate
 if ($LASTEXITCODE -ne 0) { throw 'GitHub checkout failed. No update was applied.' }
 .\.venv\Scripts\python "$worldLensUpdate\backend\scripts\apply_update.py" --source "$worldLensUpdate\backend" --backend .
 if ($LASTEXITCODE -ne 0) { throw 'Runtime update failed. The backend was not restarted.' }
@@ -22,6 +22,26 @@ if ($LASTEXITCODE -ne 0) { throw 'Object model setup failed. The backend was not
 ```
 
 Refresh the browser and check for **v0.8.2 · Visual evidence** and object detection available in Settings. These commands do not turn the existing ZIP folder into a Git checkout, so do not run `git pull` there. Keep using the separate source checkout for future updates. The clone contains the evaluation tooling too; its documentation is under `docs/EVALUATION_WORKFLOW.md`.
+
+### Recover a checkout that reports a checksum mismatch
+
+Git for Windows can convert LF line endings to CRLF during checkout. The runtime installer correctly refuses the changed bytes. New checkouts preserve backend bytes through `.gitattributes` and the explicit clone configuration above.
+
+For an already downloaded temporary checkout from the commands above, keep the same PowerShell window and `$worldLensUpdate` value. Disable conversion only in that temporary checkout, then restore its tracked files from the existing Git objects. This does not fetch anything, modify global Git settings or reset your installed backend. Use this recovery only for the temporary update checkout, where you have not edited files.
+
+```powershell
+git -C $worldLensUpdate config core.autocrlf false
+if ($LASTEXITCODE -ne 0) { throw 'Could not configure the temporary checkout.' }
+git -C $worldLensUpdate checkout-index --all --force
+if ($LASTEXITCODE -ne 0) { throw 'Could not restore the temporary checkout.' }
+.\.venv\Scripts\python "$worldLensUpdate\backend\scripts\apply_update.py" --source "$worldLensUpdate\backend" --backend .
+if ($LASTEXITCODE -ne 0) { throw 'Runtime update failed. The backend was not restarted.' }
+.\.venv\Scripts\python scripts/download_models.py --only objects
+if ($LASTEXITCODE -ne 0) { throw 'Object model setup failed. The backend was not restarted.' }
+.\.venv\Scripts\python scripts/run.py
+```
+
+If the window was closed, set `$worldLensUpdate` to the exact temporary checkout path printed by the earlier `git clone`. Do not use the installed project folder as that path. Checksum verification remains enabled throughout.
 
 ## Offline update with the object model included
 

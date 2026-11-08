@@ -3,6 +3,8 @@
 import hashlib
 import importlib.util
 import json
+import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -169,6 +171,63 @@ def test_source_checkout_preflights_all_files_without_network(updater, tmp_path,
         assert all((backend / name).read_bytes() == data for name, data in new.items())
     assert (backend / '.env').read_text() == 'PRIVATE SETTINGS'
     assert (backend / 'models-cache/model.bin').read_bytes() == b'model weights'
+
+
+@pytest.mark.parametrize('with_attributes', [False, True])
+def test_windows_git_checkout_preserves_hashes_and_existing_checkout_recovers(updater, tmp_path, with_attributes):
+    git = shutil.which('git')
+    if git is None:
+        pytest.skip('Git is required to exercise real checkout line-ending conversion.')
+    root = Path(__file__).parents[2]
+    repository = tmp_path / 'source-repository'
+    repository.mkdir()
+    checkout = tmp_path / 'checkout'
+    installed = tmp_path / 'installed'
+    old, _, _, _ = fixture_update(updater, installed)
+    canonical = {name: (root / 'backend' / name).read_bytes() for name in updater.RUNTIME_FILES}
+    for name, data in canonical.items():
+        path = repository / 'backend' / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    (repository / 'backend' / updater.MANIFEST_NAME).write_bytes(
+        (root / 'backend' / updater.MANIFEST_NAME).read_bytes())
+    if with_attributes:
+        (repository / '.gitattributes').write_bytes((root / '.gitattributes').read_bytes())
+    environment = dict(os.environ, GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull,
+                       GIT_ATTR_NOSYSTEM='1')
+
+    def git_command(*args):
+        return subprocess.run([git, *args], check=True, capture_output=True,
+                              env=environment, timeout=30)
+
+    git_command('init', str(repository))
+    git_command('-C', str(repository), '-c', 'core.autocrlf=false', 'add', '.')
+    git_command('-C', str(repository), '-c', 'user.name=WorldLens test',
+                '-c', 'user.email=worldlens-test@example.invalid', 'commit', '-m', 'Test source')
+    git_command('clone', '--config', 'core.autocrlf=true', str(repository), str(checkout))
+
+    def install():
+        return subprocess.run([sys.executable, str(checkout / 'backend/scripts/apply_update.py'),
+                               '--source', str(checkout / 'backend'), '--backend', str(installed)],
+                              capture_output=True, text=True, env=environment, timeout=30)
+
+    if not with_attributes:
+        assert b'\r\n' in (checkout / 'backend/app/__init__.py').read_bytes()
+        result = install()
+        assert result.returncode == 1
+        assert 'Checksum mismatch: app/__init__.py' in result.stderr
+        assert all((installed / name).read_bytes() == data for name, data in old.items())
+        assert not (installed / 'upgrade-backups').exists()
+        # Repair the existing temporary checkout without cloning or fetching again.
+        git_command('-C', str(checkout), 'config', 'core.autocrlf', 'false')
+        git_command('-C', str(checkout), 'checkout-index', '--all', '--force')
+
+    assert all((checkout / 'backend' / name).read_bytes() == data for name, data in canonical.items())
+    result = install()
+    assert result.returncode == 0, result.stderr
+    assert all((installed / name).read_bytes() == data for name, data in canonical.items())
+    assert (installed / '.env').read_text() == 'PRIVATE SETTINGS'
+    assert (installed / 'models-cache/model.bin').read_bytes() == b'model weights'
 
 
 @pytest.mark.parametrize('problem', [None, 'checksum', 'outside', 'missing'])
