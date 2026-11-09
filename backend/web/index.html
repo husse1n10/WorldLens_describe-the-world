@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#f5f6fa">
   <title>Describe the World · Live</title>
   <link rel="stylesheet" href="/static/styles.css">
-  <script src="/static/app.js" defer></script>
+  <script src="/static/app.js?v=azure-image-read" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
@@ -63,6 +63,7 @@
             <label for="image-file">Upload image<input id="image-file" type="file" accept="image/jpeg,image/png,image/webp" aria-describedby="image-file-hint" disabled></label>
             <p id="image-file-hint" class="small">JPEG, PNG or WebP, up to 6 MB. Times in Memory show when you add the photo.</p>
             <button id="analyse-image" class="secondary" type="button" disabled>Analyze image</button>
+            <button id="azure-image" class="secondary" type="button" hidden disabled>Read image with Azure</button>
             <p id="image-status" class="small" role="status" tabindex="-1">Connect to your laptop, then choose an image.</p>
             <div id="image-result" class="image-result" dir="auto" hidden></div>
             <button id="ask-image" class="text-button" type="button" hidden>Ask about this image</button>
@@ -108,7 +109,7 @@
 <dialog id="permission-dialog" aria-labelledby="permission-title" aria-describedby="permission-copy">
   <span class="settings-icon"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg></span><p class="eyebrow">BEFORE YOU START</p><h2 id="permission-title">Everyone gets a say.</h2><p id="permission-copy"></p>
   <label class="check"><input id="everyone" type="checkbox"><span id="everyone-copy">Everyone present has explicitly agreed to this session.</span></label>
-  <label class="check" id="cloud-label" hidden><input id="cloud" type="checkbox"> They also agree to sending selected covered images to the configured cloud AI provider.</label>
+  <label class="check" id="cloud-label" hidden><input id="cloud" type="checkbox"><span id="cloud-copy">They also agree to sending selected covered images to the configured cloud AI provider.</span></label>
   <p id="permission-error" role="alert" hidden>Please confirm everyone’s agreement before starting.</p>
   <div class="dialog-actions"><button id="allow" type="button">They agree — start</button><button id="deny" class="secondary" type="button" autofocus>No / unsure — cancel</button><button id="read-permission" class="text-button" type="button">Read this aloud</button></div>
 </dialog>

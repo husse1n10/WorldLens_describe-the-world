@@ -7,7 +7,7 @@ const state = {token: "", caps: null, session: null, allowed: false, selected: n
   view: "live", deleting: false, deletePending: false, recordRequest: false,
   answerId: null, answerLanguage: "en", answerExpires: null, playback: 0, timer: null,
   clock: null, speechExpires: null, candidates: [], selectedFrame: null, statusPolling: false,
-  imageSession: false, imageSequence: 0, imageJob: null, imageResult: null};
+  imageSession: false, imageAzure: false, imageSequence: 0, imageJob: null, imageResult: null};
 let requests = new AbortController();
 // Server time handles phone/laptop clock differences. Elapsed monotonic time
 // prevents a clock rollback extending retention; wall time covers device sleep.
@@ -63,6 +63,8 @@ function controls() {
   $("start").disabled = !state.caps || locked || !!state.imageJob || state.deletePending || (!viewer && !state.caps.privacy_ready);
   $("image-file").disabled = !state.caps || !state.caps.privacy_ready || locked || !!state.imageJob || state.deletePending || viewer;
   $("analyse-image").disabled = $("image-file").disabled || !$("image-file").files?.length;
+  $("azure-image").hidden = !state.caps?.azure_read_consent_version;
+  $("azure-image").disabled = $("azure-image").hidden || $("analyse-image").disabled;
   $("ask-image").disabled = !state.allowed || !state.imageResult || locked;
   $("image-test").hidden = viewer;
   $("stop").disabled = !state.pc && !state.media && !state.audio && !state.recordRequest;
@@ -370,17 +372,20 @@ async function revoke() {
   state.deleting = false; controls();
 }
 function permission(kind = "camera") {
-  const image = kind === "image";
+  const image = kind !== "camera";
+  const azure = kind === "azure-image";
+  const requiresCloud = azure || state.caps.cloud_processing;
   $("everyone").checked = false; $("cloud").checked = false; $("permission-error").hidden = true;
-  $("cloud-label").hidden = !state.caps.cloud_processing;
-  $("permission-copy").textContent = image ? "Analyze a saved image without using your camera. Only use an image you have permission to upload, and confirm anyone pictured agrees. Detected faces are covered before AI, sharing and temporary storage; detection can miss people. Images and answers expire with session memory. Stop & delete session removes them." + (state.caps.cloud_processing ? " This server uses cloud AI: selected covered images will be sent to the configured cloud provider. Local deletion cannot guarantee deletion by that provider." : " Processing runs on your laptop.") : state.caps.consent_text;
+  $("cloud-label").hidden = !requiresCloud;
+  $("cloud-copy").textContent = azure ? "I agree to sending this one face-covered image to Microsoft Azure for reading." : "They also agree to sending selected covered images to the configured cloud AI provider.";
+  $("permission-copy").textContent = image ? "Analyze a saved image without using your camera. Only use an image you have permission to upload, and confirm anyone pictured agrees. Detected faces are covered before AI, sharing and temporary storage; detection can miss people. Images and answers expire with session memory. Stop & delete session removes them." + (azure ? " WorldLens sends one protected image to Microsoft Azure, which may retain the image and result for up to 24 hours." : state.caps.cloud_processing ? " This server uses cloud AI: selected covered images will be sent to the configured cloud provider. Local deletion cannot guarantee deletion by that provider." : " Processing runs on your laptop.") : state.caps.consent_text;
   $("everyone-copy").textContent = image ? "I have permission to use this image, and anyone pictured has agreed." : "Everyone present has explicitly agreed to this session.";
-  $("allow").textContent = image ? "Agree — analyze image" : "They agree — start";
+  $("allow").textContent = azure ? "Agree — read with Azure" : image ? "Agree — analyze image" : "They agree — start";
   const dialog = $("permission-dialog"); dialog.showModal();
   return new Promise(resolve => {
     const finish = value => { state.playback++; window.speechSynthesis?.cancel(); dialog.close(); dialog.oncancel = null; resolve(value); };
     $("allow").onclick = () => {
-      if (!$("everyone").checked || (state.caps.cloud_processing && !$("cloud").checked)) {
+      if (!$("everyone").checked || (requiresCloud && !$("cloud").checked)) {
         $("permission-error").hidden = false;
         (!$("everyone").checked ? $("everyone") : $("cloud")).focus();
         return;
@@ -395,30 +400,34 @@ function captureOptions() {
   const mode = $("mode").value;
   return {language: $("language").value, mode, target: mode === "find" ? $("target").value.trim() : ""};
 }
-async function uploadImage() {
-  if ($("analyse-image").disabled) return;
+async function uploadImage(useAzure = false) {
+  const button = $(useAzure ? "azure-image" : "analyse-image");
+  if (button.disabled) return;
   const file = $("image-file").files?.[0];
   if (!file) return;
   if (!file.size || file.size > 6 * 1024 * 1024) { error("Choose an image between 1 byte and 6 MB."); return; }
   if (!/\.(jpe?g|png|webp)$/i.test(file.name)) { error("Use a JPEG, PNG or WebP image."); return; }
-  const options = captureOptions();
+  const options = useAzure ? {mode: "read", language: $("language").value, target: ""} : captureOptions();
   if (options.mode === "find" && !options.target) { error("Enter the object to find."); return; }
-  const restoreFocus = document.activeElement === $("analyse-image");
+  const restoreFocus = document.activeElement === button;
   state.busy = true; error(); controls();
   let generation = state.generation, pendingSession = null;
   try {
-    const agreed = await permission("image");
+    const agreed = await permission(useAzure ? "azure-image" : "image");
     if (!agreed || generation !== state.generation || document.hidden) {
       if (generation === state.generation) clearImageResult("Image analysis cancelled. Choose an image when ready.");
       return;
     }
-    if (!state.imageSession || !state.session || !state.allowed) {
+    if (!state.imageSession || !state.session || !state.allowed || state.imageAzure !== useAzure) {
       pendingSession = (await api("/sessions", {method: "POST"})).id;
       if (generation !== state.generation || document.hidden) return;
-      await api(`/sessions/${pendingSession}/consent`, {method: "POST", body: {decision: "allow", cloud_allowed: state.caps.cloud_processing, version: state.caps.consent_version}});
+      await api(`/sessions/${pendingSession}/consent`, {method: "POST", body: {
+        decision: "allow", cloud_allowed: useAzure || state.caps.cloud_processing,
+        version: useAzure ? state.caps.azure_read_consent_version : state.caps.consent_version
+      }});
       if (generation !== state.generation || document.hidden) return;
       clearMemory(); state.session = pendingSession; pendingSession = null;
-      state.allowed = true; state.imageSession = true; generation = ++state.generation;
+      state.allowed = true; state.imageSession = true; state.imageAzure = useAzure; generation = ++state.generation;
     }
     const body = new FormData();
     body.append("session_id", state.session); body.append("request_id", crypto.randomUUID());
@@ -431,7 +440,7 @@ async function uploadImage() {
     const job = await api("/analyses", {method: "POST", body});
     if (generation !== state.generation || document.hidden) return;
     if (expired(job.expires_at)) { clearImageResult("The uploaded image expired. Choose an image to try again."); return; }
-    state.imageJob = {id: job.id, session: state.session, expires_at: job.expires_at};
+    state.imageJob = {id: job.id, session: state.session, expires_at: job.expires_at, azureLanguage: useAzure ? options.language : null};
     $("image-status").textContent = "Image uploaded. Analysis is pending; first model loading can take longer.";
     $("stream-detail").textContent = "Saved-image testing. Your camera is off. Results appear below and in Memory.";
   } catch (e) {
@@ -460,6 +469,7 @@ function showImageResult(items) {
   if (!pending || pending.session !== state.session) return;
   const job = items.find(frame => frame.id === pending.id);
   if (!job || !["completed", "failed"].includes(job.status)) return;
+  if (pending.azureLanguage && (state.busy || state.audio || state.recordRequest || document.hidden)) return;
   state.imageJob = null;
   if (expired(job.expires_at)) { clearImageResult("This image result has expired."); return; }
   if (job.status === "failed") { clearImageResult("Image analysis failed. " + (job.error || "Choose an image to try again.")); return; }
@@ -468,6 +478,29 @@ function showImageResult(items) {
   $("image-result").textContent = [job.result?.description, ...(job.result?.readable_text || []), objectSummary(job.result), processingSummary(job.result)].filter(Boolean).join("\n");
   $("image-result").lang = job.request_options?.language || "en";
   $("image-result").hidden = false; $("ask-image").hidden = false;
+  if (pending.azureLanguage) return readAzureImage(pending);
+}
+async function readAzureImage(pending) {
+  const generation = state.generation;
+  state.busy = true; controls();
+  $("image-status").textContent = "Azure is reading the selected image…";
+  try {
+    const answer = await api(`/analyses/${pending.id}/azure-read`, {method: "POST", body: {
+      session_id: pending.session, language: pending.azureLanguage
+    }});
+    if (generation !== state.generation || document.hidden || !state.imageResult) return;
+    if (expired(answer.expires_at)) { clearImageResult("This image result has expired."); return; }
+    $("image-status").textContent = answer.read_provider === "azure" ? "Read with Azure" : "Read on laptop · Azure was unavailable or unsure";
+    $("image-result").textContent = answer.answer;
+    $("image-result").lang = answer.language;
+    if ($("auto-speak").checked) say(answer.answer, answer.language, answer.expires_at);
+  } catch (e) {
+    if (generation === state.generation && state.imageResult && e.name !== "AbortError") {
+      if ([403, 404].includes(e.status)) { state.allowed = false; clearMemory(); }
+      else $("image-status").textContent = "Azure reading failed. The laptop result is shown.";
+      error(e.message);
+    }
+  } finally { state.busy = false; controls(); }
 }
 async function gather(pc) {
   if (pc.iceGatheringState === "complete") return;
@@ -563,7 +596,8 @@ async function poll() {
     if (generation !== state.generation) return;
     await renderFrames(data.items, generation);
     if (generation !== state.generation) return;
-    showImageResult(data.items);
+    await showImageResult(data.items);
+    if (generation !== state.generation || !state.allowed) return;
     renderQuestions(questions.items);
     expireMemory();
   } catch (e) {
@@ -660,8 +694,9 @@ $("connect-form").onsubmit = async event => {
   finally { state.busy = false; controls(); }
 };
 $("start").onclick = start; $("stop").onclick = stopStream; $("revoke").onclick = revoke;
-$("analyse-image").onclick = uploadImage;
-$("image-file").onchange = () => { clearImageResult($("image-file").files?.length ? "Image selected. Select Analyze image to review permission and send it." : undefined); error(); controls(); };
+$("analyse-image").onclick = () => uploadImage();
+$("azure-image").onclick = () => uploadImage(true);
+$("image-file").onchange = () => { clearImageResult($("image-file").files?.length ? "Image selected. Choose a reading or analysis button to review permission and send it." : undefined); error(); controls(); };
 $("ask-image").onclick = () => { if (state.imageResult) selectFrame(state.imageResult); };
 $("ask").onclick = ask; $("record").onclick = record;
 $("speak").onclick = () => readQuestion(state.answerId, state.answerLanguage);
