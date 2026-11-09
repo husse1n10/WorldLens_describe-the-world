@@ -2,7 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-function client() {
+function client({authMode = "legacy"} = {}) {
   let document;
   class Element {
     constructor(tag) { this.tagName = tag; this.children = []; this._value = ''; this._text = ''; this.className = ''; this.hidden = false; this.checked = false; this.disabled = false; }
@@ -44,7 +44,9 @@ function client() {
     crypto: require('node:crypto').webcrypto, AbortController, FormData, Blob, URL: {createObjectURL: () => 'blob:test-' + ++blobCount, revokeObjectURL: url => revoked.push(url)}, Date: ClockDate,
     performance: {now: () => monotonic},
     setInterval(fn, ms) {intervals.push({fn, ms});}, clearTimeout() {}, setTimeout() {}, navigator: {},
-    fetch: async (url, options) => { calls.push({url, options}); return {ok: true, status: 200, json: async () => ({text: 'Réponse enregistrée.', expires_at: '2099-01-01T00:00:00Z'}), blob: async () => new Blob(['image'])}; },
+    fetch: async (url, options) => {
+      if (url === '/auth/mode') return {ok: true, status: 200, json: async () => ({mode: authMode})};
+      calls.push({url, options}); return {ok: true, status: 200, json: async () => ({text: 'Réponse enregistrée.', expires_at: '2099-01-01T00:00:00Z'}), blob: async () => new Blob(['image'])}; },
   });
   get('language').value = 'en'; get('mode').value = 'describe'; get('role').value = 'publisher';
   get('auto-speak').checked = true; get('mode').parentElement = new Element('label');

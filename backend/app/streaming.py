@@ -4,15 +4,22 @@ import asyncio
 import contextlib
 import io
 import time
+from dataclasses import dataclass
 from fractions import Fraction
 from uuid import uuid4
 
-from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription, VideoStreamTrack
+from aiortc import (
+    RTCConfiguration,
+    RTCPeerConnection,
+    RTCSessionDescription,
+    VideoStreamTrack,
+)
 from aiortc.mediastreams import MediaStreamError
 from av import VideoFrame
 from fastapi import HTTPException
 from PIL import Image
 
+from .accounts import LEGACY_ACTOR
 from .consent import check_allowed
 from .models import utcnow
 from .privacy import FrameSelector
@@ -161,14 +168,24 @@ class StreamSession:
                 await task
 
 
+@dataclass
+class Peer:
+    session_id: str
+    role: str
+    output: ProcessedTrack | None
+    login_id: str | None
+    timer: asyncio.TimerHandle | None = None
+
+
 class StreamHub:
-    def __init__(self, factory, settings, redactor):
+    def __init__(self, factory, settings, redactor, *, accounts=None):
         self.factory, self.settings, self.redactor = factory, settings, redactor
         self.sessions = {}
         self.peers = {}
         self.last_status = {}
+        self.accounts = accounts
 
-    async def offer(self, identifier, body):
+    async def offer(self, identifier, body, *, actor=LEGACY_ACTOR):
         identifier = str(identifier)
         await asyncio.to_thread(
             check_allowed,
@@ -191,10 +208,15 @@ class StreamHub:
             if len(bus.viewers) >= 3:
                 raise HTTPException(429, "The viewer limit is reached.")
         pc = RTCPeerConnection(RTCConfiguration(iceServers=[]))
-        self.peers[pc] = (identifier, body.role)
-        output = None
-        if body.role == "viewer":
-            output = ProcessedTrack()
+        output = ProcessedTrack() if body.role == "viewer" else None
+        peer = Peer(identifier, body.role, output, actor.login_id)
+        self.peers[pc] = peer
+        if actor.expires_at:
+            delay = max(0, (actor.expires_at - utcnow()).total_seconds())
+            peer.timer = asyncio.get_running_loop().call_later(
+                delay, lambda: asyncio.create_task(self._disconnect(pc))
+            )
+        if output:
             bus.viewers.add(output)
             pc.addTrack(output)
 
@@ -207,14 +229,8 @@ class StreamHub:
 
         @pc.on("connectionstatechange")
         async def state_changed():
-            if pc.connectionState in ("failed", "closed", "disconnected") and pc in self.peers:
-                self.peers.pop(pc, None)
-                if output:
-                    bus.viewers.discard(output)
-                    output.stop()
-                if body.role == "publisher":
-                    await self.stop(identifier)
-                await pc.close()
+            if pc.connectionState in ("failed", "closed", "disconnected"):
+                await self._disconnect(pc)
 
         try:
             await pc.setRemoteDescription(RTCSessionDescription(sdp=body.sdp, type=body.type))
@@ -224,20 +240,44 @@ class StreamHub:
                     raise ValueError("Offer exactly one video track")
             await pc.setLocalDescription(await pc.createAnswer())
             await asyncio.to_thread(check_allowed, self.factory, identifier, capture=True)
+            if actor.login_id and not await asyncio.to_thread(self.accounts.active, actor):
+                raise HTTPException(401, "Sign in again before connecting video.")
+            if pc not in self.peers:
+                raise HTTPException(409, "The video connection closed before it was ready.")
             return {"sdp": pc.localDescription.sdp, "type": pc.localDescription.type}
-        except Exception as exc:
-            self.peers.pop(pc, None)
-            if output:
-                output.stop()
-                bus.viewers.discard(output)
-            await pc.close()
-            if body.role == "publisher":
-                await self.stop(identifier)
+        except (Exception, asyncio.CancelledError) as exc:
+            await self._disconnect(pc)
+            if isinstance(exc, asyncio.CancelledError):
+                raise
             if isinstance(exc, HTTPException):
                 raise
             raise HTTPException(
                 422, "WebRTC negotiation failed. Check the browser, network and offer."
             ) from exc
+
+    def _forget(self, pc):
+        peer = self.peers.pop(pc, None)
+        if peer:
+            if peer.timer:
+                peer.timer.cancel()
+            if peer.output:
+                bus = self.sessions.get(peer.session_id)
+                if bus:
+                    bus.viewers.discard(peer.output)
+                peer.output.stop()
+        return peer
+
+    async def _disconnect(self, pc):
+        peer = self._forget(pc)
+        if peer:
+            if peer.role == "publisher":
+                await self.stop(peer.session_id)
+            await pc.close()
+
+    async def close_login(self, login_id):
+        for pc, peer in list(self.peers.items()):
+            if peer.login_id == login_id:
+                await self._disconnect(pc)
 
     async def stop(self, identifier):
         identifier = str(identifier)
@@ -252,10 +292,10 @@ class StreamHub:
             if len(self.last_status) > 50:
                 self.last_status.pop(next(iter(self.last_status)))
             await bus.close()
-        peers = [pc for pc, (sid, _) in self.peers.items() if sid == identifier]
+        peers = [pc for pc, peer in self.peers.items() if peer.session_id == identifier]
         for pc in peers:
-            self.peers.pop(pc, None)
-            await pc.close()
+            if self._forget(pc):
+                await pc.close()
 
     def status(self, identifier):
         bus = self.sessions.get(str(identifier))

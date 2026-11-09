@@ -31,6 +31,12 @@ internal enum class CameraState(val label: String) {
 internal class AssistantModel(private val app: Application) : AndroidViewModel(app) {
     var address by mutableStateOf("")
     var token by mutableStateOf("")
+    var useAccount by mutableStateOf(false)
+    var username by mutableStateOf("")
+    var password by mutableStateOf("")
+    private var loginExpiry by mutableStateOf<Instant?>(null)
+    private var loginTimer: Job? = null
+    val signedInWithAccount: Boolean get() = loginExpiry != null
     var question by mutableStateOf("")
     var language by mutableStateOf(AnswerLanguage.English)
     var speechRate by mutableFloatStateOf(1f)
@@ -49,7 +55,7 @@ internal class AssistantModel(private val app: Application) : AndroidViewModel(a
         private set
     var azureReadAllowed by mutableStateOf(false)
         private set
-    var status by mutableStateOf("Enter your laptop’s HTTPS address and app token.")
+    var status by mutableStateOf("Enter your laptop’s HTTPS address and choose how to sign in.")
         private set
     var answer by mutableStateOf<SourcedAnswer?>(null)
         private set
@@ -114,6 +120,8 @@ internal class AssistantModel(private val app: Application) : AndroidViewModel(a
         this.visible = visible
         if (!visible) {
             stopCamera()
+        } else if (loginExpiry?.isAfter(Instant.now()) == false) {
+            endAccount(expired = true)
         } else if (answer?.expired() == true) {
             clearAnswer()
             status = "The previous answer expired."
@@ -123,11 +131,31 @@ internal class AssistantModel(private val app: Application) : AndroidViewModel(a
     fun connect() {
         if (!visible || working || capabilities != null) return
         runWork("Checking the backend…") {
-            val client = WorldLensApi.connect(address, token)
-            val info = withTimeoutOrNull(12_000) { client.status() }
-                ?: error("The backend did not respond. Check its address and Wi-Fi.")
+            val login = try {
+                if (useAccount) {
+                    withTimeoutOrNull(12_000) { WorldLensApi.login(address, username, password) }
+                        ?: error("Sign-in timed out. Check the laptop and Wi-Fi.")
+                } else null
+            } finally {
+                password = ""
+            }
+            val client = login?.api ?: WorldLensApi.connect(address, token)
+            val info = try {
+                withTimeoutOrNull(12_000) { client.status() }
+                    ?: error("The backend did not respond. Check its address and Wi-Fi.")
+            } catch (error: Exception) {
+                if (login != null) withContext(NonCancellable) {
+                    runCatching { withTimeoutOrNull(4_000) { client.logout() } }
+                }
+                throw error
+            }
             api = client
             capabilities = info
+            loginExpiry = login?.expiresAt
+            if (login != null) loginTimer = viewModelScope.launch {
+                delay(Duration.between(Instant.now(), login.expiresAt).toMillis().coerceAtLeast(0))
+                endAccount(expired = true)
+            }
             token = ""
             status = "Connected. Start a consented camera session."
         }
@@ -135,9 +163,45 @@ internal class AssistantModel(private val app: Application) : AndroidViewModel(a
 
     fun changeConnection() {
         if (!canStart) return
+        if (signedInWithAccount) {
+            signOut()
+            return
+        }
         api = null
         capabilities = null
-        status = "Enter your laptop’s HTTPS address and app token."
+        status = "Enter your laptop’s HTTPS address and choose how to sign in."
+    }
+
+    fun signOut() = endAccount(expired = false)
+
+    private fun endAccount(expired: Boolean) {
+        val remote = api ?: return
+        if (!signedInWithAccount || deleting) return
+        deleting = true
+        stopCamera()
+        clearAnswer()
+        question = ""
+        status = "Closing the connection…"
+        viewModelScope.launch {
+            loginTimer?.cancel()
+            loginTimer = null
+            cameraJob?.join()
+            val confirmed = expired || runCatching {
+                withTimeoutOrNull(6_000) { remote.logout(); true } == true
+            }.getOrDefault(false)
+            api = null
+            capabilities = null
+            loginExpiry = null
+            sessionId = null
+            revokeRequired = false
+            usableSession = false
+            deleting = false
+            status = when {
+                expired -> "Sign-in expired. Sign in again."
+                confirmed -> "Signed out."
+                else -> "Signed out here. The laptop could not confirm sign-out."
+            }
+        }
     }
 
     fun cameraPermissionDenied() {
@@ -149,7 +213,7 @@ internal class AssistantModel(private val app: Application) : AndroidViewModel(a
             else "Microphone permission is required to record. You can type a question here."
     }
 
-    fun startCamera(allowAzure: Boolean) {
+    fun startCamera(allowAzure: Boolean, allowAdminView: Boolean) {
         if (!visible || !canStart) return
         if (!hasPermission(Manifest.permission.CAMERA)) {
             cameraPermissionDenied()
@@ -174,7 +238,10 @@ internal class AssistantModel(private val app: Application) : AndroidViewModel(a
                     "The consent terms changed. Reconnect to review the current terms."
                 }
                 val allowed = withTimeoutOrNull(12_000) {
-                    remote.allow(session.id, azureVersion ?: consent.consentVersion, azureVersion != null)
+                    remote.allow(
+                        session.id, azureVersion ?: consent.consentVersion, azureVersion != null,
+                        signedInWithAccount && allowAdminView,
+                    )
                     true
                 }
                 check(allowed == true) { "The backend did not confirm consent in time." }
@@ -285,6 +352,7 @@ internal class AssistantModel(private val app: Application) : AndroidViewModel(a
                     status = message(error, "Deletion was not confirmed. Reconnect and retry.")
                 } finally {
                     deleting = false
+                    if (loginExpiry?.isAfter(Instant.now()) == false) endAccount(expired = true)
                 }
             }
         }
@@ -577,7 +645,8 @@ internal class AssistantModel(private val app: Application) : AndroidViewModel(a
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                status = message(error, "WorldLens could not complete that request.")
+                if (error is ApiError && error.status == 401 && signedInWithAccount) endAccount(expired = true)
+                else status = message(error, "WorldLens could not complete that request.")
             } finally {
                 working = false
             }

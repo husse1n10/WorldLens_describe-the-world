@@ -320,3 +320,18 @@ test('a late Azure result is discarded after deletion and regular image consent 
   assert.doesNotMatch(app.get('image-result').textContent, /Late text/);
   assert.equal(app.spoken.length, 0);
 });
+
+test('an unchecked sharing box prevents reusing a previously shared image session', async () => {
+  const {app, sent} = setup();
+  app.state.account = {role:'user', expires_at:frame.expires_at};
+  const first = app.uploadImage();
+  app.get('everyone').checked = true;
+  app.get('admin-share').checked = true;
+  app.get('allow').onclick();
+  await first;
+  app.showImageResult([frame]);
+  photo(app);
+  await agree(app);
+  const decisions = sent.filter(c => c.url.endsWith('/consent')).map(c => JSON.parse(c.options.body).admin_view_allowed);
+  assert.deepEqual(decisions, [true, false]);
+});

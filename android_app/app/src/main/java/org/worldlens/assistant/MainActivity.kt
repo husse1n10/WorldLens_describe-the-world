@@ -71,8 +71,9 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             var azurePermission by remember { mutableStateOf(false) }
+            var adminPermission by remember { mutableStateOf(false) }
             val camera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
-                if (allowed) model.startCamera(azurePermission) else model.cameraPermissionDenied()
+                if (allowed) model.startCamera(azurePermission, adminPermission) else model.cameraPermissionDenied()
             }
             val mic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
                 if (allowed) model.startRecording() else model.microphonePermissionDenied()
@@ -82,9 +83,10 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme = scheme) {
                 AssistantScreen(
                     model,
-                    requestCamera = { allowAzure ->
+                    requestCamera = { allowAzure, allowAdmin ->
                         azurePermission = allowAzure
-                        if (hasPermission(Manifest.permission.CAMERA)) model.startCamera(allowAzure)
+                        adminPermission = allowAdmin
+                        if (hasPermission(Manifest.permission.CAMERA)) model.startCamera(allowAzure, allowAdmin)
                         else camera.launch(Manifest.permission.CAMERA)
                     },
                     requestMic = {
@@ -111,9 +113,10 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun AssistantScreen(model: AssistantModel, requestCamera: (Boolean) -> Unit, requestMic: () -> Unit) {
+private fun AssistantScreen(model: AssistantModel, requestCamera: (Boolean, Boolean) -> Unit, requestMic: () -> Unit) {
     var consentDialog by remember { mutableStateOf(false) }
     var azureConsent by remember { mutableStateOf(false) }
+    var adminConsent by remember { mutableStateOf(false) }
     var deleteDialog by remember { mutableStateOf(false) }
     val capabilities = model.capabilities
 
@@ -149,17 +152,40 @@ private fun AssistantScreen(model: AssistantModel, requestCamera: (Boolean) -> U
                         singleLine = true,
                         enabled = !model.working,
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
+                            value = model.useAccount,
+                            enabled = !model.working,
+                            role = Role.Checkbox,
+                            onValueChange = { model.useAccount = it },
+                        ),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Checkbox(checked = model.useAccount, onCheckedChange = null)
+                        Text("Use a WorldLens account")
+                    }
+                    if (model.useAccount) {
+                        OutlinedTextField(
+                            value = model.username,
+                            onValueChange = { model.username = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Username") },
+                            singleLine = true,
+                            enabled = !model.working,
+                        )
+                    }
                     OutlinedTextField(
-                        value = model.token,
-                        onValueChange = { model.token = it },
+                        value = if (model.useAccount) model.password else model.token,
+                        onValueChange = { if (model.useAccount) model.password = it else model.token = it },
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text("App access token") },
+                        label = { Text(if (model.useAccount) "Password" else "App access token") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
                         enabled = !model.working,
                     )
-                    Action("Connect", model::connect, enabled = !model.working)
+                    Action(if (model.useAccount) "Sign in" else "Connect", model::connect, enabled = !model.working)
                 } else {
                     Heading("Camera")
                     Text(model.cameraState.label)
@@ -169,9 +195,15 @@ private fun AssistantScreen(model: AssistantModel, requestCamera: (Boolean) -> U
                     if (model.canStart) {
                         Action("Start with permission", {
                             azureConsent = false
+                            adminConsent = false
                             consentDialog = true
                         })
-                        TextButton(onClick = model::changeConnection) { Text("Change backend connection") }
+                        if (!model.signedInWithAccount) {
+                            TextButton(onClick = model::changeConnection) { Text("Change backend connection") }
+                        }
+                    }
+                    if (model.signedInWithAccount) {
+                        TextButton(onClick = model::signOut, enabled = !model.deleting) { Text("Sign out") }
                     }
                     if (model.hasSession) {
                         OutlinedButton(
@@ -283,6 +315,20 @@ private fun AssistantScreen(model: AssistantModel, requestCamera: (Boolean) -> U
                 ) {
                     Text("This Android build processes questions on your laptop.")
                     Text(capabilities.consentText)
+                    if (model.signedInWithAccount) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
+                                value = adminConsent,
+                                role = Role.Checkbox,
+                                onValueChange = { adminConsent = it },
+                            ),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Checkbox(checked = adminConsent, onCheckedChange = null)
+                            Text("Everyone agrees that WorldLens administrators may view this session’s protected video and memory.")
+                        }
+                    }
                     if (capabilities.azureConsentVersion != null) {
                         Row(
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
@@ -304,7 +350,7 @@ private fun AssistantScreen(model: AssistantModel, requestCamera: (Boolean) -> U
             confirmButton = {
                 TextButton(onClick = {
                     consentDialog = false
-                    requestCamera(azureConsent)
+                    requestCamera(azureConsent, adminConsent)
                 }) { Text("Everyone agrees") }
             },
             dismissButton = { TextButton(onClick = { consentDialog = false }) { Text("Cancel") } },

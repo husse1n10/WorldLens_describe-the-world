@@ -2,7 +2,6 @@ import asyncio
 import contextlib
 import hashlib
 import io
-import secrets
 import wave
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -10,7 +9,7 @@ from functools import partial
 from pathlib import Path
 from uuid import UUID
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
@@ -19,6 +18,7 @@ from sqlalchemy import and_, create_engine, event, or_, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import sessionmaker
 
+from .accounts import AccountAuth, check_session, session_access, session_scope
 from .audit import AuditLog
 from .azure_read import AZURE_READ_CONSENT_VERSION, AzureReadError, read_frame
 from .azure_read import MAX_IMAGE_BYTES as AZURE_MAX_BYTES
@@ -36,7 +36,7 @@ from .deletion import queue_deletion, retry_deletions
 from .media import MAX_AUDIO_BYTES, MAX_IMAGE_BYTES, normalize_audio, normalize_image
 from .memory import needs_selection, retrieve
 from .middleware import RequestMiddleware
-from .models import Analysis, CaptureSession, Question, utcnow
+from .models import Account, AccountLogin, Analysis, CaptureSession, Question, utcnow
 from .privacy import FaceRedactor, PrivacyError
 from .providers import InferenceProvider, ProviderError
 from .repository import (
@@ -84,7 +84,8 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
     factory = sessionmaker(engine, expire_on_commit=False)
     inference = provider or InferenceProvider(cfg)
     protector = redactor or FaceRedactor(cfg.model_cache)
-    hub = StreamHub(factory, cfg, protector)
+    accounts = AccountAuth(factory) if cfg.auth_mode == "accounts" else None
+    hub = StreamHub(factory, cfg, protector, accounts=accounts)
 
     audit = AuditLog(cfg.audit_dir)
     local_models = getattr(inference, "local", None)
@@ -102,8 +103,11 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
         def verify_database():
             try:
                 with engine.connect() as connection:
-                    connection.execute(select(CaptureSession.id).limit(1))
+                    connection.execute(select(CaptureSession.owner_id, CaptureSession.admin_view_allowed).limit(1))
                     connection.execute(select(Question).limit(1))
+                    if accounts:
+                        connection.execute(select(AccountLogin).limit(1))
+                        connection.execute(select(Account).limit(1))
             except SQLAlchemyError as exc:
                 raise RuntimeError(
                     "Database needs initialization or upgrade. Run scripts/init_db.py before starting v0.8.2."
@@ -132,7 +136,9 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             audit.close()
 
     app = FastAPI(title="AI That Describes the World", version="0.8.2", lifespan=lifespan)
-    app.add_middleware(RequestMiddleware, token=cfg.app_token.get_secret_value(), audit=audit)
+    app.add_middleware(
+        RequestMiddleware, token=cfg.app_token.get_secret_value() if not accounts else "", audit=audit, accounts=accounts,
+    )
     app.state.audit = audit
     app.state.factory, app.state.engine = factory, engine
     app.state.settings, app.state.provider = cfg, inference
@@ -140,15 +146,11 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
     security = HTTPBearer(auto_error=False)
     interactive_lock = asyncio.Lock()
 
-    def authorize(credentials: HTTPAuthorizationCredentials | None = Depends(security)):
-        if (
-            not credentials
-            or credentials.scheme.lower() != "bearer"
-            or not secrets.compare_digest(
-                credentials.credentials.encode(), cfg.app_token.get_secret_value().encode()
-            )
-        ):
-            raise HTTPException(401, "Invalid app access token.", headers={"WWW-Authenticate": "Bearer"})
+    def authorize(request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(security)):
+        actor = getattr(request.state, "actor", None)
+        if actor is None or credentials is None:
+            raise HTTPException(401, "Sign in to WorldLens.", headers={"WWW-Authenticate": "Bearer"})
+        return actor
 
     def get_db():
         with factory() as db:
@@ -156,10 +158,11 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
 
     auth = [Depends(authorize)]
 
-    def find(db, identifier):
+    def find(db, identifier, actor, *, shared=False):
         row = db.get(Analysis, str(identifier))
         if not row:
             raise HTTPException(404, "Capture not found or expired.")
+        session_access(db, row.session_id, actor, shared=shared)
         require_allowed(db, row.session_id)
         if row.privacy_state != "redacted" or (row.expires_at and row.expires_at <= utcnow()):
             raise HTTPException(404, "Capture expired or not privacy-processed.")
@@ -195,6 +198,41 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             return {"status": "ok", "version": "0.8.0"}
         except Exception:
             raise HTTPException(503, "Database unavailable.") from None
+
+    @app.get("/auth/mode")
+    def auth_mode():
+        return {"mode": cfg.auth_mode}
+
+    @app.post("/auth/login")
+    async def login(request: Request):
+        if accounts is None:
+            raise HTTPException(404, "Account sign-in is disabled.")
+        try:
+            data = await request.json()
+        except (UnicodeError, ValueError):
+            raise HTTPException(422, "Enter a username and password.") from None
+        if not isinstance(data, dict):
+            raise HTTPException(422, "Enter a username and password.")
+        token, account, expiry = await asyncio.to_thread(
+            accounts.login, data.get("username"), data.get("password"),
+            request.client.host if request.client else "",
+        )
+        return {"access_token": token, "username": account.username, "role": account.role, "expires_at": iso(expiry)}
+
+    @app.post("/auth/logout", status_code=204, dependencies=auth)
+    async def logout(actor=Depends(authorize)):
+        if accounts is None:
+            raise HTTPException(404, "Account sign-in is disabled.")
+        await asyncio.to_thread(accounts.logout, actor)
+        await hub.close_login(actor.login_id)
+        return Response(status_code=204)
+
+    @app.get("/auth/users", dependencies=auth)
+    def list_users(actor=Depends(authorize), db=Depends(get_db)):
+        if actor.role != "admin":
+            raise HTTPException(403, "Administrator access required.")
+        rows = db.scalars(select(Account).order_by(Account.username).limit(100))
+        return {"items": [{"username": row.username, "role": row.role} for row in rows]}
 
     @app.get("/status", dependencies=auth)
     def status():
@@ -233,8 +271,8 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
         }
 
     @app.post("/sessions", status_code=201, dependencies=auth)
-    def create_session(db=Depends(get_db)):
-        row = CaptureSession()
+    def create_session(actor=Depends(authorize), db=Depends(get_db)):
+        row = CaptureSession(owner_id=actor.user_id)
         db.add(row)
         db.commit()
         return {
@@ -245,10 +283,11 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
         }
 
     @app.get("/sessions", dependencies=auth)
-    def list_sessions(db=Depends(get_db)):
-        rows = db.scalars(
-            select(CaptureSession)
-            .where(CaptureSession.consent == "allowed")
+    def list_sessions(actor=Depends(authorize), db=Depends(get_db)):
+        rows = db.execute(
+            select(CaptureSession, Account.username)
+            .outerjoin(Account, Account.id == CaptureSession.owner_id)
+            .where(CaptureSession.consent == "allowed", session_scope(actor, shared=True))
             .order_by(CaptureSession.created_at.desc())
             .limit(30)
         )
@@ -258,26 +297,27 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
                     "id": r.id,
                     "created_at": iso(r.created_at),
                     "stopped_at": iso(r.stopped_at),
+                    **({"owner": owner} if owner is not None else {}),
                     **hub.status(r.id),
                 }
-                for r in rows
+                for r, owner in rows
             ]
         }
 
     @app.get("/sessions/{identifier}", dependencies=auth)
-    def get_session(identifier: UUID, db=Depends(get_db)):
-        row = db.get(CaptureSession, str(identifier))
-        if not row:
-            raise HTTPException(404, "Session not found.")
+    def get_session(identifier: UUID, actor=Depends(authorize), db=Depends(get_db)):
+        row = session_access(db, identifier, actor, shared=True)
         return {
             "id": row.id,
             "consent": row.consent,
             "cloud_allowed": row.cloud_allowed,
+            "can_manage": row.owner_id == actor.user_id,
             "stopped_at": iso(row.stopped_at),
             **hub.status(identifier),
         }
 
-    async def erase_session(identifier):
+    async def erase_session(identifier, actor):
+        await asyncio.to_thread(check_session, factory, identifier, actor)
         bus = hub.sessions.get(str(identifier))
         if bus:
             bus.closed = True
@@ -286,34 +326,34 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
         return value
 
     @app.post("/sessions/{identifier}/consent", dependencies=auth)
-    async def consent(identifier: UUID, body: ConsentRequest):
+    async def consent(identifier: UUID, body: ConsentRequest, actor=Depends(authorize)):
         if body.decision == "deny":
-            return await erase_session(identifier)
+            return await erase_session(identifier, actor)
         if body.version == AZURE_READ_CONSENT_VERSION and not (azure_enabled and body.cloud_allowed):
             raise HTTPException(422, "Azure Read consent requires the configured Azure reading option.")
 
         def grant():
             with LIFECYCLE_LOCK, factory.begin() as db:
-                row = db.get(CaptureSession, str(identifier))
-                if not row:
-                    raise HTTPException(404, "Session not found.")
+                row = session_access(db, identifier, actor)
                 if row.consent != "pending":
                     raise HTTPException(409, "Consent has already been decided. Create a new session.")
                 row.consent, row.consent_at = "allowed", utcnow()
                 row.cloud_allowed = body.cloud_allowed
                 row.consent_version = body.version
+                row.admin_view_allowed = actor.user_id is not None and body.admin_view_allowed
             return {"id": str(identifier), "consent": "allowed", "cloud_allowed": body.cloud_allowed}
 
         return await asyncio.to_thread(grant)
 
     @app.delete("/sessions/{identifier}", dependencies=auth)
-    async def delete_session(identifier: UUID):
-        return await erase_session(identifier)
+    async def delete_session(identifier: UUID, actor=Depends(authorize)):
+        return await erase_session(identifier, actor)
 
     @app.post("/sessions/{identifier}/stop", dependencies=auth)
-    async def stop_session(identifier: UUID):
+    async def stop_session(identifier: UUID, actor=Depends(authorize)):
         def mark_stopped():
             with LIFECYCLE_LOCK, factory.begin() as db:
+                session_access(db, identifier, actor)
                 row = require_allowed(db, identifier)
                 row.stopped_at = utcnow()
 
@@ -322,8 +362,9 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
         return {"stopped": True}
 
     @app.post("/sessions/{identifier}/webrtc", dependencies=auth)
-    async def webrtc(identifier: UUID, body: WebRTCOffer):
-        return await hub.offer(identifier, body)
+    async def webrtc(identifier: UUID, body: WebRTCOffer, actor=Depends(authorize)):
+        await asyncio.to_thread(check_session, factory, identifier, actor, shared=body.role == "viewer")
+        return await hub.offer(identifier, body, actor=actor)
 
     @app.post("/analyses", status_code=202, dependencies=auth)
     async def submit(
@@ -336,7 +377,9 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
         scan_mode: str = Form("describe"),
         target: str = Form("", max_length=80),
         traffic_signals: bool = Form(False),
+        actor=Depends(authorize),
     ):
+        await asyncio.to_thread(check_session, factory, session_id, actor)
         try:
             options = ScanOptions(
                 language=language, mode=scan_mode, target=target, traffic_signals=traffic_signals
@@ -365,12 +408,12 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
         return value
 
     @app.get("/analyses/{identifier}", dependencies=auth)
-    def get_analysis(identifier: UUID, db=Depends(get_db)):
-        return serialize(find(db, identifier))
+    def get_analysis(identifier: UUID, actor=Depends(authorize), db=Depends(get_db)):
+        return serialize(find(db, identifier, actor, shared=True))
 
     @app.get("/analyses/{identifier}/image", dependencies=auth)
-    def get_image(identifier: UUID, db=Depends(get_db)):
-        path = cfg.media_dir / find(db, identifier).image_path
+    def get_image(identifier: UUID, actor=Depends(authorize), db=Depends(get_db)):
+        path = cfg.media_dir / find(db, identifier, actor, shared=True).image_path
         if not path.is_file():
             raise HTTPException(404, "The captured image is no longer available.")
         try:
@@ -379,11 +422,11 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             raise HTTPException(404, "Image deleted or expired.") from None
 
     @app.patch("/analyses/{identifier}", dependencies=auth)
-    def save(identifier: UUID, body: SaveRequest, db=Depends(get_db)):
+    def save(identifier: UUID, body: SaveRequest, actor=Depends(authorize), db=Depends(get_db)):
         row = db.scalar(select(Analysis).where(Analysis.id == str(identifier)).with_for_update())
         if not row:
             raise HTTPException(404, "Capture not found or expired.")
-        find(db, identifier)
+        find(db, identifier, actor)
         if row.status != "completed":
             raise HTTPException(409, "Only completed results can be saved.")
         row.saved = body.saved
@@ -397,6 +440,7 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
         offset: int = 0,
         session_id: UUID | None = None,
         recent: bool = False,
+        actor=Depends(authorize),
         db=Depends(get_db),
     ):
         if len(q) > 200 or not 1 <= limit <= 100 or offset < 0:
@@ -406,6 +450,7 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             .join(CaptureSession)
             .where(
                 CaptureSession.consent == "allowed",
+                session_scope(actor, shared=True),
                 Analysis.privacy_state == "redacted",
                 Analysis.expires_at > utcnow(),
             )
@@ -413,6 +458,7 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
         if not recent:
             query = query.where(Analysis.saved.is_(True))
         if session_id:
+            session_access(db, session_id, actor, shared=True)
             require_allowed(db, session_id)
             query = query.where(Analysis.session_id == str(session_id))
         if q.strip():
@@ -421,10 +467,11 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
         return {"items": [serialize(row) for row in rows], "limit": limit, "offset": offset}
 
     @app.delete("/analyses/{identifier}", status_code=204, dependencies=auth)
-    def delete(identifier: UUID, db=Depends(get_db)):
+    def delete(identifier: UUID, actor=Depends(authorize), db=Depends(get_db)):
         row = db.scalar(select(Analysis).where(Analysis.id == str(identifier)).with_for_update())
         if not row:
             raise HTTPException(404, "Capture not found or expired.")
+        session_access(db, row.session_id, actor)
         require_allowed(db, row.session_id)
         if row.status in ("queued", "running"):
             raise HTTPException(409, "Wait until analysis finishes before deleting it.")
@@ -444,8 +491,9 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             )
         return await inference.answer(path, question, language)
 
-    def azure_snapshot(identifier, session_id):
+    def azure_snapshot(identifier, session_id, actor):
         with LIFECYCLE_LOCK, factory() as db:
+            session_access(db, session_id, actor)
             row = db.get(Analysis, str(identifier))
             if row is None or row.session_id != str(session_id):
                 raise HTTPException(404, "Snapshot not found in this session.")
@@ -465,13 +513,13 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             return image, path, mode, captured_at
 
     @app.post("/analyses/{identifier}/azure-read", dependencies=auth)
-    async def azure_read(identifier: UUID, body: AzureReadRequest):
+    async def azure_read(identifier: UUID, body: AzureReadRequest, actor=Depends(authorize)):
         if not azure_enabled:
             raise HTTPException(503, "Azure Read is not configured on this laptop.")
         if interactive_lock.locked():
             raise HTTPException(429, "Another voice or question request is running.")
         async with interactive_lock, inference.interactive() if hasattr(inference, "interactive") else contextlib.nullcontext():
-            image, path, mode, captured_at = await asyncio.to_thread(azure_snapshot, identifier, body.session_id)
+            image, path, mode, captured_at = await asyncio.to_thread(azure_snapshot, identifier, body.session_id, actor)
             question = "Read the visible text in this frame." if body.language == "en" else "Lisez le texte visible dans cette image."
             try:
                 lines = await read_frame(cfg.azure_read_endpoint, cfg.azure_read_key.get_secret_value(), image)
@@ -487,8 +535,12 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             )
             return response | {"read_provider": provider_name}
 
+    def check_source(identifier, actor):
+        with factory() as db:
+            find(db, identifier, actor)
+
     @app.post("/questions", dependencies=auth)
-    async def ask(body: QuestionRequest):
+    async def ask(body: QuestionRequest, actor=Depends(authorize)):
         if not body.question.strip():
             raise HTTPException(422, "Enter a question.")
         if interactive_lock.locked():
@@ -496,6 +548,7 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
         async with interactive_lock, inference.interactive() if hasattr(inference, "interactive") else contextlib.nullcontext():
             identifier = body.analysis_id
             if body.session_id:
+                await asyncio.to_thread(check_session, factory, body.session_id, actor)
                 await asyncio.to_thread(check_allowed, factory, body.session_id)
                 if hasattr(inference, "retrieval_query"):
                     vector, translated = await inference.retrieval_query(body.question, body.language)
@@ -522,6 +575,7 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
                                                for candidate in candidates]
                     return response
                 identifier = candidates[0]["id"]
+            await asyncio.to_thread(check_source, identifier, actor)
             path, mode, captured_at = await asyncio.to_thread(question_source, factory, cfg, identifier)
             answer = await answer_source(path, identifier, body.question.strip(), body.language)
             return await asyncio.to_thread(
@@ -536,8 +590,9 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             )
 
     @app.get("/sessions/{identifier}/questions", dependencies=auth)
-    def session_questions(identifier: UUID, db=Depends(get_db)):
+    def session_questions(identifier: UUID, actor=Depends(authorize), db=Depends(get_db)):
         with LIFECYCLE_LOCK:
+            session_access(db, identifier, actor, shared=True)
             require_allowed(db, identifier)
             now = utcnow()
             rows = db.execute(
@@ -556,15 +611,17 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             return {"items": [serialize_question(question, source) for question, source in rows]}
 
     @app.post("/speech-text", dependencies=auth)
-    async def spoken_text(body: SpeechRequest):
+    async def spoken_text(body: SpeechRequest, actor=Depends(authorize)):
         if bool(body.analysis_id) == bool(body.question_id):
             raise HTTPException(422, "Supply one analysis_id or question_id.")
-        return await asyncio.to_thread(speech_payload, factory, body)
+        return await asyncio.to_thread(speech_payload, factory, body, actor)
 
     @app.post("/transcriptions", dependencies=auth)
     async def transcribe(
-        audio: UploadFile = File(), language: Language = Form("en"), session_id: UUID = Form()
+        audio: UploadFile = File(), language: Language = Form("en"), session_id: UUID = Form(),
+        actor=Depends(authorize),
     ):
+        await asyncio.to_thread(check_session, factory, session_id, actor)
         data = await audio.read(MAX_AUDIO_BYTES + 1)
         await audio.close()
         if len(data) > MAX_AUDIO_BYTES:
@@ -598,13 +655,13 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             return {"text": transcript}
 
     @app.post("/speech", dependencies=auth)
-    async def speech(body: SpeechRequest):
+    async def speech(body: SpeechRequest, actor=Depends(authorize)):
         if bool(body.analysis_id) == bool(body.question_id):
             raise HTTPException(422, "Supply exactly one analysis_id or question_id.")
         if interactive_lock.locked():
             raise HTTPException(429, "Another voice or question request is running.")
         async with interactive_lock:
-            value = await asyncio.to_thread(speech_text, factory, body)
+            value = await asyncio.to_thread(speech_text, factory, body, actor)
             return Response(
                 await inference.speak(value, body.language),
                 media_type="audio/mpeg",

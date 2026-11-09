@@ -1,13 +1,13 @@
 /* Local, same-origin client. Access tokens and camera frames are never put in storage. */
 "use strict";
 const $ = id => document.getElementById(id);
-const state = {token: "", caps: null, session: null, allowed: false, selected: null,
+const state = {token: "", authMode: "legacy", account: null, canManage: true, caps: null, session: null, allowed: false, selected: null,
   pc: null, media: null, recorder: null, audio: null, generation: 0, busy: false,
   polling: false, frames: new Map(), questions: new Map(), signature: "", questionSignature: "", answer: "",
   view: "live", deleting: false, deletePending: false, recordRequest: false,
   answerId: null, answerLanguage: "en", answerExpires: null, playback: 0, timer: null,
   clock: null, speechExpires: null, candidates: [], selectedFrame: null, statusPolling: false,
-  imageSession: false, imageAzure: false, imageSequence: 0, imageJob: null, imageResult: null};
+  imageSession: false, imageAzure: false, imageAdminShare: false, imageSequence: 0, imageJob: null, imageResult: null};
 let requests = new AbortController();
 // Server time handles phone/laptop clock differences. Elapsed monotonic time
 // prevents a clock rollback extending retention; wall time covers device sleep.
@@ -23,6 +23,9 @@ function syncClock(value) {
 }
 function expired(value) { const at = Date.parse(value); return !Number.isFinite(at) || at <= retentionNow(); }
 function expireMemory() {
+  if (state.account && expired(state.account.expires_at)) {
+    clearAccount("Your sign-in expired. Sign in again.");
+  }
   let framesChanged = false, questionsChanged = false;
   for (const [id, record] of state.frames) if (expired(record.expiresAt)) {
     if (record.url) URL.revokeObjectURL(record.url);
@@ -68,12 +71,17 @@ function controls() {
   $("ask-image").disabled = !state.allowed || !state.imageResult || locked;
   $("image-test").hidden = viewer;
   $("stop").disabled = !state.pc && !state.media && !state.audio && !state.recordRequest;
-  $("revoke").disabled = !state.session || state.deleting;
-  $("ask").disabled = !state.allowed || state.busy || !!state.audio || state.recordRequest;
-  $("record").disabled = !state.allowed || !state.caps?.voice_input || state.busy || state.recordRequest;
+  $("revoke").disabled = !state.session || !state.canManage || state.deleting;
+  $("ask").disabled = !state.allowed || !state.canManage || state.busy || !!state.audio || state.recordRequest;
+  $("record").disabled = !state.allowed || !state.canManage || !state.caps?.voice_input || state.busy || state.recordRequest;
   $("speak").disabled = !state.answerId || !state.allowed || state.busy;
-  $("connect").disabled = locked || state.deleting;
-  $("token").disabled = locked || state.deleting;
+  $("connect").disabled = locked || state.deleting || !!state.account;
+  $("token").disabled = locked || state.deleting || state.authMode === "accounts";
+  for (const name of ["username", "password"]) $(name).disabled = $("connect").disabled || state.authMode !== "accounts";
+  $("connect-form").hidden = !!state.account;
+  $("sign-out").hidden = !state.account;
+  $("sign-out").disabled = state.deleting;
+  $("admin-accounts").hidden = state.account?.role !== "admin";
   $("sessions").disabled = locked;
   $("refresh-sessions").disabled = locked || !state.caps;
   for (const name of ["role", "language", "mode", "target"]) $(name).disabled = locked || state.deletePending;
@@ -161,7 +169,7 @@ function clearMemory() {
   state.playback++; state.speechExpires = null; window.speechSynthesis?.cancel();
   for (const record of state.frames.values()) if (record.url) URL.revokeObjectURL(record.url);
   state.frames.clear(); state.questions.clear(); state.signature = ""; state.questionSignature = "";
-  state.selected = null; state.selectedFrame = null; clearAnswer();
+  state.selected = null; state.selectedFrame = null; state.canManage = true; clearAnswer();
   $("timeline").replaceChildren(emptyState("No frames in this session", "Start a consented camera session to build temporary visual memory."));
   $("question-history").replaceChildren(emptyState("No questions yet", "Your unexpired questions will appear here."));
   $("memory-count").textContent = "0 frames"; $("question-count").textContent = "0";
@@ -214,7 +222,12 @@ async function pollStatus() {
   try {
     const caps = await api("/status");
     if (generation === state.generation) { showInference(caps.inference); $("arabic-status").textContent = caps.arabic_text_enabled ? "Enabled · models load when needed" : "Off in server settings"; }
-  } catch (_) { if (generation === state.generation) inferenceStatus("Unable to refresh model status. Check the laptop connection."); }
+  } catch (e) {
+    if (generation === state.generation) {
+      if (e.status === 401 && state.account) clearAccount("Your sign-in expired. Sign in again.");
+      else inferenceStatus("Unable to refresh model status. Check the laptop connection.");
+    }
+  }
   finally { state.statusPolling = false; }
 }
 async function readQuestion(id, language) {
@@ -375,7 +388,12 @@ function permission(kind = "camera") {
   const image = kind !== "camera";
   const azure = kind === "azure-image";
   const requiresCloud = azure || state.caps.cloud_processing;
-  $("everyone").checked = false; $("cloud").checked = false; $("permission-error").hidden = true;
+  $("everyone").checked = false; $("cloud").checked = false; $("admin-share").checked = false;
+  $("admin-share-label").hidden = !state.account;
+  $("admin-share-copy").textContent = image
+    ? "Everyone pictured agrees that WorldLens administrators may view this session’s protected images and answers."
+    : "Everyone agrees that WorldLens administrators may view this session’s protected video and memory.";
+  $("permission-error").hidden = true;
   $("cloud-label").hidden = !requiresCloud;
   $("cloud-copy").textContent = azure ? "I agree to sending this one face-covered image to Microsoft Azure for reading." : "They also agree to sending selected covered images to the configured cloud AI provider.";
   $("permission-copy").textContent = image ? "Analyze a saved image without using your camera. Only use an image you have permission to upload, and confirm anyone pictured agrees. Detected faces are covered before AI, sharing and temporary storage; detection can miss people. Images and answers expire with session memory. Stop & delete session removes them." + (azure ? " WorldLens sends one protected image to Microsoft Azure, which may retain the image and result for up to 24 hours." : state.caps.cloud_processing ? " This server uses cloud AI: selected covered images will be sent to the configured cloud provider. Local deletion cannot guarantee deletion by that provider." : " Processing runs on your laptop.") : state.caps.consent_text;
@@ -418,16 +436,20 @@ async function uploadImage(useAzure = false) {
       if (generation === state.generation) clearImageResult("Image analysis cancelled. Choose an image when ready.");
       return;
     }
-    if (!state.imageSession || !state.session || !state.allowed || state.imageAzure !== useAzure) {
+    const adminShare = !!state.account && $("admin-share").checked;
+    if (!state.imageSession || !state.session || !state.allowed ||
+        state.imageAzure !== useAzure || state.imageAdminShare !== adminShare) {
       pendingSession = (await api("/sessions", {method: "POST"})).id;
       if (generation !== state.generation || document.hidden) return;
       await api(`/sessions/${pendingSession}/consent`, {method: "POST", body: {
         decision: "allow", cloud_allowed: useAzure || state.caps.cloud_processing,
-        version: useAzure ? state.caps.azure_read_consent_version : state.caps.consent_version
+        version: useAzure ? state.caps.azure_read_consent_version : state.caps.consent_version,
+        ...(state.account ? {admin_view_allowed: adminShare} : {})
       }});
       if (generation !== state.generation || document.hidden) return;
       clearMemory(); state.session = pendingSession; pendingSession = null;
-      state.allowed = true; state.imageSession = true; state.imageAzure = useAzure; generation = ++state.generation;
+      state.allowed = true; state.imageSession = true;
+      state.imageAzure = useAzure; state.imageAdminShare = adminShare; generation = ++state.generation;
     }
     const body = new FormData();
     body.append("session_id", state.session); body.append("request_id", crypto.randomUUID());
@@ -516,7 +538,7 @@ async function refreshSessions() {
   const previous = $("sessions").value; $("sessions").replaceChildren();
   for (const session of data.items) {
     const option = document.createElement("option"); option.value = session.id;
-    option.textContent = `${session.streaming ? "Live" : "Memory"} · ${new Date(session.created_at).toLocaleTimeString()} · ${session.id.slice(0, 6)}`;
+    option.textContent = `${session.streaming ? "Live" : "Memory"} · ${new Date(session.created_at).toLocaleTimeString()} · ${session.owner || session.id.slice(0, 6)}`;
     $("sessions").append(option);
   }
   if (!data.items.length) { const empty = element("option", "No sessions yet — start on your phone"); empty.value = ""; $("sessions").append(empty); }
@@ -536,7 +558,10 @@ async function start() {
       controls();
       const agreed = await permission();
       if (!agreed || generation !== state.generation || document.hidden) { await revoke(); return; }
-      await api(`/sessions/${state.session}/consent`, {method: "POST", body: {decision: "allow", cloud_allowed: state.caps.cloud_processing, version: state.caps.consent_version}});
+      await api(`/sessions/${state.session}/consent`, {method: "POST", body: {
+        decision: "allow", cloud_allowed: state.caps.cloud_processing, version: state.caps.consent_version,
+        ...(state.account ? {admin_view_allowed: $("admin-share").checked} : {})
+      }});
       if (generation !== state.generation || document.hidden) return;
       state.allowed = true;
       const media = await navigator.mediaDevices.getUserMedia({audio: false, video: {facingMode: {ideal: "environment"}, width: {ideal: 640}, height: {ideal: 480}}});
@@ -555,7 +580,11 @@ async function start() {
       if (generation !== state.generation) return;
       if (session.consent !== "allowed") throw new Error("Permission is no longer granted.");
       state.allowed = true;
-      if (!session.streaming) { $("stream-detail").textContent = "This stream has ended. You can still ask about its unexpired memory."; return; }
+      state.canManage = session.can_manage !== false;
+      if (!session.streaming) {
+        $("stream-detail").textContent = state.canManage ? "This stream has ended. You can still ask about its unexpired memory." : "This stream has ended. You can view its shared memory.";
+        return;
+      }
       $("preview-label").textContent = "Protected live view: detected faces are covered on the laptop.";
     }
     if (generation !== state.generation) return;
@@ -602,6 +631,7 @@ async function poll() {
     expireMemory();
   } catch (e) {
     if (generation === state.generation && e.name !== "AbortError") {
+      if (e.status === 401 && state.account) { clearAccount("Your sign-in expired. Sign in again."); return; }
       if ([403, 404].includes(e.status)) { state.generation++; state.allowed = false; stopMedia(); clearMemory(); }
       error(e.message);
     }
@@ -666,15 +696,55 @@ async function record() {
   }
   finally { state.recordRequest = false; controls(); }
 }
+function clearAccount(message) {
+  state.generation++; state.token = ""; state.account = null; state.caps = null;
+  state.session = null; state.allowed = false;
+  requests.abort(); requests = new AbortController();
+  stopMedia(); clearMemory();
+  $("account-list").replaceChildren();
+  $("connection-panel").open = true;
+  $("connection-summary").textContent = "Not connected";
+  $("connection-badge").classList.remove("connected");
+  $("setup-title").textContent = "Sign in to WorldLens";
+  $("processing-badge").textContent = "Connect to get started";
+  $("connection-status").textContent = message;
+  controls();
+}
+async function loadAuthMode() {
+  try {
+    const setup = await api("/auth/mode");
+    if (setup.mode !== "accounts") return;
+    state.authMode = "accounts";
+    $("token").required = false; $("token-label").hidden = true;
+    for (const name of ["username", "password"]) {
+      $(name).required = true; $(name + "-label").hidden = false;
+    }
+    $("connect-copy").textContent = "Sign in";
+    $("setup-title").textContent = "Sign in to WorldLens";
+    $("connection-status").textContent = "Use your WorldLens username and password.";
+    controls();
+  } catch (_) { /* Older servers use the original token form. */ }
+}
 $("connect-form").onsubmit = async event => {
   event.preventDefault(); if ($("connect").disabled) return;
-  const oldToken = state.token; state.token = $("token").value.trim(); state.busy = true; controls(); error();
+  const oldToken = state.token;
+  state.busy = true; controls(); error();
+  let account = null;
   try {
+    if (state.authMode === "accounts") {
+      account = await api("/auth/login", {method: "POST", body: {
+        username: $("username").value, password: $("password").value
+      }});
+      state.token = account.access_token;
+    } else {
+      state.token = $("token").value.trim();
+    }
     const caps = await api("/status"); state.caps = caps;
+    if (account) state.account = {username: account.username, role: account.role, expires_at: account.expires_at};
     showInference(caps.inference);
     $("token").value = ""; $("connection-panel").open = false;
-    $("connection-status").textContent = "Connected. The token stays in this tab’s memory. Keep it private.";
-    $("connection-summary").textContent = "Laptop connected";
+    $("connection-status").textContent = account ? `Signed in as ${account.username}.` : "Connected. The token stays in this tab’s memory. Keep it private.";
+    $("connection-summary").textContent = account ? account.username : "Laptop connected";
     $("connection-badge").classList.add("connected"); $("setup-title").textContent = "Laptop connected";
     $("model-status").textContent = `${caps.mode === "demo" ? "Synthetic demo — answers do not describe the camera" : caps.cloud_processing ? "Cloud AI enabled" : "Models run on your laptop"} · ${caps.model}`;
     $("processing-badge").textContent = caps.mode === "demo" ? "Synthetic demo · not camera answers" : caps.cloud_processing ? "Cloud processing" : "Processing on your laptop";
@@ -690,8 +760,33 @@ $("connect-form").onsubmit = async event => {
     if (!caps.privacy_ready) error("Face protection model is missing. Run the model download script before streaming.");
     $("stream-detail").textContent = "Ready when you are. Choose a mode, then start with permission.";
     if ($("role").value === "viewer") await refreshSessions().catch(e => error(e.message));
-  } catch (e) { state.token = oldToken; error(e.message); }
-  finally { state.busy = false; controls(); }
+  } catch (e) {
+    if (account && !state.account) await api("/auth/logout", {method: "POST"}).catch(() => {});
+    state.token = oldToken; error(e.message);
+  } finally { $("password").value = ""; state.busy = false; controls(); }
+};
+$("sign-out").onclick = async () => {
+  if (!state.account) return;
+  // Close the local view and clear credentials even when the laptop is unreachable.
+  const token = state.token;
+  clearAccount("Signing out…");
+  error();
+  try {
+    const response = await fetch("/auth/logout", {method: "POST", cache: "no-store", headers: {Authorization: `Bearer ${token}`}});
+    if (!response.ok && response.status !== 401) throw new Error();
+    if (!state.account) $("connection-status").textContent = "Signed out.";
+  } catch (_) {
+    if (!state.account) $("connection-status").textContent = "Signed out here. The laptop could not confirm sign-out.";
+  }
+};
+$("load-accounts").onclick = async () => {
+  const generation = state.generation;
+  try {
+    const result = await api("/auth/users");
+    if (generation === state.generation && state.account?.role === "admin") {
+      $("account-list").replaceChildren(...result.items.map(user => element("li", `${user.username} · ${user.role}`)));
+    }
+  } catch (e) { if (generation === state.generation) error(e.message); }
 };
 $("start").onclick = start; $("stop").onclick = stopStream; $("revoke").onclick = revoke;
 $("analyse-image").onclick = () => uploadImage();
@@ -720,11 +815,12 @@ $("show-frames").onclick = () => showMemory("frames");
 $("show-questions").onclick = () => showMemory("questions");
 $("open-questions").onclick = () => { showMemory("questions"); showView("memory"); };
 $("memory-to-live").onclick = $("settings-to-live").onclick = () => showView("live");
-$("edit-connection").onclick = () => { $("connection-panel").open = true; $("connection-panel").scrollIntoView({block: "start"}); $("token").focus(); };
+$("edit-connection").onclick = () => { $("connection-panel").open = true; $("connection-panel").scrollIntoView({block: "start"}); (state.authMode === "accounts" ? $("username") : $("token")).focus(); };
 $("large-text").onchange = () => document.documentElement.classList.toggle("large-text", $("large-text").checked);
 $("auto-speak").onchange = () => { if (!$("auto-speak").checked) { state.playback++; window.speechSynthesis?.cancel(); } };
 window.addEventListener("hashchange", () => { const view = location.hash.slice(1); if (["live", "memory", "settings"].includes(view)) showView(view); });
 showView(location.hash.slice(1), false); controls();
+void loadAuthMode();
 if (location.pathname === "/dashboard") { $("role").value = "viewer"; $("role").onchange(); }
 document.addEventListener("visibilitychange", () => {
   expireMemory();

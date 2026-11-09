@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlsplit
 
 from pydantic import SecretStr, model_validator
@@ -10,7 +11,8 @@ from .azure_read import ENDPOINT
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
     database_url: SecretStr
-    app_token: SecretStr
+    auth_mode: Literal["legacy", "accounts"] = "legacy"
+    app_token: SecretStr = SecretStr("")
     media_dir: Path = Path("media")
     audit_dir: Path = Path("logs")
     temp_retention_hours: int = 24
@@ -52,7 +54,9 @@ class Settings(BaseSettings):
         if not self.database_url.get_secret_value().startswith(("mysql+mysqlconnector://", "sqlite:///")):
             raise ValueError("Use MySQL with mysqlconnector or a local SQLite file.")
         token = self.app_token.get_secret_value()
-        if len(token) < 32 or not token.isascii() or any(c.isspace() for c in token):
+        if self.auth_mode == "legacy" and (
+            len(token) < 32 or not token.isascii() or any(c.isspace() for c in token)
+        ):
             raise ValueError("Generate an APP_TOKEN with python scripts/setup_env.py")
         if self.ai_mode not in ("demo", "remote", "local", "hf_space"):
             raise ValueError("AI_MODE must be demo, local, hf_space or remote")

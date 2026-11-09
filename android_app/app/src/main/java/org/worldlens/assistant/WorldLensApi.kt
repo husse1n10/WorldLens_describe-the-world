@@ -64,7 +64,13 @@ internal data class SourcedAnswer(
 
 internal class ApiError(val status: Int, message: String) : IOException(message)
 
+internal data class AccountConnection(val api: WorldLensApi, val expiresAt: Instant)
+
 internal class WorldLensApi private constructor(private val origin: HttpUrl, private val token: String) {
+    suspend fun logout() {
+        post("auth/logout", JSONObject())
+    }
+
     suspend fun status(): Capabilities {
         val data = request("GET", "status")
         check(data.optString("mode") == "local" && !data.optBoolean("cloud_processing", true)) {
@@ -88,10 +94,11 @@ internal class WorldLensApi private constructor(private val origin: HttpUrl, pri
         return Session(UUID.fromString(data.getString("id")).toString(), data.getString("consent_version"))
     }
 
-    suspend fun allow(sessionId: String, version: String, azureAllowed: Boolean) {
+    suspend fun allow(sessionId: String, version: String, azureAllowed: Boolean, adminAllowed: Boolean) {
         val result = post(
             "sessions/$sessionId/consent",
-            JSONObject().put("decision", "allow").put("cloud_allowed", azureAllowed).put("version", version),
+            JSONObject().put("decision", "allow").put("cloud_allowed", azureAllowed).put("version", version)
+                .apply { if (adminAllowed) put("admin_view_allowed", true) },
         )
         check(result.getString("consent") == "allowed" && result.getBoolean("cloud_allowed") == azureAllowed) {
             "The server did not confirm the selected capture consent."
@@ -214,7 +221,7 @@ internal class WorldLensApi private constructor(private val origin: HttpUrl, pri
             val url = origin.newBuilder().addPathSegments(path).build()
             val request = Request.Builder()
                 .url(url)
-                .header("Authorization", "Bearer $token")
+                .apply { if (token.isNotEmpty()) header("Authorization", "Bearer $token") }
                 .header("Accept", "application/json")
                 .method(method, body)
                 .build()
@@ -238,7 +245,7 @@ internal class WorldLensApi private constructor(private val origin: HttpUrl, pri
                                 val detail = runCatching { JSONObject(raw).optString("detail") }.getOrNull()
                                 throw ApiError(it.code, detail?.take(240)?.ifBlank { null } ?: "Server error (${it.code}).")
                             }
-                            JSONObject(raw)
+                            if (raw.isBlank()) JSONObject() else JSONObject(raw)
                         }
                     }
                     continuation.resumeWith(result)
@@ -257,12 +264,28 @@ internal class WorldLensApi private constructor(private val origin: HttpUrl, pri
             .callTimeout(230, TimeUnit.SECONDS)
             .build()
 
-        fun connect(address: String, token: String): WorldLensApi {
+        private fun backendAddress(address: String): HttpUrl {
             val url = address.trim().toHttpUrlOrNull()
             require(
                 url != null && url.isHttps && url.encodedPath == "/" &&
                     url.username.isEmpty() && url.password.isEmpty() && url.query == null && url.fragment == null
             ) { "Use the backend HTTPS address without /app or /dashboard." }
+            return url
+        }
+
+        suspend fun login(address: String, username: String, password: String): AccountConnection {
+            val origin = backendAddress(address)
+            require(username.isNotBlank() && password.isNotEmpty()) { "Enter your username and password." }
+            val data = WorldLensApi(origin, "").post(
+                "auth/login", JSONObject().put("username", username.trim()).put("password", password),
+            )
+            return AccountConnection(
+                WorldLensApi(origin, data.getString("access_token")), Instant.parse(data.getString("expires_at")),
+            )
+        }
+
+        fun connect(address: String, token: String): WorldLensApi {
+            val url = backendAddress(address)
             val credential = token.trim()
             require(credential.length >= 32 && credential.all { it in '!'..'~' }) { "Enter your app access token." }
             return WorldLensApi(url, credential)

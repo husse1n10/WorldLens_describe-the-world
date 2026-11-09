@@ -203,6 +203,7 @@ class AzureReadRequest(BaseModel):
 class ConsentRequest(BaseModel):
     decision: Literal["allow", "deny"]
     cloud_allowed: bool = False
+    admin_view_allowed: bool = Field(default=False, strict=True)
     version: Literal["2026-10-v1", "2026-11-azure-read-v1"] = "2026-10-v1"
 
 

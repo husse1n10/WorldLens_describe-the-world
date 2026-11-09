@@ -154,3 +154,39 @@ test('completed keyboard submission restores Ask focus only when it was lost to 
   answer(ok({id:'q',answer:'OPEN',language:'en',expires_at:'2099-01-01T00:00:00Z',sources:[]})); await pending;
   assert.equal(app.document.activeElement,app.get('ask'));
 });
+
+test('account-mode browser signs in with a password and clears user data on sign-out', async () => {
+  const app = client({authMode:'accounts'});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(app.get('token-label').hidden, true);
+  assert.equal(app.get('username-label').hidden, false);
+  assert.equal(app.get('connect-copy').textContent, 'Sign in');
+  app.get('username').value = 'monitor';
+  app.get('password').value = 'test-only password';
+  const requests = [];
+  app.context.fetch = async (url, options) => {
+    requests.push({url, options});
+    const data = url === '/auth/login'
+      ? {access_token:'mock-login', username:'monitor', role:'admin', expires_at:'2099-01-01T00:00:00Z'}
+      : url === '/auth/users' ? {items:[{username:'alice', role:'user'}]}
+        : {mode:'local', languages:['en', 'fr'], privacy_ready:true};
+    return {ok:true, status:url === '/auth/logout' ? 204 : 200, json:async () => data};
+  };
+
+  await app.get('connect-form').onsubmit({preventDefault(){}});
+  assert.equal(requests[0].url, '/auth/login');
+  assert.equal(JSON.parse(requests[0].options.body).username, 'monitor');
+  assert.equal(requests[1].options.headers.Authorization, 'Bearer mock-login');
+  assert.equal(app.get('password').value, '');
+  assert.equal(app.get('admin-accounts').hidden, false);
+  await app.get('load-accounts').onclick();
+  assert.match(app.get('account-list').textContent, /alice/);
+
+  await app.get('sign-out').onclick();
+  assert.equal(requests.at(-1).url, '/auth/logout');
+  assert.equal(requests.at(-1).options.headers.Authorization, 'Bearer mock-login');
+  assert.equal(app.state.token, '');
+  assert.equal(app.state.session, null);
+  assert.equal(app.get('admin-accounts').hidden, true);
+  assert.equal(app.get('account-list').textContent, '');
+});

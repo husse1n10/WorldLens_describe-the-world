@@ -4,10 +4,13 @@ import asyncio
 import secrets
 import time
 from datetime import datetime, timezone
+from ipaddress import ip_address
 from uuid import uuid4
 
 from fastapi import HTTPException
 from starlette.responses import JSONResponse
+
+from .accounts import LEGACY_ACTOR
 
 MAX_BODY = 7 * 1024 * 1024
 PUBLIC_PATHS = {"/health", "/docs", "/redoc", "/openapi.json", "/docs/oauth2-redirect"}
@@ -15,8 +18,9 @@ PUBLIC_PATHS.update({"/", "/app", "/dashboard", "/static/app.js", "/static/style
 
 
 class RequestMiddleware:
-    def __init__(self, app, token, audit):
+    def __init__(self, app, token, audit, accounts=None):
         self.app, self.token, self.audit = app, token.encode("ascii"), audit
+        self.accounts = accounts
         self.upload_slots = asyncio.Semaphore(4)
 
     async def __call__(self, scope, receive, send):
@@ -44,19 +48,33 @@ class RequestMiddleware:
             )
 
         try:
-            if scope["path"] not in PUBLIC_PATHS:
-                parts = headers.get(b"authorization", b"").split(b" ", 1)
-                if (
-                    len(parts) != 2
-                    or parts[0].lower() != b"bearer"
-                    or not secrets.compare_digest(parts[1], self.token)
-                ):
-                    return await reject(401, "Invalid app access token.")
+            path = scope["path"]
+            login = path.rstrip("/") == "/auth/login"
+            public = path in PUBLIC_PATHS or path.rstrip("/") == "/auth/mode"
+            if self.accounts and (login or not public) and scope["scheme"] != "https":
+                try:
+                    local = ip_address((scope.get("client") or ("",))[0]).is_loopback
+                except ValueError:
+                    local = False
+                if not local:
+                    return await reject(403, "Use HTTPS for WorldLens accounts.")
+            if not (public or login):
+                scheme, _, token = headers.get(b"authorization", b"").partition(b" ")
+                actor = None
+                if scheme.lower() == b"bearer" and token:
+                    if self.accounts:
+                        actor = await asyncio.to_thread(self.accounts.authenticate, token)
+                    elif secrets.compare_digest(token, self.token):
+                        actor = LEGACY_ACTOR
+                if actor is None:
+                    return await reject(401, "Sign in to WorldLens." if self.accounts else "Invalid app access token.")
+                scope.setdefault("state", {})["actor"] = actor
+            limit = 2048 if login else MAX_BODY
             try:
                 length = int(headers.get(b"content-length", b"0"))
             except ValueError:
                 return await reject(400, "Invalid Content-Length.")
-            if length > MAX_BODY:
+            if length > limit:
                 return await reject(413, "Request exceeds the upload limit.")
             received = 0
 
@@ -64,7 +82,7 @@ class RequestMiddleware:
                 nonlocal received
                 message = await receive()
                 received += len(message.get("body", b""))
-                if received > MAX_BODY:
+                if received > limit:
                     raise HTTPException(413, "Request exceeds the upload limit.")
                 return message
 

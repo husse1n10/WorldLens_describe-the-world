@@ -50,6 +50,7 @@ def revoke(factory, settings, identifier):
         session.generation += 1
         session.stopped_at = utcnow()
         session.cloud_allowed = False
+        session.admin_view_allowed = False
         db.execute(delete(Question).where(Question.session_id == str(identifier)))
         rows = list(db.scalars(select(Analysis).where(Analysis.session_id == str(identifier))))
         for row in rows:

@@ -11,6 +11,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
+from .accounts import LEGACY_ACTOR, session_access
 from .assistance import scene_speech
 from .consent import LIFECYCLE_LOCK, require_allowed
 from .models import Analysis, CaptureSession, Question, QueueControl, new_id, utcnow
@@ -217,17 +218,18 @@ def save_no_evidence_answer(factory, cfg, session_id, text, language, *, selecti
     return result
 
 
-def speech_text(factory, body):
+def speech_text(factory, body, actor=LEGACY_ACTOR):
     """Compatibility helper for callers that only need the validated text."""
-    return speech_payload(factory, body)["text"]
+    return speech_payload(factory, body, actor)["text"]
 
 
-def speech_payload(factory, body):
+def speech_payload(factory, body, actor=LEGACY_ACTOR):
     with LIFECYCLE_LOCK, factory() as db:
         if body.analysis_id:
             row = db.get(Analysis, str(body.analysis_id))
             if not row:
                 raise HTTPException(404, "Capture not found or expired.")
+            session_access(db, row.session_id, actor, shared=True)
             require_allowed(db, row.session_id)
             if row.privacy_state != "redacted" or not row.expires_at or row.expires_at <= utcnow():
                 raise HTTPException(404, "Capture expired or unavailable.")
@@ -238,6 +240,7 @@ def speech_payload(factory, body):
         question = db.get(Question, str(body.question_id))
         if not question or question.expires_at <= utcnow():
             raise HTTPException(404, "Answer not found or expired.")
+        session_access(db, question.session_id, actor, shared=True)
         require_allowed(db, question.session_id)
         if question.analysis_id is None:
             return {"text": question.answer, "language": question.language or body.language,

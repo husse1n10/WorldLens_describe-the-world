@@ -123,6 +123,8 @@ def initialize_schema(engine):
     Base.metadata.create_all(engine)
     additions = {
         "capture_sessions": {
+            "owner_id": "VARCHAR(36) NULL REFERENCES accounts(id)" if engine.dialect.name == "sqlite" else "VARCHAR(36) NULL",
+            "admin_view_allowed": "BOOLEAN NOT NULL DEFAULT 0",
             "consent": "VARCHAR(16) NOT NULL DEFAULT 'pending'",
             "consent_at": "DATETIME NULL",
             "cloud_allowed": "BOOLEAN NOT NULL DEFAULT 0",
@@ -144,6 +146,18 @@ def initialize_schema(engine):
             for name, declaration in columns.items():
                 if name not in existing:
                     connection.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {declaration}"))
+    with engine.begin() as connection:
+        inspector = inspect(connection)
+        if engine.dialect.name in ("mysql", "mariadb") and not any(
+            fk["constrained_columns"] == ["owner_id"] for fk in inspector.get_foreign_keys("capture_sessions")
+        ):
+            connection.exec_driver_sql(
+                "ALTER TABLE capture_sessions ADD CONSTRAINT fk_capture_owner "
+                "FOREIGN KEY (owner_id) REFERENCES accounts(id)"
+            )
+        # Create the index for existing installations as well as fresh databases.
+        if not any(index["column_names"] == ["owner_id"] for index in inspect(connection).get_indexes("capture_sessions")):
+            connection.exec_driver_sql("CREATE INDEX ix_capture_sessions_owner_id ON capture_sessions (owner_id)")
     if engine.dialect.name == "sqlite":
         _sqlite_questions(engine)
     elif engine.dialect.name in ("mysql", "mariadb"):
