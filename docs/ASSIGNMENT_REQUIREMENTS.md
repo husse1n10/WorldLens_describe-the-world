@@ -2,7 +2,7 @@
 
 Assessment date: 8 November 2026. Source: the supplied two-page **Multimedia Database and Image Processing - Project Fall 2026 / 2027: An AI That Describes the World Out Loud** assignment. This checklist takes precedence over assumptions in older development plans.
 
-This is a source-code and evidence review. The [Windows v0.8.1 baseline](V081_WINDOWS_BASELINE.md) exercised reading/memory fixes and exposed weak visual recognition. [v0.8.2](V082_VISUAL_EVIDENCE.md) now implements local object metadata and bounded visual enhancement; its final Windows/phone acceptance remains open. "Implemented" means code exists, not that accuracy or phone behavior is proven.
+The Windows v0.8.2 checks covered saved images, source questions, history and the narrow-screen layout. The answer correction needs a Windows retest. Positive common-object detection on the laptop and physical phone acceptance remain open. [Windows results and remaining tests](V082_VISUAL_EVIDENCE.md)
 
 ## Required system behavior
 
@@ -16,7 +16,7 @@ This is a source-code and evidence review. The [Windows v0.8.1 baseline](V081_WI
 | Spot objects and store object metadata | v0.8.2 runs a pinned YOLOX-S detector in every scan mode, storing canonical/localized labels, positions, normalized boxes, model scores and revision | Implemented for 80 COCO classes and tested with actual weights. Generic doors/signs are unsupported; scores are not accuracy probabilities and misses do not establish absence. Final-device/held-out evaluation remains open. |
 | Multimedia database with images, text, objects and time | SQLite through SQLAlchemy; analyses contain image paths, capture times, OCR/results and CLIP vectors; image bytes are in media/; MySQL also supported | Storage structure implemented. Show a real completed record with corresponding file, OCR, object metadata and timestamp. The assignment does not specify MySQL or require image BLOBs inside SQL. |
 | Find frames by time and meaning | Timestamped timeline, session/recent_seconds window, CLIP similarity plus OCR/caption/translated text, explicit frame selection | Implemented. Time lookup currently means a recent window or selecting a timestamped frame, not an arbitrary natural-language time parser. Measure search quality against human-labeled relevant frames and include no-match/ambiguous cases. |
-| Short answers grounded in the camera evidence | VLM questions use the selected protected source image; reading questions use OCR; replies include source/time; unsupported reading subjects are rejected | Implemented with known recognition limitations. Evaluate correct answers, factual errors and abstentions separately on held-out scenes. The targeted Windows run confirmed reading but Find/Describe still declined the clear reception-sign case. |
+| Short answers grounded in the camera evidence | VLM questions use the selected protected source image; reading questions use OCR; replies include source/time; unsupported reading subjects are rejected | Windows answers cited the selected reception and no-smoking frames. Find and Describe reported the location of text on the reception image. Evaluate correct answers, factual errors and abstentions separately on held-out scenes. |
 | Admit uncertainty and never assure route safety | Local route/crossing guards, uncertain Find responses, no-evidence answers, source expiry and ambiguity handling | Safeguards implemented; not a proof that every possible generated phrase is caught. Demonstrate negative and uncertain examples in both supported answer languages. |
 | At least two languages | Local question/answer flow supports English and French; optional Arabic camera text is translated into those languages | English/French satisfy the language choice in the brief. Arabic conversation, an Arabic UI and Arabic speech are not required to meet this item. Verify real voice and answer flows in both chosen languages. |
 | Accessible mobile app plus web dashboard | Responsive phone web app with labels, status announcements, large text and keyboard focus; separate dashboard role. Flutter/Dart client source retains the older v0.4 implementation | Mobile web and dashboard exist. Perform screen-reader, text-size and touch acceptance. The brief says mobile app without specifying native packaging: do not assume an unverified Flutter source tree or phone browser alone settles the instructor's expected mobile deliverable. Validate/update the Android client if a native app is expected. |
@@ -43,7 +43,7 @@ This is a source-code and evidence review. The [Windows v0.8.1 baseline](V081_WI
 
 ## Completion order
 
-1. Install v0.8.2 and repeat the Windows baseline plus common-object and qualified/absent-target tests. Preserve the existing environment and downloaded weights.
+1. Apply the price-answer correction and repeat the price question. Check a real common-object photo, a qualified target and an absent target.
 2. Validate the enhancement/object metadata on real consented scenes and verify the selected mobile delivery against the brief.
 3. Run final phone, voice, dashboard, accessibility, consent and deletion acceptance with both English and French flows.
 4. Produce measured speed/search/answer results and actual tester feedback on the final revision.

@@ -31,10 +31,26 @@ This update follows the Windows v0.8.1 baseline. That run recovered reading/memo
 
 The public positive example is [Narsil/image_dummy/parrots.png](https://huggingface.co/datasets/Narsil/image_dummy/blob/main/parrots.png), also used in published Transformers examples. It and the five already known synthetic signs are development cases, not independent held-out data. Their artificial variants are correlated. No general accuracy percentage, end-to-end laptop speed guarantee or improvement in recognition accuracy is inferred from model scores or brightness/sharpness increases.
 
-Evidence is under `audit/v082/`: backend results, browser-controller results, protected-pixel component observations and unchanged-OCR comparison. Component timing covers local OpenCV inference/preparation only, not a complete camera/voice request or the user's Windows laptop. Actual VLM/translation inference of v0.8.2 has not yet been run in the user's browser.
+The backend results, browser-controller results and protected-pixel component observations are under `audit/v082/`. Component timings cover OpenCV inference and image preparation.
+
+## Windows browser checks on 8 November 2026
+
+The user's Windows laptop ran v0.8.2 in local mode. The browser reported Arabic reading, object detection and image enhancement available. The camera stayed off during these checks.
+
+| Check | Result |
+|---|---|
+| Five generated images | Reception, library, pharmacy and no-smoking signs returned usable text. The library translation rendered “keep quiet” as “remain calm.” The price card withheld the number. |
+| English and French questions | The reception and French no-smoking answers cited their selected frames. Recent memory returned the pharmacy image despite a newer capture. The unrelated timetable question received an uncertainty reply. |
+| Find, Read and Describe | Find and Describe used the centered-text fallback for the reception sign. Switching from Find to Read returned “Reception office.” |
+| Memory and layout | The timeline displayed eight frames with expiry times. History showed the first four questions. The 390 px viewport fit the content at both text sizes. |
+| Price follow-up | The app withheld the number, but displayed the internal response `unanswerable`. |
+
+The 9 November correction routes direct price questions through the OCR evidence checks. The answer validator handles internal status labels in English and French while allowing short answers such as a color. All 334 backend tests passed with the synthetic WebRTC loopback option. A disposable Git checkout and backend verified the exact installer bytes, runtime hashes, backups and preservation of settings, database, captures and model cache. Apply the correction on Windows and repeat the price question before device acceptance.
+
+The generated signs are development fixtures. The phone, speech and measured performance checks are listed below.
 
 ## Install and accept
 
-Use [UPGRADE_V082_WINDOWS.md](../UPGRADE_V082_WINDOWS.md). After installing, verify the same five readings and source questions, Find/Describe transitions, a clear common object (such as a bottle/chair), an absent target, and a qualified target such as a red cup beside a blue cup. Confirm positions are relative to the image, rather than navigation instructions.
+Apply the answer correction and repeat the price question. Use a clear photo of a common object such as a bottle or chair to check detection and position. Include an absent target and a qualified target such as a red cup beside a blue cup. Check that the position refers to the image. [Windows upgrade instructions](../UPGRADE_V082_WINDOWS.md)
 
 Still required for submission: phone/live dashboard and microphone/audible speech acceptance; screen-reader/mobile checks; physical Windows deletion; sustained performance measurements; held-out search/answer evaluation; real tester feedback; presentation and actual team contributions. Flutter/native packaging remains separately unverified.

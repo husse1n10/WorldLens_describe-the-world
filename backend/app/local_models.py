@@ -20,6 +20,7 @@ from .answer_policy import (
     PIPELINE_REVISION,
     constraint_errors,
     local_find_status,
+    model_abstention,
     question_intent,
     uncertain_detection,
     unsupported_caption,
@@ -553,6 +554,8 @@ class LocalModels:
             raw = self._vision(path, prompt)
             answer = self.translate(self._guard(raw), "en", language)
             errors = constraint_errors(answer, intent, ocr)
+            if raw != answer and model_abstention(raw):
+                errors.append("explain uncertainty in a sentence instead of returning a status label")
             if unsupported_caption(raw):
                 errors.append("omit unverified text and numeric claims in the source answer")
             if trace is not None:
