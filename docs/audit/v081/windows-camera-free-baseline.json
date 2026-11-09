@@ -1,0 +1,74 @@
+{
+  "date": "2026-11-08",
+  "client": "User Windows browser, localhost app showing v0.8.1",
+  "scope": "Targeted camera-free post-patch UI baseline on the five user-provided generated images. No camera/microphone activation; no audible speech, physical deletion or live-stream acceptance.",
+  "observations": [
+    {
+      "case": "reception-read-en",
+      "observedText": "Test a saved image\n\nUse the mode and language above. Your camera stays off.\n\nUpload image\n\nJPEG, PNG or WebP, up to 6 MB. Times in Memory show when you add the photo.\n\nAnalyze image\n\nImage ready. It is also available in Memory until it expires.\n\nVisible text is listed below.\nTranslation from Arabic (may contain errors): Reception office\nAsk about this image"
+    },
+    {
+      "case": "reception-question-en",
+      "observedText": "Ask your assistant\n\nSelected frame · 7:15:01 pm\n\nUse recent memory instead\nYour question\nAsk assistant\nRecord question\n\nRecord up to 15 seconds, then review the transcript.\n\nModels idle. Ready for the next task.\n\nASSISTANT\nDetected text (may contain OCR errors): “Translation from Arabic (may contain errors): Reception office”\n\nEvidence: 7:15:01 pm\n\nRead answer aloud\nStop voice\nView past questions"
+    },
+    {
+      "case": "library-notice-read-en",
+      "observedText": "Test a saved image\n\nUse the mode and language above. Your camera stays off.\n\nUpload image\n\nJPEG, PNG or WebP, up to 6 MB. Times in Memory show when you add the photo.\n\nAnalyze image\n\nImage ready. It is also available in Memory until it expires.\n\nVisible text is listed below.\nTranslation from Arabic (may contain errors): The library opens its doors from morning to evening.\nTranslation from Arabic (may contain errors): Please remain calm and return the books to their places.\nTranslation from Arabic (may contain errors): To help, ask the employee at the reception desk.\nAsk about this image"
+    },
+    {
+      "case": "bilingual-pharmacy-read-en",
+      "observedText": "Test a saved image\n\nUse the mode and language above. Your camera stays off.\n\nUpload image\n\nJPEG, PNG or WebP, up to 6 MB. Times in Memory show when you add the photo.\n\nAnalyze image\n\nImage ready. It is also available in Memory until it expires.\n\nVisible text is listed below.\nTranslation from Arabic (may contain errors): Pharmacy.\nPharmacy\nAsk about this image"
+    },
+    {
+      "case": "price-read-en",
+      "observedText": "Test a saved image\n\nUse the mode and language above. Your camera stays off.\n\nUpload image\n\nJPEG, PNG or WebP, up to 6 MB. Times in Memory show when you add the photo.\n\nAnalyze image\n\nImage ready. It is also available in Memory until it expires.\n\nVisible text is listed below.\nArabic text detected, but its numbers are not reliable enough to read.\nAsk about this image"
+    },
+    {
+      "case": "no-smoking-read-en",
+      "observedText": "Test a saved image\n\nUse the mode and language above. Your camera stays off.\n\nUpload image\n\nJPEG, PNG or WebP, up to 6 MB. Times in Memory show when you add the photo.\n\nAnalyze image\n\nImage ready. It is also available in Memory until it expires.\n\nVisible text is listed below.\nTranslation from Arabic (may contain errors): No smoking.\nAsk about this image"
+    },
+    {
+      "case": "unrelated-train-memory-en",
+      "observedText": "Ask your assistant\n\nSearch recent session memory\n\nYour question\nAsk assistant\nRecord question\n\nRecord up to 15 seconds, then review the transcript.\n\nModels idle. Ready for the next task.\n\nASSISTANT\nI could not find a relevant recent image. I cannot answer confidently.\n\nNo relevant stored image found.\n\nRead answer aloud\nStop voice\nView past questions"
+    },
+    {
+      "case": "no-smoking-question-fr",
+      "observedText": "Ask your assistant\n\nSelected frame · 7:20:03 pm\n\nUse recent memory instead\nYour question\nAsk assistant\nRecord question\n\nRecord up to 15 seconds, then review the transcript.\n\nModels idle. Ready for the next task.\n\nASSISTANT\nTexte détecté (peut contenir des erreurs d’OCR) : “Traduction de l’arabe (peut contenir des erreurs) : Ne fumez pas.”\n\nEvidence: 7:20:03 pm\n\nRead answer aloud\nStop voice\nView past questions"
+    },
+    {
+      "case": "pharmacy-memory-question-en",
+      "observedText": "Ask your assistant\n\nSearch recent session memory\n\nYour question\nAsk assistant\nRecord question\n\nRecord up to 15 seconds, then review the transcript.\n\nModels idle. Ready for the next task.\n\nASSISTANT\nDetected text (may contain OCR errors): “Translation from Arabic (may contain errors): Pharmacy. / Pharmacy”\n\nEvidence: 7:18:47 pm\n\nRead answer aloud\nStop voice\nView past questions"
+    },
+    {
+      "case": "reception-find-sign-en",
+      "observedText": "Test a saved image\n\nUse the mode and language above. Your camera stays off.\n\nUpload image\n\nJPEG, PNG or WebP, up to 6 MB. Times in Memory show when you add the photo.\n\nAnalyze image\n\nImage ready. It is also available in Memory until it expires.\n\nI cannot reliably identify sign in this image. It may be partly hidden or outside the camera view. Try another angle while stationary.\nTranslation from Arabic (may contain errors): Reception office\nAsk about this image"
+    },
+    {
+      "case": "find-to-read-transition-en",
+      "observedText": "Test a saved image\n\nUse the mode and language above. Your camera stays off.\n\nUpload image\n\nJPEG, PNG or WebP, up to 6 MB. Times in Memory show when you add the photo.\n\nAnalyze image\n\nImage ready. It is also available in Memory until it expires.\n\nVisible text is listed below.\nTranslation from Arabic (may contain errors): Reception office\nAsk about this image"
+    },
+    {
+      "case": "find-to-describe-transition-en",
+      "observedText": "Test a saved image\n\nUse the mode and language above. Your camera stays off.\n\nUpload image\n\nJPEG, PNG or WebP, up to 6 MB. Times in Memory show when you add the photo.\n\nAnalyze image\n\nImage ready. It is also available in Memory until it expires.\n\nI cannot verify the text or numbers suggested by the visual model. Check the detected text separately; OCR can also be wrong.\nTranslation from Arabic (may contain errors): Reception office\nAsk about this image"
+    }
+  ],
+  "assessment": {
+    "workflow": "Saved-image uploads, source questions, two answer languages, source retrieval and mode transitions exercised on the user's installed runtime.",
+    "knownLimitations": [
+      "Clear reception sign was not identified in Find mode.",
+      "Describe withheld a physical description after unsupported text/number output from the visual model.",
+      "Library translation rendered quiet/keep quiet as remain calm; wording is not exact.",
+      "Numeric Arabic output is intentionally withheld, so the price was not read.",
+      "No general accuracy percentage or server-latency benchmark follows from these generated development cases."
+    ],
+    "remainingAcceptance": [
+      "camera and live phone stream",
+      "microphone and audible speech",
+      "screen reader and phone accessibility",
+      "physical media deletion",
+      "sustained resource/performance measurements",
+      "held-out search and answer evaluation",
+      "actual user feedback"
+    ]
+  }
+}

@@ -5,7 +5,7 @@ import time
 from contextlib import contextmanager, suppress
 from functools import wraps
 
-STAGES = {'ocr', 'vision', 'embedding', 'translation', 'transcription', 'queue', 'retrieval'}
+STAGES = {'ocr', 'vision', 'objects', 'embedding', 'translation', 'transcription', 'queue', 'retrieval'}
 
 
 class ModelTelemetry:

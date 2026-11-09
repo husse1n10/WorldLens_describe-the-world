@@ -1,0 +1,568 @@
+{
+  "scope": "Protected-pixel CPU component evaluation; no VLM, database, speech, phone or accuracy estimate.",
+  "model_revision": "yolox-s-c5c2d13e59ae",
+  "model_load_seconds": 0.1014,
+  "scores": "Uncalibrated model scores; increases do not establish improved accuracy.",
+  "cases": [
+    {
+      "file": "parrots.png",
+      "variant": "original",
+      "faces_covered": 0,
+      "processing": {
+        "profile": "contrast-unsharp-v1",
+        "steps": [],
+        "brightness_before": 109.545,
+        "brightness_after": 109.545,
+        "sharpness_before": 291.08,
+        "sharpness_after": 291.08,
+        "source_unchanged": true
+      },
+      "quality_issues": [],
+      "original_detections": [
+        {
+          "class_id": 14,
+          "label": "bird",
+          "score": 0.958742618560791,
+          "box": [
+            0.08996948599815369,
+            0.3396484203636646,
+            0.5270282208919524,
+            0.9915899343788623
+          ],
+          "position": "left"
+        },
+        {
+          "class_id": 14,
+          "label": "bird",
+          "score": 0.9579095840454102,
+          "box": [
+            0.5218211889266967,
+            0.21197949349880219,
+            0.9994643926620483,
+            0.99404898583889
+          ],
+          "position": "right"
+        }
+      ],
+      "enhanced_detections": [
+        {
+          "class_id": 14,
+          "label": "bird",
+          "score": 0.958742618560791,
+          "box": [
+            0.08996948599815369,
+            0.3396484203636646,
+            0.5270282208919524,
+            0.9915899343788623
+          ],
+          "position": "left"
+        },
+        {
+          "class_id": 14,
+          "label": "bird",
+          "score": 0.9579095840454102,
+          "box": [
+            0.5218211889266967,
+            0.21197949349880219,
+            0.9994643926620483,
+            0.99404898583889
+          ],
+          "position": "right"
+        }
+      ],
+      "original_inference_seconds": 0.0803,
+      "preparation_seconds": 0.0791,
+      "enhanced_inference_seconds": 0.0683
+    },
+    {
+      "file": "parrots.png",
+      "variant": "artificial_dark_0.3",
+      "faces_covered": 0,
+      "processing": {
+        "profile": "contrast-unsharp-v1",
+        "steps": [
+          "gamma",
+          "local_contrast",
+          "unsharp"
+        ],
+        "brightness_before": 32.414,
+        "brightness_after": 53.029,
+        "sharpness_before": 27.488,
+        "sharpness_after": 89.606,
+        "source_unchanged": true
+      },
+      "quality_issues": [
+        "dark"
+      ],
+      "original_detections": [
+        {
+          "class_id": 14,
+          "label": "bird",
+          "score": 0.9583455920219421,
+          "box": [
+            0.5208624362945556,
+            0.21146666407585143,
+            0.9992954730987549,
+            0.9910283982753754
+          ],
+          "position": "right"
+        },
+        {
+          "class_id": 14,
+          "label": "bird",
+          "score": 0.9508820176124573,
+          "box": [
+            0.09417430758476257,
+            0.33907641693949697,
+            0.5259824931621552,
+            0.9914040260016918
+          ],
+          "position": "left"
+        }
+      ],
+      "enhanced_detections": [
+        {
+          "class_id": 14,
+          "label": "bird",
+          "score": 0.9620884656906128,
+          "box": [
+            0.09082087874412537,
+            0.33833804503083226,
+            0.5263087689876557,
+            0.993056396394968
+          ],
+          "position": "left"
+        },
+        {
+          "class_id": 14,
+          "label": "bird",
+          "score": 0.9613588452339172,
+          "box": [
+            0.5214182615280151,
+            0.21208736300468445,
+            0.9998334646224976,
+            0.991023176908493
+          ],
+          "position": "right"
+        }
+      ],
+      "original_inference_seconds": 0.0596,
+      "preparation_seconds": 0.0076,
+      "enhanced_inference_seconds": 0.0594
+    },
+    {
+      "file": "parrots.png",
+      "variant": "artificial_blur_1.2",
+      "faces_covered": 0,
+      "processing": {
+        "profile": "contrast-unsharp-v1",
+        "steps": [
+          "unsharp"
+        ],
+        "brightness_before": 109.545,
+        "brightness_after": 109.545,
+        "sharpness_before": 16.47,
+        "sharpness_after": 18.031,
+        "source_unchanged": true
+      },
+      "quality_issues": [
+        "blurred"
+      ],
+      "original_detections": [
+        {
+          "class_id": 14,
+          "label": "bird",
+          "score": 0.963803768157959,
+          "box": [
+            0.5202506512403487,
+            0.2133176654577255,
+            0.9987824410200119,
+            0.9931504100561142
+          ],
+          "position": "right"
+        },
+        {
+          "class_id": 14,
+          "label": "bird",
+          "score": 0.9339010715484619,
+          "box": [
+            0.08947526216506957,
+            0.34574804082512856,
+            0.5277633309364319,
+            0.9916394926607608
+          ],
+          "position": "left"
+        }
+      ],
+      "enhanced_detections": [
+        {
+          "class_id": 14,
+          "label": "bird",
+          "score": 0.9636975526809692,
+          "box": [
+            0.5203878045082092,
+            0.21326547861099243,
+            0.998758041858673,
+            0.9930541634559631
+          ],
+          "position": "right"
+        },
+        {
+          "class_id": 14,
+          "label": "bird",
+          "score": 0.9369714260101318,
+          "box": [
+            0.08975899815559386,
+            0.3454888679087162,
+            0.5279508411884307,
+            0.9917054034769535
+          ],
+          "position": "left"
+        }
+      ],
+      "original_inference_seconds": 0.0649,
+      "preparation_seconds": 0.0051,
+      "enhanced_inference_seconds": 0.0641
+    },
+    {
+      "file": "exec-fd422670-0bf1-4dd6-b3a4-6fb58563ece7.png",
+      "variant": "original",
+      "faces_covered": 0,
+      "processing": {
+        "profile": "contrast-unsharp-v1",
+        "steps": [],
+        "brightness_before": 186.765,
+        "brightness_after": 186.765,
+        "sharpness_before": 798.096,
+        "sharpness_after": 798.096,
+        "source_unchanged": true
+      },
+      "quality_issues": [],
+      "original_detections": [],
+      "enhanced_detections": [],
+      "original_inference_seconds": 0.0612,
+      "preparation_seconds": 0.0084,
+      "enhanced_inference_seconds": 0.0649
+    },
+    {
+      "file": "exec-fd422670-0bf1-4dd6-b3a4-6fb58563ece7.png",
+      "variant": "artificial_dark_0.3",
+      "faces_covered": 0,
+      "processing": {
+        "profile": "contrast-unsharp-v1",
+        "steps": [
+          "gamma",
+          "local_contrast"
+        ],
+        "brightness_before": 55.613,
+        "brightness_after": 82.098,
+        "sharpness_before": 72.502,
+        "sharpness_after": 143.085,
+        "source_unchanged": true
+      },
+      "quality_issues": [],
+      "original_detections": [],
+      "enhanced_detections": [],
+      "original_inference_seconds": 0.0658,
+      "preparation_seconds": 0.0107,
+      "enhanced_inference_seconds": 0.0629
+    },
+    {
+      "file": "exec-fd422670-0bf1-4dd6-b3a4-6fb58563ece7.png",
+      "variant": "artificial_blur_1.2",
+      "faces_covered": 0,
+      "processing": {
+        "profile": "contrast-unsharp-v1",
+        "steps": [
+          "unsharp"
+        ],
+        "brightness_before": 186.769,
+        "brightness_after": 186.768,
+        "sharpness_before": 35.678,
+        "sharpness_after": 39.293,
+        "source_unchanged": true
+      },
+      "quality_issues": [],
+      "original_detections": [],
+      "enhanced_detections": [],
+      "original_inference_seconds": 0.0667,
+      "preparation_seconds": 0.0093,
+      "enhanced_inference_seconds": 0.0665
+    },
+    {
+      "file": "exec-27881d97-1bf4-4d40-a5b3-09cc3577c8f3.png",
+      "variant": "original",
+      "faces_covered": 0,
+      "processing": {
+        "profile": "contrast-unsharp-v1",
+        "steps": [
+          "local_contrast"
+        ],
+        "brightness_before": 203.874,
+        "brightness_after": 202.239,
+        "sharpness_before": 884.136,
+        "sharpness_after": 923.454,
+        "source_unchanged": true
+      },
+      "quality_issues": [],
+      "original_detections": [],
+      "enhanced_detections": [],
+      "original_inference_seconds": 0.0682,
+      "preparation_seconds": 0.0149,
+      "enhanced_inference_seconds": 0.0597
+    },
+    {
+      "file": "exec-27881d97-1bf4-4d40-a5b3-09cc3577c8f3.png",
+      "variant": "artificial_dark_0.3",
+      "faces_covered": 0,
+      "processing": {
+        "profile": "contrast-unsharp-v1",
+        "steps": [
+          "gamma",
+          "local_contrast"
+        ],
+        "brightness_before": 60.506,
+        "brightness_after": 88.404,
+        "sharpness_before": 80.426,
+        "sharpness_after": 161.137,
+        "source_unchanged": true
+      },
+      "quality_issues": [],
+      "original_detections": [],
+      "enhanced_detections": [],
+      "original_inference_seconds": 0.0677,
+      "preparation_seconds": 0.0139,
+      "enhanced_inference_seconds": 0.0629
+    },
+    {
+      "file": "exec-27881d97-1bf4-4d40-a5b3-09cc3577c8f3.png",
+      "variant": "artificial_blur_1.2",
+      "faces_covered": 0,
+      "processing": {
+        "profile": "contrast-unsharp-v1",
+        "steps": [
+          "local_contrast",
+          "unsharp"
+        ],
+        "brightness_before": 203.88,
+        "brightness_after": 203.431,
+        "sharpness_before": 50.644,
+        "sharpness_after": 58.701,
+        "source_unchanged": true
+      },
+      "quality_issues": [],
+      "original_detections": [],
+      "enhanced_detections": [],
+      "original_inference_seconds": 0.0637,
+      "preparation_seconds": 0.0145,
+      "enhanced_inference_seconds": 0.0642
+    },
+    {
+      "file": "exec-e806b6e3-b11a-4983-a1e6-e78aeb71dffe.png",
+      "variant": "original",
+      "faces_covered": 0,
+      "processing": {
+        "profile": "contrast-unsharp-v1",
+        "steps": [],
+        "brightness_before": 187.563,
+        "brightness_after": 187.563,
+        "sharpness_before": 753.792,
+        "sharpness_after": 753.792,
+        "source_unchanged": true
+      },
+      "quality_issues": [],
+      "original_detections": [],
+      "enhanced_detections": [],
+      "original_inference_seconds": 0.052,
+      "preparation_seconds": 0.0051,
+      "enhanced_inference_seconds": 0.0581
+    },
+    {
+      "file": "exec-e806b6e3-b11a-4983-a1e6-e78aeb71dffe.png",
+      "variant": "artificial_dark_0.3",
+      "faces_covered": 0,
+      "processing": {
+        "profile": "contrast-unsharp-v1",
+        "steps": [
+          "gamma",
+          "local_contrast",
+          "unsharp"
+        ],
+        "brightness_before": 55.862,
+        "brightness_after": 82.888,
+        "sharpness_before": 68.622,
+        "sharpness_after": 175.983,
+        "source_unchanged": true
+      },
+      "quality_issues": [],
+      "original_detections": [],
+      "enhanced_detections": [],
+      "original_inference_seconds": 0.0602,
+      "preparation_seconds": 0.007,
+      "enhanced_inference_seconds": 0.0568
+    },
+    {
+      "file": "exec-e806b6e3-b11a-4983-a1e6-e78aeb71dffe.png",
+      "variant": "artificial_blur_1.2",
+      "faces_covered": 0,
+      "processing": {
+        "profile": "contrast-unsharp-v1",
+        "steps": [
+          "unsharp"
+        ],
+        "brightness_before": 187.585,
+        "brightness_after": 187.579,
+        "sharpness_before": 35.122,
+        "sharpness_after": 38.57,
+        "source_unchanged": true
+      },
+      "quality_issues": [],
+      "original_detections": [],
+      "enhanced_detections": [],
+      "original_inference_seconds": 0.0502,
+      "preparation_seconds": 0.0053,
+      "enhanced_inference_seconds": 0.0573
+    },
+    {
+      "file": "exec-dda921ca-068e-48ee-a913-1277a2e1e880.png",
+      "variant": "original",
+      "faces_covered": 0,
+      "processing": {
+        "profile": "contrast-unsharp-v1",
+        "steps": [],
+        "brightness_before": 199.794,
+        "brightness_after": 199.794,
+        "sharpness_before": 374.005,
+        "sharpness_after": 374.005,
+        "source_unchanged": true
+      },
+      "quality_issues": [],
+      "original_detections": [],
+      "enhanced_detections": [],
+      "original_inference_seconds": 0.0678,
+      "preparation_seconds": 0.0076,
+      "enhanced_inference_seconds": 0.0696
+    },
+    {
+      "file": "exec-dda921ca-068e-48ee-a913-1277a2e1e880.png",
+      "variant": "artificial_dark_0.3",
+      "faces_covered": 0,
+      "processing": {
+        "profile": "contrast-unsharp-v1",
+        "steps": [
+          "gamma",
+          "local_contrast",
+          "unsharp"
+        ],
+        "brightness_before": 59.415,
+        "brightness_after": 86.001,
+        "sharpness_before": 34.526,
+        "sharpness_after": 87.005,
+        "source_unchanged": true
+      },
+      "quality_issues": [],
+      "original_detections": [],
+      "enhanced_detections": [],
+      "original_inference_seconds": 0.0669,
+      "preparation_seconds": 0.0124,
+      "enhanced_inference_seconds": 0.0683
+    },
+    {
+      "file": "exec-dda921ca-068e-48ee-a913-1277a2e1e880.png",
+      "variant": "artificial_blur_1.2",
+      "faces_covered": 0,
+      "processing": {
+        "profile": "contrast-unsharp-v1",
+        "steps": [
+          "unsharp"
+        ],
+        "brightness_before": 199.792,
+        "brightness_after": 199.791,
+        "sharpness_before": 25.898,
+        "sharpness_after": 28.248,
+        "source_unchanged": true
+      },
+      "quality_issues": [],
+      "original_detections": [],
+      "enhanced_detections": [],
+      "original_inference_seconds": 0.0844,
+      "preparation_seconds": 0.0081,
+      "enhanced_inference_seconds": 0.0818
+    },
+    {
+      "file": "exec-05c971ec-9e34-4a6d-b97d-f63464d15abe.png",
+      "variant": "original",
+      "faces_covered": 0,
+      "processing": {
+        "profile": "contrast-unsharp-v1",
+        "steps": [
+          "local_contrast",
+          "unsharp"
+        ],
+        "brightness_before": 85.349,
+        "brightness_after": 90.133,
+        "sharpness_before": 33.808,
+        "sharpness_after": 63.034,
+        "source_unchanged": true
+      },
+      "quality_issues": [],
+      "original_detections": [],
+      "enhanced_detections": [],
+      "original_inference_seconds": 0.0629,
+      "preparation_seconds": 0.0156,
+      "enhanced_inference_seconds": 0.0655
+    },
+    {
+      "file": "exec-05c971ec-9e34-4a6d-b97d-f63464d15abe.png",
+      "variant": "artificial_dark_0.3",
+      "faces_covered": 0,
+      "processing": {
+        "profile": "contrast-unsharp-v1",
+        "steps": [
+          "gamma",
+          "local_contrast",
+          "unsharp"
+        ],
+        "brightness_before": 25.118,
+        "brightness_after": 43.938,
+        "sharpness_before": 4.33,
+        "sharpness_after": 17.673,
+        "source_unchanged": true
+      },
+      "quality_issues": [
+        "dark",
+        "blurred"
+      ],
+      "original_detections": [],
+      "enhanced_detections": [],
+      "original_inference_seconds": 0.0635,
+      "preparation_seconds": 0.0128,
+      "enhanced_inference_seconds": 0.0696
+    },
+    {
+      "file": "exec-05c971ec-9e34-4a6d-b97d-f63464d15abe.png",
+      "variant": "artificial_blur_1.2",
+      "faces_covered": 0,
+      "processing": {
+        "profile": "contrast-unsharp-v1",
+        "steps": [
+          "local_contrast",
+          "unsharp"
+        ],
+        "brightness_before": 85.357,
+        "brightness_after": 90.326,
+        "sharpness_before": 6.235,
+        "sharpness_after": 13.038,
+        "source_unchanged": true
+      },
+      "quality_issues": [
+        "blurred"
+      ],
+      "original_detections": [],
+      "enhanced_detections": [],
+      "original_inference_seconds": 0.0657,
+      "preparation_seconds": 0.0141,
+      "enhanced_inference_seconds": 0.0651
+    }
+  ]
+}

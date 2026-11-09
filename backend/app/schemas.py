@@ -99,12 +99,38 @@ class FindResult(StrictModel):
     status: Literal["not_requested", "found", "not_seen", "uncertain"] = "not_requested"
     detail: str = Field(default="", max_length=400)
     positions: list[Position] = Field(default_factory=list, max_length=10)
+    evidence_source: Literal['none', 'vision', 'detector', 'text_region'] = 'none'
 
 
 class Observation(StrictModel):
     label: str = Field(min_length=1, max_length=120)
     position: Literal["left", "center", "right", "unknown"] = "unknown"
     detail: str = Field(default="", max_length=300)
+    source: Literal['unverified_caption', 'yolox'] = 'unverified_caption'
+    source_label: str = Field(default='', max_length=120)
+    score: FiniteFloat | None = Field(default=None, ge=0, le=1, description='Model score, not a calibrated probability')
+    box: list[FiniteFloat] = Field(default_factory=list, max_length=4)
+    model_revision: str = Field(default='', max_length=100)
+
+    @model_validator(mode='after')
+    def valid_evidence(self):
+        if self.source == 'yolox':
+            if (len(self.box) != 4 or self.score is None or not self.source_label or not self.model_revision
+                    or not 0 <= self.box[0] < self.box[2] <= 1 or not 0 <= self.box[1] < self.box[3] <= 1):
+                raise ValueError('Detector observations require normalized bounds, score, label and model revision.')
+        elif self.box or self.score is not None or self.model_revision:
+            raise ValueError('Caption-only labels cannot claim detector evidence.')
+        return self
+
+
+class ImageProcessing(StrictModel):
+    profile: str = Field(default='original', max_length=60)
+    steps: list[Literal['gamma', 'local_contrast', 'unsharp']] = Field(default_factory=list, max_length=3)
+    brightness_before: FiniteFloat | None = Field(default=None, ge=0, le=255)
+    brightness_after: FiniteFloat | None = Field(default=None, ge=0, le=255)
+    sharpness_before: FiniteFloat | None = Field(default=None, ge=0)
+    sharpness_after: FiniteFloat | None = Field(default=None, ge=0)
+    source_unchanged: bool = True
 
 
 class Sign(StrictModel):
@@ -144,6 +170,8 @@ class SceneResult(StrictModel):
     findings: list[Finding] = Field(default_factory=list, max_length=40)
     image_quality: ImageQuality = Field(default_factory=ImageQuality)
     find_result: FindResult = Field(default_factory=FindResult)
+    image_processing: ImageProcessing = Field(default_factory=ImageProcessing)
+    object_detection_status: Literal['disabled', 'completed', 'unavailable'] = 'disabled'
 
 
 class SaveRequest(BaseModel):

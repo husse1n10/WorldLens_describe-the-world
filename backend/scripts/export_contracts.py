@@ -37,7 +37,7 @@ def export():
             asyncio.run(app.state.provider.close())
             app.state.engine.dispose()
             app.state.audit.close()
-    print("Exported three v0.8.0 contracts without network calls.")
+    print("Exported three v0.8.2 contracts without network calls.")
 
 
 if __name__ == "__main__":

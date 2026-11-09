@@ -191,7 +191,7 @@ def enrich_scene(scene, options=None):
         result["findings"] = [f for f in result["findings"] if f["category"] != "traffic_signal"]
     result["language"] = options.language
     result["scan_options"] = options.model_dump()
-    result["schema_version"] = 3
+    result["schema_version"] = 5
     copy = COPY[options.language]
     result["image_quality"]["guidance"] = [
         copy["quality"][issue] for issue in dict.fromkeys(result["image_quality"]["issues"])
@@ -233,7 +233,8 @@ def enrich_scene(scene, options=None):
             or uncertain_detection(result["description"])
         )):
             focus["status"] = "uncertain"
-        if focus["status"] != "found":
+        text_region = focus.get('evidence_source') == 'text_region' and bool(result.get('ocr_evidence'))
+        if focus["status"] != "found" and not text_region:
             # A model-generated 'No' must not contradict the cautious UI/speech.
             focus["detail"] = ""
             focus["positions"] = []
@@ -244,6 +245,8 @@ def enrich_scene(scene, options=None):
         else ""
     )
     if options.mode == "find":
+        if focus.get('evidence_source') == 'text_region' and focus['status'] == 'uncertain' and focus.get('detail'):
+            focus['message'] = focus['detail']
         if scene.description == copy["demo"]:
             focus["message"] = copy["demo"] + " " + focus["message"]
         result["description"] = focus["message"]

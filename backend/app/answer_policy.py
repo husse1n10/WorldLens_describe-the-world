@@ -8,7 +8,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
-PIPELINE_REVISION = "evidence-0.8.0"
+PIPELINE_REVISION = "evidence-0.8.2.1"
 OCR_MIN_SCORE = 0.65
 MESSAGES = {
     "en": {
@@ -78,6 +78,14 @@ def _question_kind(text):
     elif re.search(r"\b(?:describe|description|decris|decrivez|decrire)\b|\blooks? like\b", text):
         kind = "describe"
     elif re.search(
+        r"\b(?:what(?: is| are|['’]s) (?:the )?(?:prices?|costs?)|"
+        r"how much\b.{0,45}\b(?:costs?|worth)|what (?:does|do)\b.{0,45}\bcost|"
+        r"quel(?:le)?(?: est)? (?:le |la )?(?:prix|cout|montant)|"
+        r"combien\b.{0,35}\b(?:coute|coutent)|(?:coute|coutent) combien)\b",
+        text,
+    ):
+        kind = "value"
+    elif re.search(
         r"\b(?:read|lis|lire|lisez|written|ecrit|ecrits|texte|text|translate|traduire|traduis|traduisez)\b|"
         r"\b(?:sign|label|word|writing|panneau|etiquette|mot).{0,35}\b(?:mean|means|meaning|signifie|signification)\b|"
         r"\b(?:meaning|signification|signifie).{0,35}\b(?:sign|label|word|panneau|mot)\b|"
@@ -128,8 +136,20 @@ def local_find_status(text, target):
     return "found"
 
 
+def model_abstention(text):
+    """Recognize whole-answer status labels without rejecting short real answers."""
+    value = re.sub(r"\s+", " ", folded(text)).strip(" .!?\"'“”‘’[]()<>`")
+    value = re.sub(r"^(?:answer|reponse|assistant)\s*:\s*", "", value)
+    return value in {
+        "unanswerable", "not answerable", "unknown", "n/a", "na",
+        "insufficient information", "sans reponse", "inconnu", "inconnue", "indeterminable",
+    }
+
+
 def constraint_errors(answer, intent, ocr_text):
     errors = []
+    if model_abstention(answer):
+        errors.append("explain uncertainty in a sentence instead of returning a status label")
     if intent.word_count is not None and len(words(answer)) != intent.word_count:
         errors.append(f"use exactly {intent.word_count} words in the final language")
     if intent.one_sentence and len([s for s in re.split(r"[.!?]+", answer) if s.strip()]) != 1:

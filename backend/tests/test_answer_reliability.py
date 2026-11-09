@@ -11,7 +11,7 @@ from PIL import Image
 from test_api import complete
 from test_providers import config
 
-from app.answer_policy import PIPELINE_REVISION, MESSAGES, question_intent, words
+from app.answer_policy import MESSAGES, PIPELINE_REVISION, question_intent, words
 from app.assistance import enrich_scene, scene_speech
 from app.local_models import LocalModels
 from app.models import Analysis
@@ -59,6 +59,37 @@ def test_ordinary_description_is_retained_separately_from_ocr(local, monkeypatch
     assert result.readable_text == ["10"]
 
 
+@pytest.mark.parametrize('mode', ['describe', 'find'])
+def test_one_bounded_retry_recovers_physical_features_instead_of_generated_writing(local, monkeypatch, mode):
+    models, path = local
+    outputs = iter(['The sign reads "Hello".', 'A rectangular white sign is mounted on a wall.'])
+    prompts = []
+
+    def vision(_path, prompt):
+        prompts.append(prompt)
+        return next(outputs)
+
+    monkeypatch.setattr(models, '_vision', vision)
+    result = models._analyze(path, ScanOptions(mode=mode, target='sign' if mode == 'find' else ''))
+    assert len(prompts) == 2 and 'Correction:' in prompts[1]
+    assert 'rectangular white sign' in result.description
+    assert result.readable_text == ['10'] and 'Hello' not in result.description
+    if mode == 'find':
+        assert result.find_result.status == 'found'
+
+
+def test_analysis_retry_is_bounded_and_does_not_upgrade_a_cautious_find_miss(local, monkeypatch):
+    models, path = local
+    calls = []
+    monkeypatch.setattr(models, '_vision', lambda *args: calls.append(1) or 'The sign reads "Hello".')
+    assert models._analyze(path, ScanOptions()).description == MESSAGES['en']['caption']
+    assert len(calls) == 2
+    calls.clear()
+    monkeypatch.setattr(models, '_vision', lambda *args: calls.append(1) or 'I cannot reliably identify a sign in this image.')
+    result = models._analyze(path, ScanOptions(mode='find', target='sign'))
+    assert result.find_result.status == 'uncertain' and len(calls) == 1
+
+
 @pytest.mark.parametrize("language,question", [
     ("en", "What denomination is this banknote?"),
     ("fr", "Quelle est la valeur de ce billet ?"),
@@ -87,9 +118,55 @@ def test_no_readable_text_does_not_fall_back_to_invented_print(local, monkeypatc
     ("Lis le texte sur l’étiquette.", "Describe the bottle.", "read"),
     ("What brand is on the label?", "What brand is on the label?", "read"),
     ("How many bottles are there?", "How many bottles are there?", "visual"),
+    ("What is the price on this card?", "What is the price on this card?", "value"),
+    ("How much does this cost?", "How much does this cost?", "value"),
+    ("Quel est le prix sur cette carte ?", "What is on this card?", "value"),
+    ("Ça coûte combien ?", "How much is it?", "value"),
+    ("Describe the price card.", "Describe the price card.", "describe"),
+    ("Find the price card.", "Find the price card.", "find"),
+    ("What color is the price card?", "What color is the price card?", "visual"),
 ])
 def test_intent_uses_original_request_and_not_loose_keyword_matching(question, english, kind):
     assert question_intent(question, english).kind == kind
+
+
+@pytest.mark.parametrize('language,question', [
+    ('en', 'What is the price on this card?'),
+    ('fr', 'Quel est le prix sur cette carte ?'),
+])
+def test_uncertain_arabic_price_uses_reading_guard_without_visual_guessing(local, monkeypatch, language, question):
+    models, path = local
+    monkeypatch.setattr(models, '_ocr', lambda image: [region('السعر ٥٠٠٠ ليرة')])
+    reading = ('Arabic text detected, but its numbers are not reliable enough to read.' if language == 'en'
+               else 'Texte arabe détecté, mais ses chiffres ne sont pas assez fiables pour être lus.')
+    monkeypatch.setattr(models, '_text_readings', lambda *args: ([reading], []))
+    monkeypatch.setattr(models, '_vision', lambda *args: pytest.fail('An uncertain price must not be guessed by the visual model'))
+    answer = models._answer(path, question, language)
+    assert answer.startswith(MESSAGES[language]['money'])
+    assert reading in answer
+    assert '5000' not in answer and '٥٠٠٠' not in answer
+
+
+@pytest.mark.parametrize('output', ['unanswerable', 'Unanswerable.', '[N/A]', 'Answer: unknown'])
+@pytest.mark.parametrize('language', ['en', 'fr'])
+def test_internal_abstention_gets_bounded_retry_and_localized_fallback(local, monkeypatch, output, language):
+    models, path = local
+    calls = []
+    monkeypatch.setattr(models, '_vision', lambda *args: calls.append(1) or output)
+    # Translation must not disguise an internal English status as a real answer.
+    monkeypatch.setattr(models, 'translate', lambda text, source, target:
+                        'inabordable' if language == 'fr' and text == output else text)
+    assert models._answer(path, 'What is in this image?', language) == MESSAGES[language]['caption']
+    assert len(calls) == 2
+
+
+def test_abstention_retry_can_recover_and_short_color_answers_remain_valid(local, monkeypatch):
+    models, path = local
+    outputs = iter(['unanswerable', 'A blue cup is on the table.'])
+    monkeypatch.setattr(models, '_vision', lambda *args: next(outputs))
+    assert models._answer(path, 'What is in this image?', 'en') == 'A blue cup is on the table.'
+    monkeypatch.setattr(models, '_vision', lambda *args: 'blue')
+    assert models._answer(path, 'What color is the cup?', 'en') == 'blue'
 
 
 def test_french_bottle_request_retries_brand_only_and_checks_final_word_count(local, monkeypatch):

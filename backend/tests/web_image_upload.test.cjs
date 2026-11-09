@@ -6,6 +6,38 @@ const ok = value => ({ok:true,status:200,json:async()=>value,blob:async()=>new B
 const frame = {id:'uploaded-frame',captured_at:'2026-11-08T10:00:00Z',expires_at:'2099-01-01T00:00:00Z',
   status:'completed',request_options:{language:'en',mode:'read'},
   result:{description:'Visible text.',readable_text:['Translation from Arabic: Pharmacy.']}};
+
+test('image results expose measured object positions and enhancement while omitting caption-only object claims',()=>{
+  const app=client();app.state.imageJob={id:frame.id,session:app.state.session};
+  app.showImageResult([{...frame,result:{description:'A scene.',objects:[
+    {source:'yolox',label:'bottle',position:'left'},
+    {source:'unverified_caption',label:'imaginary dragon',position:'right'}],
+    image_processing:{steps:['gamma']}}}]);
+  const text=app.get('image-result').textContent;
+  assert.match(text,/Possible objects: bottle \(left\)/);
+  assert.match(text,/original protected image is retained/);
+  assert.doesNotMatch(text,/dragon|confidence|100%/);
+});
+
+test('unchanged images do not display an invented enhancement claim',()=>{
+  const app=client();app.state.imageJob={id:frame.id,session:app.state.session};
+  app.showImageResult([{...frame,result:{description:'A scene.',objects:[],image_processing:{steps:[]}}}]);
+  assert.doesNotMatch(app.get('image-result').textContent,/enhanced|Possible objects/);
+});
+
+test('unavailable object checks are not presented as an empty verified scene',()=>{
+  const app=client();app.state.imageJob={id:frame.id,session:app.state.session};
+  app.showImageResult([{...frame,result:{description:'Visible text.',object_detection_status:'unavailable',objects:[]}}]);
+  assert.match(app.get('image-result').textContent,/Object checks were unavailable/);
+});
+
+test('object inference exposes real loading and busy states',()=>{
+  const app=client();
+  app.showInference({stages:{objects:{state:'loading'}}});
+  assert.match(app.get('inference-status').textContent,/Checking objects.*loading/);
+  app.showInference({stages:{objects:{state:'busy'}}});
+  assert.equal(app.get('inference-status').textContent,'Checking objects…');
+});
 function photo(app,name='private-name.png') {
   const blob=Object.assign(new Blob(['synthetic pixels'],{type:'image/png'}),{name});
   app.get('image-file').files=[blob]; app.get('image-file').onchange(); return blob;
@@ -113,6 +145,40 @@ test('Find target and language are taken from the shared controls',async()=>{
   const {app,sent}=setup();app.get('mode').value='find';app.get('target').value=' red cup ';await agree(app);
   const body=sent.find(c=>c.url==='/analyses').options.body;
   assert.equal(body.get('scan_mode'),'find');assert.equal(body.get('target'),'red cup');
+});
+
+test('Find to Read or Describe never submits the remembered hidden target',async()=>{
+  for(const mode of ['read','describe']) {
+    const {app,sent}=setup();
+    app.get('mode').value='find';app.get('target').value='red cup';app.get('mode').onchange();
+    app.get('mode').value=mode;app.get('mode').onchange();
+    assert.equal(app.get('target-label').hidden,true);
+    await agree(app);
+    const body=sent.find(c=>c.url==='/analyses').options.body;
+    assert.equal(body.get('scan_mode'),mode);assert.equal(body.get('target'),'');
+    assert.equal(app.get('target').value,'red cup'); // Available when returning to Find.
+  }
+});
+
+test('stream negotiation also omits a remembered target outside Find',async()=>{
+  const {app,sent}=setup();
+  app.get('role').value='viewer';app.get('sessions').value='camera-session';
+  app.get('target').value='red cup';app.get('mode').value='read';
+  app.context.RTCPeerConnection=class {
+    constructor(){this.iceGatheringState='complete';}
+    addTransceiver(){}
+    async createOffer(){return {type:'offer',sdp:'test-offer'};}
+    async setLocalDescription(value){this.localDescription=value;}
+    async setRemoteDescription(){}
+    close(){}
+  };
+  app.context.fetch=async(url,options)=>{
+    sent.push({url,options});
+    return ok(url.endsWith('/webrtc')?{type:'answer',sdp:'test-answer'}:{consent:'allowed',streaming:true});
+  };
+  app.controls();await app.start();
+  const offer=sent.find(c=>c.url.endsWith('/webrtc'));
+  assert.ok(offer);assert.deepEqual(JSON.parse(offer.options.body).options,{mode:'read',language:'en',target:''});
 });
 
 test('ready image result stays literal, preserves navigation, and can target a sourced question',async()=>{

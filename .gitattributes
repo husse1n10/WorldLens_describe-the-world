@@ -1,0 +1,3 @@
+# Runtime update hashes cover exact bytes, including each file's line endings.
+# Preserve those bytes when Git for Windows checks out the backend.
+backend/** -text

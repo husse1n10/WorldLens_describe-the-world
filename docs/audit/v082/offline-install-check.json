@@ -1,0 +1,10 @@
+{
+  "runtime_files": 23,
+  "exit_code": 0,
+  "environment_preserved": true,
+  "existing_model_preserved": true,
+  "new_model_sha256": "c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063",
+  "installed_model_detected_birds": 2,
+  "source_backup_present": true,
+  "stdout": "Updated 23 runtime files to v0.8.2."
+}

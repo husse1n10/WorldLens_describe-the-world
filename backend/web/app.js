@@ -197,7 +197,7 @@ function inferenceStatus(message) {
   if ($("inference-status").textContent !== message) $("inference-status").textContent = message;
 }
 function showInference(info) {
-  const labels = {ocr: "Reading text", vision: "Image analysis", embedding: "Preparing memory search",
+  const labels = {ocr: "Reading text", vision: "Image analysis", objects: "Checking objects", embedding: "Preparing memory search",
     translation: "Translation", transcription: "Transcribing speech", retrieval: "Searching memory"};
   if (!info) { inferenceStatus(state.caps?.mode === "demo" ? "Synthetic demo — no AI models are running." : "Processing status is unavailable in this server mode."); return; }
   const stages = Object.entries(info.stages || {}).filter(([key]) => labels[key]);
@@ -297,10 +297,11 @@ async function renderFrames(items, generation) {
         const img = document.createElement("img"); img.alt = "Retained frame with detected faces covered"; img.loading = "lazy";
         const time = element("p", "", "small"), title = element("strong", ""), description = element("p", "");
         const text = element("p", "", "visible-text"), status = element("p", "", "frame-state");
+        const objects = element("p", "", "small"), processing = element("p", "", "small");
         description.dir = "auto"; text.dir = "auto";
         const select = element("button", "Ask about this frame", "secondary"); select.type = "button";
-        body.append(time, title, description, text, status, select); node.append(img, body);
-        record = {node, img, time, title, description, text, status, select}; state.frames.set(frame.id, record);
+        body.append(time, title, description, text, objects, processing, status, select); node.append(img, body);
+        record = {node, img, time, title, description, text, objects, processing, status, select}; state.frames.set(frame.id, record);
       }
       record.url = url; record.attempts = attempts; record.expiresAt = frame.expires_at;
       if (url && record.img.src !== url) record.img.src = url;
@@ -312,6 +313,8 @@ async function renderFrames(items, generation) {
       record.description.lang = frame.request_options?.language || "en";
       record.text.textContent = frame.result?.readable_text?.length ? "Detected text (may contain errors): " + frame.result.readable_text.join(" · ") : "";
       record.text.hidden = !record.text.textContent;
+      record.objects.textContent = objectSummary(frame.result); record.objects.hidden = !record.objects.textContent;
+      record.processing.textContent = processingSummary(frame.result); record.processing.hidden = !record.processing.textContent;
       record.status.textContent = frame.status === "completed" ? "Ready to ask" : frame.status === "failed" ? "Analysis failed" : "Analysis pending";
       if (!url) record.status.textContent += " · Image unavailable";
       record.select.disabled = frame.status !== "completed";
@@ -388,14 +391,18 @@ function permission(kind = "camera") {
     dialog.oncancel = event => { event.preventDefault(); finish(false); };
   });
 }
+function captureOptions() {
+  const mode = $("mode").value;
+  return {language: $("language").value, mode, target: mode === "find" ? $("target").value.trim() : ""};
+}
 async function uploadImage() {
   if ($("analyse-image").disabled) return;
   const file = $("image-file").files?.[0];
   if (!file) return;
   if (!file.size || file.size > 6 * 1024 * 1024) { error("Choose an image between 1 byte and 6 MB."); return; }
   if (!/\.(jpe?g|png|webp)$/i.test(file.name)) { error("Use a JPEG, PNG or WebP image."); return; }
-  const options = {language: $("language").value, scan_mode: $("mode").value, target: $("target").value.trim()};
-  if (options.scan_mode === "find" && !options.target) { error("Enter the object to find."); return; }
+  const options = captureOptions();
+  if (options.mode === "find" && !options.target) { error("Enter the object to find."); return; }
   const restoreFocus = document.activeElement === $("analyse-image");
   state.busy = true; error(); controls();
   let generation = state.generation, pendingSession = null;
@@ -419,7 +426,7 @@ async function uploadImage() {
     // Upload time, not the photo's EXIF date. The server strips metadata and validates pixels.
     body.append("captured_at", new Date(retentionNow()).toISOString());
     body.append("image", file, "uploaded-image" + file.name.slice(file.name.lastIndexOf(".")).toLowerCase());
-    for (const [name, value] of Object.entries(options)) body.append(name, value);
+    body.append("language", options.language); body.append("scan_mode", options.mode); body.append("target", options.target);
     clearImageResult("Uploading image for protected analysis…");
     const job = await api("/analyses", {method: "POST", body});
     if (generation !== state.generation || document.hidden) return;
@@ -440,6 +447,14 @@ async function uploadImage() {
     void poll();
   }
 }
+function objectSummary(result) {
+  if (result?.object_detection_status === "unavailable") return "Object checks were unavailable for this image.";
+  const objects = (result?.objects || []).filter(item => item.source === "yolox");
+  return objects.length ? "Possible objects: " + objects.map(item => `${item.label} (${item.position})`).join(" · ") : "";
+}
+function processingSummary(result) {
+  return result?.image_processing?.steps?.length ? "An enhanced copy was used for visual analysis. The original protected image is retained." : "";
+}
 function showImageResult(items) {
   const pending = state.imageJob;
   if (!pending || pending.session !== state.session) return;
@@ -450,7 +465,7 @@ function showImageResult(items) {
   if (job.status === "failed") { clearImageResult("Image analysis failed. " + (job.error || "Choose an image to try again.")); return; }
   state.imageResult = {id: job.id, captured_at: job.captured_at, expires_at: job.expires_at};
   $("image-status").textContent = "Image ready. It is also available in Memory until it expires.";
-  $("image-result").textContent = [job.result?.description, ...(job.result?.readable_text || [])].filter(Boolean).join("\n");
+  $("image-result").textContent = [job.result?.description, ...(job.result?.readable_text || []), objectSummary(job.result), processingSummary(job.result)].filter(Boolean).join("\n");
   $("image-result").lang = job.request_options?.language || "en";
   $("image-result").hidden = false; $("ask-image").hidden = false;
 }
@@ -520,7 +535,7 @@ async function start() {
       if (["failed", "disconnected"].includes(pc.connectionState)) { error("Stream disconnected. Start a new connection on the same Wi-Fi."); void stopStream(); }
     };
     await pc.setLocalDescription(await pc.createOffer()); await gather(pc);
-    const answer = await api(`/sessions/${state.session}/webrtc`, {method: "POST", body: {sdp: pc.localDescription.sdp, type: "offer", role: publisher ? "publisher" : "viewer", options: {language: $("language").value, mode: $("mode").value, target: $("target").value.trim()}}});
+    const answer = await api(`/sessions/${state.session}/webrtc`, {method: "POST", body: {sdp: pc.localDescription.sdp, type: "offer", role: publisher ? "publisher" : "viewer", options: captureOptions()}});
     if (generation !== state.generation) return;
     await pc.setRemoteDescription(answer);
     $("stream-detail").textContent = "Useful covered frames are remembered automatically. The first AI result may take a few minutes on a laptop.";
@@ -633,6 +648,8 @@ $("connect-form").onsubmit = async event => {
     $("privacy-status").textContent = caps.privacy_ready ? "Model available" : "Model missing";
     $("voice-status").textContent = caps.voice_input ? "Available" : "Unavailable in this mode";
     $("arabic-status").textContent = caps.arabic_text_enabled ? "Enabled · models load when needed" : "Off in server settings";
+    $("objects-status").textContent = !caps.object_detection_enabled ? "Off in this mode" : caps.object_model_available ? "Available · common objects" : "Model missing · reading remains available";
+    $("enhancement-status").textContent = caps.image_enhancement_enabled ? "On for visual analysis" : "Off in this mode";
     $("retention-status").textContent = `${caps.retention_minutes} minutes`;
     for (const option of $("language").options) option.disabled = !caps.languages.includes(option.value);
     if (!caps.languages.includes($("language").value)) $("language").value = caps.languages.find(lang => ["en", "fr"].includes(lang)) || "en";

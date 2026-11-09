@@ -7,10 +7,11 @@ from datetime import timedelta
 import numpy as np
 from sqlalchemy import select
 
+from .answer_policy import question_intent
+from .arabic_text import ARABIC_SCORE, OCR_REVISION, TRANSLATION_REVISION, has_arabic, translation_is_usable
 from .consent import LIFECYCLE_LOCK, require_allowed
 from .models import Analysis, utcnow
 from .repository import serialize
-from .arabic_text import OCR_REVISION, TRANSLATION_REVISION, ARABIC_SCORE, has_arabic, translation_is_usable
 
 # Heuristics, not calibrated confidence values. Preserve the existing CLIP cutoff.
 MIN_SIMILARITY = 0.18
@@ -19,6 +20,21 @@ STOP_WORDS = set('the a an what was is it i did just in of to where when do does
                  'this that there please me my at on and for about tell read describe find '
                  'le la les de du des un une que est je ou quand quel quelle quels quelles '
                  'ce cette ces dans sur et pour moi mon ma mes il elle sont ai vu voir lis decris trouve'.split())
+
+# Reading requests name their subject, not a scene that merely resembles text.
+# These are request/context words, never names such as pharmacy or timetable.
+READ_CONTEXT_WORDS = set('say says said mean means meaning sign signs label labels notice notices '
+                         'word words writing text read translate translation show shows shown '
+                         'recorded image images photo photos picture pictures passed earlier recent '
+                         'panneau panneaux etiquette etiquettes avis mot mots texte dit disait signifie '
+                         'signification traduction traduit cette cet l d'.split())
+
+
+def reading_subjects(question, translated):
+    if question_intent(question, translated or question).kind not in ('read', 'value'):
+        return []
+    return [subject for query in (question, translated or '')
+            if (subject := tokens(query) - READ_CONTEXT_WORDS)]
 
 
 def tokens(value):
@@ -29,12 +45,14 @@ def tokens(value):
 
 def _texts(row):
     result = row.get('result') or {}
+    detected = ' '.join(str(item.get(field, '')) for item in result.get('objects', [])
+                        if item.get('source') == 'yolox' for field in ('label', 'source_label', 'detail'))
     evidence = result.get('ocr_evidence', [])
     ocr = ' '.join(r.get('text', '') for r in evidence
                    if not (has_arabic(r.get('text', '')) and any(c.isdecimal() for c in r.get('text', '')))) if evidence else ' '.join(str(value) for value in result.get('readable_text', []))
     # A requested Find target or a cautious miss is not evidence it was seen.
     if result.get('scan_options', {}).get('mode') == 'find' and result.get('find_result', {}).get('status') != 'found':
-        return ocr, ''
+        return ocr, detected
     if not result:
         return ocr, row.get('search_text') or ''  # Legacy fallback, never treated as OCR.
     parts = [result.get('description', '')]
@@ -42,7 +60,7 @@ def _texts(row):
                           ('findings', ('label', 'detail', 'evidence'))]:
         for item in result.get(group, []):
             parts.extend(str(item.get(field, '')) for field in fields)
-    return ocr, ' '.join(parts)
+    return ocr, ' '.join(parts) + ' ' + detected
 
 
 def _cosine(a, b):
@@ -60,6 +78,7 @@ def _cosine(a, b):
 
 def rank_candidates(rows, question, vector=None, model=None, alternate_query=None, limit=3):
     queries = [value for value in [tokens(question), tokens(alternate_query or '')] if value]
+    subjects = reading_subjects(question, alternate_query)
     ranked = []
     for row in rows:
         ocr, caption = _texts(row)
@@ -77,6 +96,11 @@ def rank_candidates(rows, question, vector=None, model=None, alternate_query=Non
                 if translation_is_usable(entry['source_text'], entry.get('text', ''), entry.get('language', 'en')):
                     meanings.append(entry['text'])
         translated_words = tokens(' '.join(meanings))
+        # CLIP similarity alone cannot establish that a photographed sign is the
+        # requested timetable. Generic words such as 'sign' must not qualify it.
+        supported = ocr_words | caption_words | translated_words
+        if subjects and not any(subject <= supported for subject in subjects):
+            continue
         translated_overlap = max((len(query & translated_words) / len(query) for query in queries), default=0)
         ocr_overlap = max((len(query & ocr_words) / len(query) for query in queries), default=0)
         caption_overlap = max((len(query & caption_words) / len(query) for query in queries), default=0)

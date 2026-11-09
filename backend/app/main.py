@@ -92,7 +92,7 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
                     connection.execute(select(Question).limit(1))
             except SQLAlchemyError as exc:
                 raise RuntimeError(
-                    "Database needs initialization or upgrade. Run scripts/init_db.py before starting v0.8.0."
+                    "Database needs initialization or upgrade. Run scripts/init_db.py before starting v0.8.2."
                 ) from exc
 
         await asyncio.to_thread(verify_database)
@@ -117,7 +117,7 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             await asyncio.to_thread(engine.dispose)
             audit.close()
 
-    app = FastAPI(title="AI That Describes the World", version="0.8.0", lifespan=lifespan)
+    app = FastAPI(title="AI That Describes the World", version="0.8.2", lifespan=lifespan)
     app.add_middleware(RequestMiddleware, token=cfg.app_token.get_secret_value(), audit=audit)
     app.state.audit = audit
     app.state.factory, app.state.engine = factory, engine
@@ -196,7 +196,7 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             "speech_output": "device",
             "temporary_retention_hours": cfg.temp_retention_hours,
             "semantic_search": cfg.ai_mode in ("local", "hf_space"),
-            "schema_version": 4,
+            "schema_version": 5,
             "languages": ["en", "fr"] if cfg.ai_mode in ("local", "hf_space") else ["en", "ar", "fr"],
             "scan_modes": ["describe", "read", "find"],
             "webrtc": True,
@@ -207,6 +207,9 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             "retention_minutes": cfg.capture_retention_minutes,
             "privacy_ready": (cfg.model_cache / "face_detection_yunet.onnx").is_file(),
             "arabic_text_enabled": bool(local_models and cfg.arabic_text_enabled),
+            "object_detection_enabled": bool(local_models and cfg.object_detection_enabled),
+            "object_model_available": (cfg.model_cache / 'object_detection_yolox_2022nov.onnx').is_file(),
+            "image_enhancement_enabled": bool(local_models and cfg.image_enhancement_enabled),
             "inference": {
                 "busy": local_models.gate.active,
                 "waiting": len(local_models.gate.waiters),

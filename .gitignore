@@ -21,3 +21,6 @@ certs/
 *.db
 *.sqlite
 *.sqlite3
+
+# Runtime patch source backups
+upgrade-backups/

@@ -1,0 +1,14 @@
+{
+  "version": "0.8.1",
+  "files": {
+    "app/__init__.py": "8e4b8f4a7daae8f6bc392d140b587ce9d6d725447fb98117f877124afc755346",
+    "app/answer_policy.py": "93645ed8479d6725c69b91c91b401fb780eaba5e39d2dc365519c2e04b656a7c",
+    "app/arabic_text.py": "b4598adca0471fbb609e35b62874d28ec3c5f1740a1e0f96367dae161100ec72",
+    "app/local_models.py": "782c8b86e0b5df5bbf34b2b6345fb8e9e49c00b15f3d34f6b78611b0cfbec761",
+    "app/main.py": "12e698c87f88e2279ce54efb57dcf7ad97171dd9667043ea33e1d58e87860e73",
+    "app/memory.py": "d5b279926811c714bd94a5fcd61933e3460d2d0141266ad3e5776424afd10f5d",
+    "app/providers.py": "4c9a7ddf706a4789ed7ef55f568208d220c0957391bc513d24f7c073b9b3a2df",
+    "web/app.js": "171869ef4f638905457e2a6a55b7604aba3c19a48560bbf81cebc4bb2bca66dc",
+    "web/index.html": "2af034c556bf259996c96a8069fe68d2a0130bf66668afc58a7dedafd2101926"
+  }
+}

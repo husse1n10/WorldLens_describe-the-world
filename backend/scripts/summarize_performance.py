@@ -70,7 +70,7 @@ def summarize(lines):
                 max_pending = max(max_pending, count)
         elif event == 'inference_stage' and number(duration):
             stage, phase, outcome = row.get('stage'), row.get('phase'), row.get('outcome')
-            if stage in ('ocr', 'vision', 'embedding', 'translation', 'transcription', 'queue', 'retrieval') and phase in ('cold', 'warm') and outcome in ('completed', 'failed'):
+            if stage in ('ocr', 'vision', 'objects', 'embedding', 'translation', 'transcription', 'queue', 'retrieval') and phase in ('cold', 'warm') and outcome in ('completed', 'failed'):
                 stages[(stage, phase, outcome)].append(duration)
         elif event == 'ocr_reused' and row.get('outcome') == 'verified':
             ocr_reuse += 1

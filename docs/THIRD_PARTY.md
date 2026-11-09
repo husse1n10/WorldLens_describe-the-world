@@ -20,8 +20,9 @@ The project uses open-source application libraries; hosting and development SDKs
 | v0.4 WebRTC | https://github.com/aiortc/aiortc and https://pub.dev/packages/flutter_webrtc |
 | v0.4 speech recognition | https://github.com/SYSTRAN/faster-whisper and https://huggingface.co/Systran/faster-whisper-base |
 | v0.4 spoken output | Device/browser voices; https://pub.dev/packages/flutter_tts |
+| v0.8.2 object detection | OpenCV Zoo YOLOX-S, Apache 2.0; pinned hash in backend/model-revisions.json; license/notice in backend/third_party/yolox |
 
-Model weights, SDKs, Java, MySQL binaries and Python environments are not bundled. Review exact deployed model licenses and provider privacy/retention terms before uploading personal images.
+The normal source release excludes model weights, SDKs, Java, MySQL binaries and Python environments. The optional v0.8.2 offline update bundles the single Apache-2.0 YOLOX model with its license; other models remain in the existing installation. Review exact deployed model licenses and provider privacy/retention terms before uploading personal images.
 
 Primary setup/design references checked during this project:
 

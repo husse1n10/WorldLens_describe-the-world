@@ -2,7 +2,6 @@ import importlib.util
 import json
 from pathlib import Path
 
-
 spec = importlib.util.spec_from_file_location('performance_summary', Path(__file__).parents[1] / 'scripts/summarize_performance.py')
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
