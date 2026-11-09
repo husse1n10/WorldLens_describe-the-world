@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id);
 const state = {token: "", authMode: "legacy", signupEnabled: false, registering: false, account: null, canManage: true, caps: null, session: null, allowed: false, selected: null,
   pc: null, media: null, recorder: null, audio: null, generation: 0, busy: false,
   polling: false, frames: new Map(), questions: new Map(), signature: "", questionSignature: "", answer: "",
-  view: "live", deleting: false, deletePending: false, recordRequest: false,
+  view: "live", deleting: false, deletePending: false, recordRequest: false, voiceFeedback: "",
   answerId: null, answerLanguage: "en", answerExpires: null, playback: 0, timer: null,
   clock: null, speechExpires: null, candidates: [], selectedFrame: null, statusPolling: false,
   imageSession: false, imageAzure: null, imageAdminShare: false, imageSequence: 0, imageJob: null, imageResult: null};
@@ -94,7 +94,12 @@ function controls() {
   $("session-label").textContent = state.deletePending ? "Deletion needs attention" : state.imageSession ? "Saved-image session" : state.pc ? "Session open" : "Stream stopped";
   $("session-detail").textContent = state.deletePending ? "Keep this tab open and retry Stop & delete session." : "Stop the stream to pause. Stop & delete if anyone says no.";
   $("options-hint").textContent = locked ? "Stop the stream or finish your question before changing these options." : viewer ? "The phone controls capture mode. Choose the language for your questions." : "Choose your mode and language before starting.";
-  $("voice-hint").textContent = recording ? "Recording… Select Stop recording when you are done (15 seconds maximum)." : state.recordRequest ? "Waiting for microphone permission…" : !state.caps ? "Connect to check voice availability. You can also type a question." : !state.caps.voice_input ? "Voice input is unavailable in this server mode. Type your question instead." : "Record up to 15 seconds, then review the transcript.";
+  const voiceHint = recording ? "Recording… Select Stop recording when you are done (15 seconds maximum)."
+    : state.recordRequest ? "Waiting for microphone permission…"
+    : !state.caps ? "Connect to check voice availability. You can also type a question."
+    : !state.caps.voice_input ? "Voice input is unavailable in this server mode. Type your question instead."
+    : state.voiceFeedback || "Record up to 15 seconds, then review the transcript.";
+  if ($("voice-hint").textContent !== voiceHint) $("voice-hint").textContent = voiceHint;
   $("record").setAttribute("aria-pressed", String(recording));
   $("camera-empty").hidden = !!$("video").srcObject;
   $("video").setAttribute("aria-hidden", String(!$("video").srcObject));
@@ -357,10 +362,12 @@ function stopMedia() {
   clearTimeout(state.timer);
   if (state.recorder?.state === "recording") state.recorder.stop();
   state.recorder = null;
+  state.voiceFeedback = "";
   state.audio?.getTracks().forEach(t => t.stop()); state.audio = null;
   state.media?.getTracks().forEach(t => t.stop()); state.media = null;
   const pc = state.pc; state.pc = null; if (pc) pc.close();
-  $("video").srcObject = null; $("live-status").textContent = "Camera off";
+  $("video").srcObject = null;
+  if ($("live-status").textContent !== "Camera off") $("live-status").textContent = "Camera off";
   $("record").textContent = "Record question";
   window.speechSynthesis?.cancel(); controls();
 }
@@ -575,6 +582,7 @@ async function start() {
       }});
       if (generation !== state.generation || document.hidden) return;
       state.allowed = true;
+      $("live-status").textContent = "Waiting for camera permission…";
       const media = await navigator.mediaDevices.getUserMedia({audio: false, video: {facingMode: {ideal: "environment"}, width: {ideal: 640}, height: {ideal: 480}}});
       if (generation !== state.generation || document.hidden) { media.getTracks().forEach(t => t.stop()); return; }
       state.media = media; $("video").srcObject = media; controls();
@@ -599,13 +607,19 @@ async function start() {
       $("preview-label").textContent = "Protected live view: detected faces are covered on the laptop.";
     }
     if (generation !== state.generation) return;
+    $("live-status").textContent = publisher ? "Camera on. Connecting stream…" : "Connecting to the live view…";
     const pc = new RTCPeerConnection({iceServers: []}); state.pc = pc;
     if (publisher) state.media.getVideoTracks().forEach(track => pc.addTrack(track, state.media));
     else { pc.addTransceiver("video", {direction: "recvonly"}); pc.ontrack = event => { if (state.pc === pc) { $("video").srcObject = event.streams[0] || new MediaStream([event.track]); controls(); } }; }
     pc.onconnectionstatechange = () => {
       if (state.pc !== pc) return;
-      $("live-status").textContent = pc.connectionState === "connected" ? "Live" : "Connecting…"; controls();
-      if (["failed", "disconnected"].includes(pc.connectionState)) { error("Stream disconnected. Start a new connection on the same Wi-Fi."); void stopStream(); }
+      if (pc.connectionState === "connected") {
+        const message = publisher ? "Camera live" : "Live view connected";
+        if ($("live-status").textContent !== message) $("live-status").textContent = message;
+      } else if (["failed", "disconnected"].includes(pc.connectionState)) {
+        error("Live connection lost. Check your network and start again."); void stopStream();
+      }
+      controls();
     };
     await pc.setLocalDescription(await pc.createOffer()); await gather(pc);
     const answer = await api(`/sessions/${state.session}/webrtc`, {method: "POST", body: {sdp: pc.localDescription.sdp, type: "offer", role: publisher ? "publisher" : "viewer", options: captureOptions()}});
@@ -675,7 +689,7 @@ async function ask() {
 async function record() {
   if ($("record").disabled) return;
   if (state.recorder?.state === "recording") { state.recorder.stop(); return; }
-  const generation = state.generation; let requestedAudio; error(); state.recordRequest = true; controls();
+  const generation = state.generation; let requestedAudio; error(); state.voiceFeedback = ""; state.recordRequest = true; controls();
   try {
     if (!window.MediaRecorder || !navigator.mediaDevices) throw new Error("Voice recording is unavailable. Type your question instead.");
     const audio = await navigator.mediaDevices.getUserMedia({audio: true}); requestedAudio = audio;
@@ -689,13 +703,16 @@ async function record() {
       clearTimeout(timer); audio.getTracks().forEach(t => t.stop()); if (state.audio === audio) state.audio = null;
       if (state.recorder === recorder) { $("record").textContent = "Record question"; state.recorder = null; }
       if (generation !== state.generation) { controls(); return; }
-      state.busy = true; controls();
+      state.busy = true; state.voiceFeedback = "Transcribing your question…"; controls();
       try {
         const body = new FormData(); body.append("audio", new Blob(chunks, {type: recorder.mimeType}), "question.audio");
         body.append("language", $("language").value); body.append("session_id", state.session);
         const result = await api("/transcriptions", {method: "POST", body});
-        if (generation === state.generation) { $("question").value = result.text; $("question").focus(); }
-      } catch (e) { if (generation === state.generation) error(e.message); }
+        if (generation === state.generation) {
+          state.voiceFeedback = "Transcript ready. Review it, then select Ask assistant.";
+          $("question").value = result.text; $("question").focus();
+        }
+      } catch (e) { if (generation === state.generation) { state.voiceFeedback = ""; error(e.message); } }
       finally { state.busy = false; controls(); }
     };
     recorder.start(); $("record").textContent = "Stop recording"; controls();

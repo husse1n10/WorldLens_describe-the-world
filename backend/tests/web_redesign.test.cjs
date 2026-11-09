@@ -97,6 +97,47 @@ test('capture stays disabled with a missing face model but stopped dashboard mem
   app.get('role').value='viewer'; app.controls(); assert.equal(app.get('start').disabled,false);
 });
 
+test('camera status distinguishes permission, connecting, live, and stopped', async () => {
+  const app = client();
+  app.state.caps = {privacy_ready:true, cloud_processing:false};
+  app.state.polling = true;
+  app.controls();
+  let grantCamera, answerOffer, stopped = 0;
+  const track = {addEventListener(){}, stop(){stopped++;}};
+  app.context.navigator.mediaDevices = {getUserMedia:() => new Promise(resolve => grantCamera = resolve)};
+  app.context.RTCPeerConnection = class {
+    connectionState = 'new';
+    iceGatheringState = 'complete';
+    addTrack() {}
+    async createOffer() { return {type:'offer', sdp:'test offer'}; }
+    async setLocalDescription(offer) { this.localDescription = offer; }
+    async setRemoteDescription() { this.connectionState = 'connected'; this.onconnectionstatechange(); }
+    close() {}
+  };
+  app.context.fetch = async url => {
+    if (url === '/sessions') return ok({id:'camera-session'});
+    if (url.endsWith('/webrtc')) return new Promise(resolve => answerOffer = resolve);
+    return ok({});
+  };
+
+  const pending = app.start();
+  await new Promise(resolve => setImmediate(resolve));
+  app.get('everyone').checked = true;
+  app.get('allow').onclick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(app.get('live-status').textContent, /Waiting for camera permission/);
+
+  grantCamera({getTracks:() => [track], getVideoTracks:() => [track]});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(app.get('live-status').textContent, /Camera on.*Connecting/);
+  answerOffer(ok({type:'answer', sdp:'test answer'}));
+  await pending;
+  assert.equal(app.get('live-status').textContent, 'Camera live');
+  await app.stopStream();
+  assert.equal(app.get('live-status').textContent, 'Camera off');
+  assert.equal(stopped, 1);
+});
+
 test('mode and language remain locked during a stream and microphone capture', () => {
   const app=client(); app.state.pc={}; app.controls(); assert.equal(app.get('language').disabled,true); assert.match(app.get('options-hint').textContent,/Stop/);
   app.state.pc=null; app.state.audio={}; app.controls(); assert.equal(app.get('ask').disabled,true); assert.equal(app.get('role').disabled,true);
@@ -131,6 +172,35 @@ test('hiding the page during microphone permission discards a late grant', async
   app.context.navigator.mediaDevices={getUserMedia:()=>new Promise(resolve=>grant=resolve)}; app.context.window.MediaRecorder={};
   app.get('role').value='viewer'; const pending=app.record(); app.document.hidden=true; app.listeners.visibilitychange(); app.document.hidden=false;
   grant({getTracks:()=>[{stop(){stopped++;}}]}); await pending; assert.equal(stopped,1); assert.equal(app.state.audio,null);
+});
+
+test('voice status announces recording, transcription, and when to review the question', async () => {
+  const app = client();
+  app.state.caps = {voice_input:true};
+  app.controls();
+  let grantMicrophone, transcribe;
+  app.context.navigator.mediaDevices = {getUserMedia:() => new Promise(resolve => grantMicrophone = resolve)};
+  app.context.MediaRecorder = class {
+    static isTypeSupported() { return true; }
+    start() { this.state = 'recording'; }
+  };
+  app.context.window.MediaRecorder = app.context.MediaRecorder;
+  app.context.fetch = () => new Promise(resolve => transcribe = resolve);
+
+  const permission = app.record();
+  assert.match(app.get('voice-hint').textContent, /Waiting for microphone permission/);
+  grantMicrophone({getTracks:() => [{stop(){}}]});
+  await permission;
+  assert.match(app.get('voice-hint').textContent, /Recording/);
+  const recorder = app.state.recorder;
+  recorder.state = 'inactive';
+  const pending = recorder.onstop();
+  assert.match(app.get('voice-hint').textContent, /Transcribing your question/);
+  transcribe(ok({text:'What is on the sign?'}));
+  await pending;
+  assert.match(app.get('voice-hint').textContent, /Transcript ready.*Ask assistant/);
+  assert.equal(app.get('question').value, 'What is on the sign?');
+  assert.equal(app.document.activeElement, app.get('question'));
 });
 
 test('successful connection clears the password field and collapses setup', async () => {

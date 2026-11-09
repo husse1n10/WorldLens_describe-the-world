@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#f5f6fa">
   <title>Describe the World · Live</title>
   <link rel="stylesheet" href="/static/styles.css">
-  <script src="/static/app.js?v=account-signup" defer></script>
+  <script src="/static/app.js?v=accessible-capture" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
@@ -53,7 +53,7 @@
     <div class="page-heading"><div><p class="eyebrow" id="device-label">YOUR CAMERA COMPANION</p><h1 id="live-heading" tabindex="-1">Live assistance</h1><p>Describe a scene, read text, or find an object.</p></div><span class="pill" id="processing-badge">Connect to get started</span></div>
     <div class="workspace">
       <section class="camera-panel panel" aria-labelledby="camera-heading">
-        <div class="panel-heading"><h2 id="camera-heading"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg>Live view</h2><span class="status-label" id="live-status" role="status">Camera off</span></div>
+        <div class="panel-heading"><h2 id="camera-heading"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg>Live view</h2><span class="status-label" id="live-status" role="status" aria-atomic="true">Camera off</span></div>
         <div class="video-wrap">
           <video id="video" autoplay muted playsinline aria-label="Camera view"></video>
           <div class="camera-empty" id="camera-empty"><span class="camera-glyph"><svg aria-hidden="true"><use href="#i-eye"/></svg></span><h3 id="camera-empty-title">Your camera is off</h3><p id="camera-empty-copy">Start when everyone is ready.<br>Permission comes first.</p></div>
@@ -86,7 +86,7 @@
           <p class="source-label" id="question-source">Search recent session memory</p><button id="use-memory" class="text-button" type="button" hidden>Use recent memory instead</button>
           <label for="question">Your question<textarea id="question" rows="3" maxlength="1000" placeholder="What did the sign I just passed say?" dir="auto"></textarea></label>
           <div class="question-actions"><button id="ask" type="button" disabled>Ask assistant <svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button><button id="record" class="secondary" type="button" disabled>Record question</button></div>
-          <p class="small" id="voice-hint">Record up to 15 seconds, then review the transcript.</p>
+          <p class="small" id="voice-hint" role="status" aria-atomic="true">Record up to 15 seconds, then review the transcript.</p>
           <p class="small" id="inference-status" role="status">Model status appears after connecting.</p>
           <div class="answer-wrap"><span class="eyebrow">ASSISTANT</span><div id="answer" role="status" aria-atomic="true" class="answer" dir="auto">A little context starts with a question.</div><p id="evidence" class="small"></p></div>
           <div id="candidate-frames" class="candidate-frames" aria-label="Possible matching frames" hidden></div>
