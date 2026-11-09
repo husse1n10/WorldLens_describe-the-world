@@ -21,9 +21,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -43,8 +45,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -66,8 +70,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
+            var azurePermission by remember { mutableStateOf(false) }
             val camera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
-                if (allowed) model.startCamera() else model.cameraPermissionDenied()
+                if (allowed) model.startCamera(azurePermission) else model.cameraPermissionDenied()
             }
             val mic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
                 if (allowed) model.startRecording() else model.microphonePermissionDenied()
@@ -77,8 +82,9 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme = scheme) {
                 AssistantScreen(
                     model,
-                    requestCamera = {
-                        if (hasPermission(Manifest.permission.CAMERA)) model.startCamera()
+                    requestCamera = { allowAzure ->
+                        azurePermission = allowAzure
+                        if (hasPermission(Manifest.permission.CAMERA)) model.startCamera(allowAzure)
                         else camera.launch(Manifest.permission.CAMERA)
                     },
                     requestMic = {
@@ -105,8 +111,9 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun AssistantScreen(model: AssistantModel, requestCamera: () -> Unit, requestMic: () -> Unit) {
+private fun AssistantScreen(model: AssistantModel, requestCamera: (Boolean) -> Unit, requestMic: () -> Unit) {
     var consentDialog by remember { mutableStateOf(false) }
+    var azureConsent by remember { mutableStateOf(false) }
     var deleteDialog by remember { mutableStateOf(false) }
     val capabilities = model.capabilities
 
@@ -160,7 +167,10 @@ private fun AssistantScreen(model: AssistantModel, requestCamera: () -> Unit, re
                         model.cameraPreview?.let { CameraPreviewPanel(it) }
                     }
                     if (model.canStart) {
-                        Action("Start with permission", { consentDialog = true })
+                        Action("Start with permission", {
+                            azureConsent = false
+                            consentDialog = true
+                        })
                         TextButton(onClick = model::changeConnection) { Text("Change backend connection") }
                     }
                     if (model.hasSession) {
@@ -201,7 +211,10 @@ private fun AssistantScreen(model: AssistantModel, requestCamera: () -> Unit, re
                                 Heading("Read visible text")
                                 Text("Aim at a sign or label and hold the phone steady. Read uses a fresh camera snapshot.")
                                 if (model.cameraState == CameraState.Off) Text("Recall is available for earlier frames.")
-                                Action("Read sign", model::readSign, enabled = model.canRead)
+                                Action("Read sign", { model.readSign() }, enabled = model.canRead)
+                                if (model.azureReadAllowed) {
+                                    Action("Read with Azure", { model.readSign(useAzure = true) }, enabled = model.canRead)
+                                }
                             }
                             AssistantTask.Find -> FindControls(model, requestMic, capabilities)
                             AssistantTask.Recall -> {
@@ -225,6 +238,8 @@ private fun AssistantScreen(model: AssistantModel, requestCamera: () -> Unit, re
                         }
                         model.answer?.let { reply ->
                             Heading("Answer")
+                            if (reply.readProvider == "azure") Text("Read with Azure")
+                            if (reply.readProvider == "local_fallback") Text("Read on laptop · Azure was unavailable or unsure")
                             Text(reply.text, style = MaterialTheme.typography.bodyLarge)
                             reply.capturedAt?.let { Text("Evidence captured at ${displayTime(it)}") }
                             reply.choices.forEach { frame ->
@@ -268,12 +283,28 @@ private fun AssistantScreen(model: AssistantModel, requestCamera: () -> Unit, re
                 ) {
                     Text("This Android build processes questions on your laptop.")
                     Text(capabilities.consentText)
+                    if (capabilities.azureConsentVersion != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
+                                value = azureConsent,
+                                role = Role.Checkbox,
+                                onValueChange = { azureConsent = it },
+                            ),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Checkbox(checked = azureConsent, onCheckedChange = null)
+                            Text("Allow Azure reading for this session")
+                        }
+                        Text("Read with Azure sends one face-covered snapshot to Microsoft. " +
+                            "Azure may keep the image and result for up to 24 hours.")
+                    }
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
                     consentDialog = false
-                    requestCamera()
+                    requestCamera(azureConsent)
                 }) { Text("Everyone agrees") }
             },
             dismissButton = { TextButton(onClick = { consentDialog = false }) { Text("Cancel") } },

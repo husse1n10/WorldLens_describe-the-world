@@ -1,0 +1,173 @@
+import asyncio
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from uuid import uuid4
+
+import httpx
+import pytest
+from conftest import TOKEN
+from fastapi.testclient import TestClient
+
+from app.azure_read import (
+    AZURE_READ_CONSENT_VERSION,
+    RESULT_PATH,
+    AzureReadError,
+    read_frame,
+)
+from app.config import Settings
+from app.main import create_app
+from app.models import Analysis, utcnow
+from app.privacy import RedactedFrame
+
+ENDPOINT = "https://test-worldlens.cognitiveservices.azure.com"
+
+
+@pytest.fixture
+def azure_app(tmp_path):
+    class Redactor:
+        def apply(self, data):
+            return RedactedFrame(b"protected image bytes", 1)
+
+    async def render_reading(lines, language):
+        return f"{language}: " + " / ".join(lines)
+
+    async def local_answer(path, question, language):
+        return "Local reading"
+
+    async def close():
+        pass
+
+    cfg = Settings(
+        _env_file=None, database_url=f"sqlite:///{tmp_path / 'azure_test'}",
+        app_token=TOKEN, media_dir=tmp_path / "media", audit_dir=tmp_path / "logs",
+        ai_mode="local", auto_initialize=True, azure_read_endpoint=ENDPOINT, azure_read_key="test-key",
+    )
+    provider = SimpleNamespace(
+        local=SimpleNamespace(render_reading=render_reading, telemetry=SimpleNamespace()),
+        answer=local_answer, close=close,
+    )
+    app = create_app(cfg, start_worker=False, start_cleanup=False, provider=provider, redactor=Redactor())
+    with TestClient(app, headers={"Authorization": "Bearer " + TOKEN}) as client:
+        yield app, client
+
+
+def session(client, version=AZURE_READ_CONSENT_VERSION, cloud=True):
+    identifier = client.post("/sessions").json()["id"]
+    granted = client.post(
+        f"/sessions/{identifier}/consent",
+        json={"decision": "allow", "version": version, "cloud_allowed": cloud},
+    )
+    assert granted.status_code == 200, granted.text
+    return identifier
+
+
+def capture(app, client, session_id, image_bytes, mode="read"):
+    result = client.post(
+        "/analyses",
+        data={
+            "session_id": session_id, "request_id": str(uuid4()), "sequence": 1,
+            "captured_at": datetime.now(UTC).isoformat(), "scan_mode": mode,
+        },
+        files={"image": ("frame.jpg", image_bytes, "image/jpeg")},
+    )
+    assert result.status_code == 202, result.text
+    identifier = result.json()["id"]
+    with app.state.factory.begin() as db:
+        db.get(Analysis, identifier).status = "completed"
+    return identifier
+
+
+def request_read(client, identifier, session_id):
+    return client.post(f"/analyses/{identifier}/azure-read", json={"session_id": session_id, "language": "fr"})
+
+
+def test_only_fresh_protected_read_snapshot_with_azure_consent(azure_app, image_bytes, monkeypatch):
+    app, client = azure_app
+    calls = []
+
+    async def mock_read(endpoint, key, data):
+        calls.append((endpoint, key, data))
+        return ["مخرج"]
+
+    monkeypatch.setattr("app.main.read_frame", mock_read)
+    legacy = session(client, version="2026-10-v1")
+    allowed = session(client)
+    unauthorized = capture(app, client, legacy, image_bytes)
+    assert request_read(client, unauthorized, legacy).status_code == 403
+    assert request_read(client, unauthorized, allowed).status_code == 404
+    other = session(client)
+    describe = capture(app, client, other, image_bytes, mode="describe")
+    assert request_read(client, describe, other).status_code == 409
+    assert not calls
+
+    identifier = capture(app, client, allowed, image_bytes)
+    response = request_read(client, identifier, allowed)
+    assert response.status_code == 200, response.text
+    assert response.json()["answer"] == "fr: مخرج"
+    assert response.json()["read_provider"] == "azure"
+    assert calls == [(ENDPOINT, "test-key", b"protected image bytes")]
+
+    with app.state.factory.begin() as db:
+        db.get(Analysis, identifier).captured_at = utcnow() - timedelta(minutes=2)
+    assert request_read(client, identifier, allowed).status_code == 409
+    client.post(f"/sessions/{allowed}/stop")
+    assert request_read(client, identifier, allowed).status_code == 409
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("azure_outcome", ["unavailable", "weak"])
+def test_local_fallback_when_azure_cannot_read(azure_app, image_bytes, monkeypatch, azure_outcome):
+    app, client = azure_app
+
+    async def mock_read(*_):
+        if azure_outcome == "unavailable":
+            raise AzureReadError("Azure unavailable")
+        return []
+
+    monkeypatch.setattr("app.main.read_frame", mock_read)
+    allowed = session(client)
+    identifier = capture(app, client, allowed, image_bytes)
+    response = request_read(client, identifier, allowed)
+    assert response.status_code == 200, response.text
+    assert response.json()["answer"] == "Local reading"
+    assert response.json()["read_provider"] == "local_fallback"
+
+
+@pytest.mark.parametrize("safe_location", [True, False])
+def test_document_intelligence_http_contract(monkeypatch, safe_location):
+    operation_path = RESULT_PATH + str(uuid4())
+    requests = []
+
+    def handler(request):
+        requests.append(request.method)
+        assert request.headers["Ocp-Apim-Subscription-Key"] == "test-key"
+        assert request.url.params["api-version"] == "2024-11-30"
+        if request.method == "POST":
+            assert request.content == b"protected image"
+            assert request.headers["Content-Type"] == "application/octet-stream"
+            assert request.url.path.endswith("/prebuilt-read:analyze")
+            origin = ENDPOINT if safe_location else "https://untrusted.example"
+            return httpx.Response(202, headers={"Operation-Location": origin + operation_path})
+        assert request.url.path == operation_path
+        if request.method == "DELETE":
+            return httpx.Response(204)
+        return httpx.Response(200, json={"status": "succeeded", "analyzeResult": {"pages": [{
+            "lines": [
+                {"content": "مخرج", "spans": [{"offset": 0, "length": 4}]},
+                {"content": "15", "spans": [{"offset": 5, "length": 2}]},
+            ],
+            "words": [
+                {"confidence": 0.97, "span": {"offset": 0, "length": 4}},
+                {"confidence": 0.25, "span": {"offset": 5, "length": 2}},
+            ],
+        }]}})
+
+    monkeypatch.setattr("app.azure_read._poll_delay", lambda _: 0)
+    operation = read_frame(ENDPOINT, "test-key", b"protected image", transport=httpx.MockTransport(handler))
+    if safe_location:
+        assert asyncio.run(operation) == ["مخرج"]
+        assert requests == ["POST", "GET", "DELETE"]
+    else:
+        with pytest.raises(AzureReadError):
+            asyncio.run(operation)
+        assert requests == ["POST"]

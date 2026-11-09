@@ -47,6 +47,8 @@ internal class AssistantModel(private val app: Application) : AndroidViewModel(a
         private set
     var cameraPreview by mutableStateOf<LocalCameraPreview?>(null)
         private set
+    var azureReadAllowed by mutableStateOf(false)
+        private set
     var status by mutableStateOf("Enter your laptop’s HTTPS address and app token.")
         private set
     var answer by mutableStateOf<SourcedAnswer?>(null)
@@ -147,7 +149,7 @@ internal class AssistantModel(private val app: Application) : AndroidViewModel(a
             else "Microphone permission is required to record. You can type a question here."
     }
 
-    fun startCamera() {
+    fun startCamera(allowAzure: Boolean) {
         if (!visible || !canStart) return
         if (!hasPermission(Manifest.permission.CAMERA)) {
             cameraPermissionDenied()
@@ -155,6 +157,7 @@ internal class AssistantModel(private val app: Application) : AndroidViewModel(a
         }
         val remote = api ?: return
         val consent = capabilities ?: return
+        val azureVersion = consent.azureConsentVersion?.takeIf { allowAzure }
         val scanLanguage = language
         cameraState = CameraState.Starting
         status = "Requesting a consented camera session…"
@@ -171,7 +174,7 @@ internal class AssistantModel(private val app: Application) : AndroidViewModel(a
                     "The consent terms changed. Reconnect to review the current terms."
                 }
                 val allowed = withTimeoutOrNull(12_000) {
-                    remote.allow(session.id, consent.consentVersion)
+                    remote.allow(session.id, azureVersion ?: consent.consentVersion, azureVersion != null)
                     true
                 }
                 check(allowed == true) { "The backend did not confirm consent in time." }
@@ -184,6 +187,7 @@ internal class AssistantModel(private val app: Application) : AndroidViewModel(a
                         usableSession = true
                         analyzer = SnapshotAnalyzer(remote, session.id, publisher.snapshots)
                         cameraPreview = publisher.preview
+                        azureReadAllowed = azureVersion != null
                         cameraState = CameraState.Live
                         status = "Camera live. Choose Read, Find, or Recall."
                     },
@@ -195,6 +199,7 @@ internal class AssistantModel(private val app: Application) : AndroidViewModel(a
             } finally {
                 cameraState = CameraState.Stopping
                 cameraPreview = null
+                azureReadAllowed = false
                 analyzer = null
                 stopQuestionWork()
                 if (wentLive && failure != null && visible && !deleting) {
@@ -362,11 +367,11 @@ internal class AssistantModel(private val app: Application) : AndroidViewModel(a
         }
     }
 
-    fun readSign() {
+    fun readSign(useAzure: Boolean = false) {
         val remote = api ?: return
         val id = sessionId ?: return
         val source = analyzer ?: return
-        if (!visible || task != AssistantTask.Read || !canRead) return
+        if (!visible || task != AssistantTask.Read || !canRead || (useAzure && !azureReadAllowed)) return
         val requestedLanguage = language
         clearAnswer()
         playNextAnswer = true
@@ -381,9 +386,14 @@ internal class AssistantModel(private val app: Application) : AndroidViewModel(a
                 )
                 return@runWork
             }
-            val prompt = if (requestedLanguage == AnswerLanguage.French) "Lisez le texte visible dans cette image."
-                else "Read the visible text in this frame."
-            ask(remote, id, prompt, requestedLanguage, snapshot.id)
+            if (useAzure) {
+                status = "Azure is reading the selected snapshot…"
+                showAnswer(remote.readWithAzure(id, snapshot.id, requestedLanguage))
+            } else {
+                val prompt = if (requestedLanguage == AnswerLanguage.French) "Lisez le texte visible dans cette image."
+                    else "Read the visible text in this frame."
+                ask(remote, id, prompt, requestedLanguage, snapshot.id)
+            }
         }
     }
 
@@ -484,7 +494,10 @@ internal class AssistantModel(private val app: Application) : AndroidViewModel(a
         choiceId: String? = null,
     ) {
         status = if (choiceId == null) "Looking at recent frames…" else "Checking the selected frame…"
-        val reply = remote.ask(id, text, selectedLanguage, choiceId)
+        showAnswer(remote.ask(id, text, selectedLanguage, choiceId))
+    }
+
+    private fun showAnswer(reply: SourcedAnswer) {
         check(!reply.expired()) { "The answer expired before it arrived. Ask about a newer view." }
         answer = reply
         status = if (reply.choices.isNotEmpty()) "Choose a matching frame." else "Answer ready."

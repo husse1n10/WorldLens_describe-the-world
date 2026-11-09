@@ -14,8 +14,17 @@ android {
         applicationId = "org.worldlens.assistant"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.2.1"
+        versionCode = 4
+        versionName = "0.3.0"
+    }
+
+    buildTypes {
+        debug {
+            if (providers.gradleProperty("worldLensAzurePreview").orNull == "true") {
+                applicationIdSuffix = ".azure"
+                resValue("string", "app_name", "WorldLens Azure")
+            }
+        }
     }
 
     buildFeatures { compose = true }

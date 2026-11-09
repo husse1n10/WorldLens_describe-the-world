@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import hashlib
 import io
 import secrets
 import wave
@@ -19,8 +20,18 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import sessionmaker
 
 from .audit import AuditLog
+from .azure_read import AZURE_READ_CONSENT_VERSION, AzureReadError, read_frame
+from .azure_read import MAX_IMAGE_BYTES as AZURE_MAX_BYTES
 from .config import Settings
-from .consent import CONSENT_TEXT, CONSENT_VERSION, LIFECYCLE_LOCK, check_allowed, require_allowed, revoke
+from .consent import (
+    CONSENT_TEXT,
+    CONSENT_VERSION,
+    LIFECYCLE_LOCK,
+    LOCAL_CONSENT_TEXT,
+    check_allowed,
+    require_allowed,
+    revoke,
+)
 from .deletion import queue_deletion, retry_deletions
 from .media import MAX_AUDIO_BYTES, MAX_IMAGE_BYTES, normalize_audio, normalize_image
 from .memory import needs_selection, retrieve
@@ -40,6 +51,7 @@ from .repository import (
 )
 from .schema_upgrade import initialize_schema
 from .schemas import (
+    AzureReadRequest,
     ConsentRequest,
     Language,
     QuestionRequest,
@@ -76,6 +88,8 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
 
     audit = AuditLog(cfg.audit_dir)
     local_models = getattr(inference, "local", None)
+    azure_enabled = cfg.ai_mode == "local" and bool(cfg.azure_read_endpoint) and local_models is not None
+    consent_text = LOCAL_CONSENT_TEXT if cfg.ai_mode == "local" else CONSENT_TEXT
     if local_models:
         local_models.telemetry.observer = audit.event
 
@@ -202,8 +216,9 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             "webrtc": True,
             "consent_required": True,
             "cloud_processing": cfg.ai_mode in ("hf_space", "remote"),
-            "consent_text": CONSENT_TEXT,
+            "consent_text": consent_text,
             "consent_version": CONSENT_VERSION,
+            "azure_read_consent_version": AZURE_READ_CONSENT_VERSION if azure_enabled else None,
             "retention_minutes": cfg.capture_retention_minutes,
             "privacy_ready": (cfg.model_cache / "face_detection_yunet.onnx").is_file(),
             "arabic_text_enabled": bool(local_models and cfg.arabic_text_enabled),
@@ -225,7 +240,7 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
         return {
             "id": row.id,
             "consent": row.consent,
-            "consent_text": CONSENT_TEXT,
+            "consent_text": consent_text,
             "consent_version": CONSENT_VERSION,
         }
 
@@ -274,6 +289,8 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
     async def consent(identifier: UUID, body: ConsentRequest):
         if body.decision == "deny":
             return await erase_session(identifier)
+        if body.version == AZURE_READ_CONSENT_VERSION and not (azure_enabled and body.cloud_allowed):
+            raise HTTPException(422, "Azure Read consent requires the configured Azure reading option.")
 
         def grant():
             with LIFECYCLE_LOCK, factory.begin() as db:
@@ -420,6 +437,56 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             audit.event("media_delete_pending", analysis_id=str(identifier), outcome="retry_on_cleanup")
         return Response(status_code=204)
 
+    async def answer_source(path, identifier, question, language):
+        if hasattr(inference, "answer_from_source"):
+            return await inference.answer_from_source(
+                path, question, language, partial(question_source, factory, cfg, identifier, include_ocr=True),
+            )
+        return await inference.answer(path, question, language)
+
+    def azure_snapshot(identifier, session_id):
+        with LIFECYCLE_LOCK, factory() as db:
+            row = db.get(Analysis, str(identifier))
+            if row is None or row.session_id != str(session_id):
+                raise HTTPException(404, "Snapshot not found in this session.")
+            require_allowed(db, session_id, capture=True, azure_read=True)
+            if (row.request_options or {}).get("mode") != "read" or (utcnow() - row.captured_at).total_seconds() > 90:
+                raise HTTPException(409, "Take a fresh Read snapshot before using Azure.")
+            path, mode, captured_at = question_source(factory, cfg, identifier)
+            try:
+                with path.open("rb") as handle:
+                    image = handle.read(AZURE_MAX_BYTES + 1)
+            except OSError as exc:
+                raise HTTPException(404, "The protected snapshot is unavailable.") from exc
+            if len(image) > AZURE_MAX_BYTES:
+                raise HTTPException(413, "The protected snapshot exceeds the Azure Read size limit.")
+            if hashlib.sha256(image).hexdigest() != row.image_sha256:
+                raise HTTPException(409, "The protected snapshot changed. Take a new snapshot.")
+            return image, path, mode, captured_at
+
+    @app.post("/analyses/{identifier}/azure-read", dependencies=auth)
+    async def azure_read(identifier: UUID, body: AzureReadRequest):
+        if not azure_enabled:
+            raise HTTPException(503, "Azure Read is not configured on this laptop.")
+        if interactive_lock.locked():
+            raise HTTPException(429, "Another voice or question request is running.")
+        async with interactive_lock, inference.interactive() if hasattr(inference, "interactive") else contextlib.nullcontext():
+            image, path, mode, captured_at = await asyncio.to_thread(azure_snapshot, identifier, body.session_id)
+            question = "Read the visible text in this frame." if body.language == "en" else "Lisez le texte visible dans cette image."
+            try:
+                lines = await read_frame(cfg.azure_read_endpoint, cfg.azure_read_key.get_secret_value(), image)
+                if not lines:
+                    raise AzureReadError("Azure found no confident text.")
+                answer = await local_models.render_reading(lines, body.language)
+                provider_name = "azure"
+            except (AzureReadError, ProviderError):
+                answer = await answer_source(path, identifier, question, body.language)
+                provider_name = "local_fallback"
+            response = await asyncio.to_thread(
+                save_answer, factory, identifier, question, answer, mode, captured_at, body.language,
+            )
+            return response | {"read_provider": provider_name}
+
     @app.post("/questions", dependencies=auth)
     async def ask(body: QuestionRequest):
         if not body.question.strip():
@@ -456,13 +523,7 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
                     return response
                 identifier = candidates[0]["id"]
             path, mode, captured_at = await asyncio.to_thread(question_source, factory, cfg, identifier)
-            if hasattr(inference, "answer_from_source"):
-                answer = await inference.answer_from_source(
-                    path, body.question.strip(), body.language,
-                    partial(question_source, factory, cfg, identifier, include_ocr=True),
-                )
-            else:
-                answer = await inference.answer(path, body.question.strip(), body.language)
+            answer = await answer_source(path, identifier, body.question.strip(), body.language)
             return await asyncio.to_thread(
                 save_answer,
                 factory,

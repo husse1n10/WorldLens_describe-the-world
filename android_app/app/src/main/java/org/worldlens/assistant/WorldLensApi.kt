@@ -33,6 +33,7 @@ internal data class Capabilities(
     val consentVersion: String,
     val voiceInput: Boolean,
     val objectsReady: Boolean,
+    val azureConsentVersion: String?,
 )
 
 internal data class Session(val id: String, val consentVersion: String)
@@ -56,6 +57,7 @@ internal data class SourcedAnswer(
     val capturedAt: Instant?,
     val expiresAt: Instant,
     val choices: List<EvidenceChoice>,
+    val readProvider: String? = null,
 ) {
     fun expired(now: Instant = Instant.now()) = !expiresAt.isAfter(now)
 }
@@ -76,6 +78,8 @@ internal class WorldLensApi private constructor(private val origin: HttpUrl, pri
             consentVersion = data.getString("consent_version"),
             voiceInput = data.optBoolean("voice_input"),
             objectsReady = data.optBoolean("object_detection_enabled") && data.optBoolean("object_model_available"),
+            azureConsentVersion = data.optString("azure_read_consent_version")
+                .takeIf { !data.isNull("azure_read_consent_version") && it.isNotBlank() },
         )
     }
 
@@ -84,13 +88,13 @@ internal class WorldLensApi private constructor(private val origin: HttpUrl, pri
         return Session(UUID.fromString(data.getString("id")).toString(), data.getString("consent_version"))
     }
 
-    suspend fun allow(sessionId: String, version: String) {
+    suspend fun allow(sessionId: String, version: String, azureAllowed: Boolean) {
         val result = post(
             "sessions/$sessionId/consent",
-            JSONObject().put("decision", "allow").put("cloud_allowed", false).put("version", version),
+            JSONObject().put("decision", "allow").put("cloud_allowed", azureAllowed).put("version", version),
         )
-        check(result.getString("consent") == "allowed" && !result.getBoolean("cloud_allowed")) {
-            "The server did not confirm local capture consent."
+        check(result.getString("consent") == "allowed" && result.getBoolean("cloud_allowed") == azureAllowed) {
+            "The server did not confirm the selected capture consent."
         }
     }
 
@@ -160,7 +164,17 @@ internal class WorldLensApi private constructor(private val origin: HttpUrl, pri
         } else {
             input.put("analysis_id", choiceId)
         }
-        val data = post("questions", input)
+        return parseAnswer(post("questions", input), sessionId, language, choiceId)
+    }
+
+    suspend fun readWithAzure(sessionId: String, snapshotId: String, language: AnswerLanguage): SourcedAnswer {
+        val input = JSONObject().put("session_id", sessionId).put("language", language.code)
+        return parseAnswer(post("analyses/$snapshotId/azure-read", input), sessionId, language, snapshotId)
+    }
+
+    private fun parseAnswer(
+        data: JSONObject, sessionId: String, language: AnswerLanguage, choiceId: String?,
+    ): SourcedAnswer {
         check(data.getString("session_id") == sessionId && data.getString("language") == language.code) {
             "The server returned an answer for a different session or language."
         }
@@ -175,6 +189,7 @@ internal class WorldLensApi private constructor(private val origin: HttpUrl, pri
             language = language,
             capturedAt = if (data.isNull("captured_at")) null else timestamp(data.getString("captured_at")),
             expiresAt = timestamp(data.getString("expires_at")),
+            readProvider = data.optString("read_provider").takeIf { it in setOf("azure", "local_fallback") },
             choices = if (choices == null) emptyList() else List(choices.length()) { index ->
                 val item = choices.getJSONObject(index)
                 EvidenceChoice(

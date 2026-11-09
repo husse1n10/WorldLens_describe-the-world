@@ -5,21 +5,24 @@ import threading
 from fastapi import HTTPException
 from sqlalchemy import delete, select
 
+from .azure_read import AZURE_READ_CONSENT_VERSION
 from .deletion import queue_deletion, retry_deletions
 from .models import Analysis, CaptureSession, Question, utcnow
 
 LIFECYCLE_LOCK = threading.RLock()
 CONSENT_VERSION = "2026-10-v1"
-CONSENT_TEXT = (
+LOCAL_CONSENT_TEXT = (
     "The phone sends video to this laptop. Detected faces are covered before AI, dashboard "
     "display and saving useful frames. Face detection can miss people. No full video is saved. "
-    "Short microphone questions are processed only when you request them and are not retained as audio. Confirm everyone present agrees. Anyone may refuse: stop and delete the session. "
-    "Optional cloud AI sends selected covered images to Hugging Face; local deletion cannot "
+    "Short microphone questions are processed only when you request them and are not retained as audio. Confirm everyone present agrees. Anyone may refuse: stop and delete the session."
+)
+CONSENT_TEXT = (
+    LOCAL_CONSENT_TEXT + " Optional cloud AI sends selected covered images to Hugging Face; local deletion cannot "
     "guarantee deletion by a cloud provider."
 )
 
 
-def require_allowed(db, identifier, *, capture=False, cloud=False):
+def require_allowed(db, identifier, *, capture=False, cloud=False, azure_read=False):
     session = db.get(CaptureSession, str(identifier))
     if session is None:
         raise HTTPException(404, "Session not found.")
@@ -27,7 +30,8 @@ def require_allowed(db, identifier, *, capture=False, cloud=False):
         raise HTTPException(403, "Permission is not granted or has been revoked.")
     if capture and session.stopped_at is not None:
         raise HTTPException(409, "Session stopped. Start a new consented session.")
-    if cloud and not session.cloud_allowed:
+    azure_consent = session.consent_version == AZURE_READ_CONSENT_VERSION
+    if (cloud or azure_read) and (not session.cloud_allowed or azure_consent != azure_read):
         raise HTTPException(403, "This session has no permission for cloud processing.")
     return session
 

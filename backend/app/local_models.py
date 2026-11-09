@@ -269,6 +269,9 @@ class LocalModels:
         return self._latin_ocr(image)
 
     def _text_readings(self, evidence, language, cached=None):
+        return self._render_text_readings((region.text for region in evidence), language, cached)
+
+    def _render_text_readings(self, texts, language, cached=None):
         lines, translations, saved = [], [], {}
         for item in (cached or [])[:30]:
             try:
@@ -277,28 +280,32 @@ class LocalModels:
                     saved[entry.source_text] = entry.english
             except (ValidationError, TypeError, ValueError):
                 continue
-        for region in evidence:
-            if not has_arabic(region.text):
-                lines.append(region.text)
+        for text in texts:
+            if not has_arabic(text):
+                lines.append(text)
                 continue
             # Measured stable dropped zeros: agreement cannot validate these numbers.
-            if any(c.isdecimal() for c in region.text):
+            if any(c.isdecimal() for c in text):
                 lines.append('Arabic text detected, but its numbers are not reliable enough to read.' if language == 'en'
                              else 'Texte arabe détecté, mais ses nombres ne sont pas assez fiables pour être lus.')
                 continue
-            english = saved.get(region.text) or self.translate(region.text, 'ar', 'en').strip()
+            english = saved.get(text) or self.translate(text, 'ar', 'en').strip()
             translated = self.translate(english, 'en', language).strip() if language != 'en' else english
             if (len(english) > 500 or len(translated) > 400
-                    or not translation_is_usable(region.text, english)
-                    or not translation_is_usable(region.text, translated, language)):
+                    or not translation_is_usable(text, english)
+                    or not translation_is_usable(text, translated, language)):
                 lines.append('Arabic text detected, but I could not translate it reliably.' if language == 'en'
                              else 'Texte arabe détecté, mais je ne peux pas le traduire de façon fiable.')
                 continue
-            translations.append(TextTranslation(source_text=region.text, english=english, text=translated,
+            translations.append(TextTranslation(source_text=text, english=english, text=translated,
                                                  language=language, model_revision=TRANSLATION_REVISION))
             prefix = 'Translation from Arabic (may contain errors): ' if language == 'en' else 'Traduction de l’arabe (peut contenir des erreurs) : '
             lines.append(prefix + translated)
         return lines, translations
+
+    async def render_reading(self, texts, language):
+        lines, _ = await self.run(self._render_text_readings, texts, language, priority=0)
+        return MESSAGES[language]["ocr"] + " “" + " / ".join(lines)[:900] + "”"
 
     def _latin_ocr(self, image):
         import onnxruntime
