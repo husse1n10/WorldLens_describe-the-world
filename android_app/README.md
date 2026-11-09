@@ -1,6 +1,6 @@
 # WorldLens Android
 
-WorldLens Android 0.2.0 adds dedicated **Read**, **Find**, and **Recall** controls. The Kotlin app uses the v0.8.2 backend in local AI mode, publishes rear camera video to the protected laptop dashboard, and speaks in English or French using an installed offline voice.
+WorldLens Android 0.2.1 adds a live phone preview to **Read**, **Find**, and **Recall**. The Kotlin app uses the v0.8.2 backend in local AI mode, publishes rear camera video to the protected laptop dashboard, and speaks in English or French using an installed offline voice.
 
 ## Build and install
 
@@ -17,7 +17,7 @@ The APK is at `app\build\outputs\apk\debug\app-debug.apk`. Android Studio can in
 1. Keep the phone and Windows laptop on the same Wi-Fi network. Start the existing backend with `.\.venv\Scripts\python scripts/run.py --lan`.
 2. Use the same demo CA the Android browser already trusts. The debug build accepts Android's user-installed CAs and verifies the hostname or IP in the certificate. Release builds use the system trust store.
 3. Open WorldLens and enter the backend origin, for example `https://192.168.1.20:8000`, and the existing app token. Enter both values in the app. The token stays in memory.
-4. Choose **Start with permission** and confirm consent before granting Android camera access. Open `/dashboard` on the laptop, refresh sessions and open the phone's session.
+4. Choose **Start with permission** and confirm consent before granting Android camera access. The live preview displays the rear camera on the phone. Tap **Hide camera preview** to collapse it. Open `/dashboard` on the laptop, refresh sessions and open the phone's session to see the protected feed.
 5. Choose English or French and select a task.
 
 ## Read, Find, and Recall

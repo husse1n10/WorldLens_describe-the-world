@@ -156,6 +156,9 @@ private fun AssistantScreen(model: AssistantModel, requestCamera: () -> Unit, re
                 } else {
                     Heading("Camera")
                     Text(model.cameraState.label)
+                    if (model.cameraState == CameraState.Live) {
+                        model.cameraPreview?.let { CameraPreviewPanel(it) }
+                    }
                     if (model.canStart) {
                         Action("Start with permission", { consentDialog = true })
                         TextButton(onClick = model::changeConnection) { Text("Change backend connection") }

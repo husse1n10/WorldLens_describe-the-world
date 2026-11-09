@@ -45,6 +45,8 @@ internal class AssistantModel(private val app: Application) : AndroidViewModel(a
         private set
     var cameraState by mutableStateOf(CameraState.Off)
         private set
+    var cameraPreview by mutableStateOf<LocalCameraPreview?>(null)
+        private set
     var status by mutableStateOf("Enter your laptop’s HTTPS address and app token.")
         private set
     var answer by mutableStateOf<SourcedAnswer?>(null)
@@ -181,6 +183,7 @@ internal class AssistantModel(private val app: Application) : AndroidViewModel(a
                         wentLive = true
                         usableSession = true
                         analyzer = SnapshotAnalyzer(remote, session.id, publisher.snapshots)
+                        cameraPreview = publisher.preview
                         cameraState = CameraState.Live
                         status = "Camera live. Choose Read, Find, or Recall."
                     },
@@ -191,6 +194,7 @@ internal class AssistantModel(private val app: Application) : AndroidViewModel(a
                 failure = message(error, "The camera session failed.")
             } finally {
                 cameraState = CameraState.Stopping
+                cameraPreview = null
                 analyzer = null
                 stopQuestionWork()
                 if (wentLive && failure != null && visible && !deleting) {

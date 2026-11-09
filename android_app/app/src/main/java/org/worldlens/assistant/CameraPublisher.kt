@@ -32,6 +32,8 @@ import org.webrtc.VideoTrack
 
 internal class CameraPublisher(private val context: Context) {
     val snapshots = CameraSnapshots()
+    var preview: LocalCameraPreview? = null
+        private set
     private var egl: EglBase? = null
     private var factory: PeerConnectionFactory? = null
     private var texture: SurfaceTextureHelper? = null
@@ -82,6 +84,7 @@ internal class CameraPublisher(private val context: Context) {
                 }
             }
         } finally {
+            withContext(NonCancellable + Dispatchers.Main.immediate) { preview?.close() }
             withContext(NonCancellable + Dispatchers.IO) { release() }
         }
     }
@@ -130,6 +133,7 @@ internal class CameraPublisher(private val context: Context) {
             }
         })
         val videoTrack = peerFactory.createVideoTrack("worldlens-camera", videoSource).also { track = it }
+        preview = LocalCameraPreview(videoTrack, contextEgl)
 
         val configuration = PeerConnection.RTCConfiguration(emptyList()).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
