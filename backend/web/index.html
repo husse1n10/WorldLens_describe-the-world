@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#f5f6fa">
   <title>Describe the World · Live</title>
   <link rel="stylesheet" href="/static/styles.css">
-  <script src="/static/app.js?v=accessible-capture" defer></script>
+  <script src="/static/app.js?v=read-sign" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
@@ -64,6 +64,16 @@
           <div class="capture-options"><label for="mode">What would you like to do?<select id="mode"><option value="describe">Describe the scene</option><option value="read">Read text</option><option value="find">Find an object</option></select></label><label for="language">Answer language<select id="language"><option value="en">English</option><option value="fr">Français</option></select></label><label id="target-label" for="target" hidden>Object to find<input id="target" maxlength="80" placeholder="For example, a red cup" dir="auto"></label></div>
           <p class="small" id="options-hint">Choose your mode and language before starting.</p>
           <button id="start" class="start-button" type="button" disabled>Start with permission</button>
+          <section id="sign-reader" class="image-test" aria-labelledby="sign-reader-heading" hidden>
+            <h3 id="sign-reader-heading">Read a sign with Azure</h3>
+            <p class="small">Point the rear camera at a sign and hold steady. Read sign takes one photo. The answer language sets the voice, and the sign is read as written.</p>
+            <button id="open-sign-camera" class="secondary" type="button" disabled>Open sign camera</button>
+            <button id="read-sign" type="button" hidden aria-disabled="true">Read sign</button>
+            <p id="sign-status" class="small" role="status" aria-atomic="true">Open the sign camera to get started.</p>
+            <div id="sign-result" class="image-result" dir="auto" hidden></div>
+            <button id="repeat-sign" class="secondary" type="button" hidden>Repeat sign text</button>
+            <button id="stop-sign-camera" class="secondary" type="button" hidden>Stop sign camera</button>
+          </section>
           <section id="image-test" class="image-test" aria-labelledby="image-test-heading">
             <h3 id="image-test-heading">Test a saved image</h3>
             <p class="small">Use the mode and language above. Your camera stays off.</p>

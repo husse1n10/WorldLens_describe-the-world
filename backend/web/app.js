@@ -7,6 +7,7 @@ const state = {token: "", authMode: "legacy", signupEnabled: false, registering:
   view: "live", deleting: false, deletePending: false, recordRequest: false, voiceFeedback: "",
   answerId: null, answerLanguage: "en", answerExpires: null, playback: 0, timer: null,
   clock: null, speechExpires: null, candidates: [], selectedFrame: null, statusPolling: false,
+  signCamera: false, signRead: null, signResult: null,
   imageSession: false, imageAzure: null, imageAdminShare: false, imageSequence: 0, imageJob: null, imageResult: null};
 let requests = new AbortController();
 // Server time handles phone/laptop clock differences. Elapsed monotonic time
@@ -56,13 +57,17 @@ function expireMemory() {
   if (state.imageJob && expired(state.imageJob.expires_at)) {
     state.imageJob = null; clearImageResult("This image expired before its result was available. Choose an image to test again.");
   }
+  if (state.signResult && expired(state.signResult.expires_at)) {
+    clearSignResult(); signStatus("Sign text expired. Select Read sign to capture it again.");
+  }
   controls();
 }
 function error(message = "") { $("error").textContent = message; $("error").hidden = !message; }
 function controls() {
   const recording = state.recorder?.state === "recording";
-  const locked = !!state.pc || state.busy || !!state.audio || state.recordRequest;
+  const locked = !!state.pc || !!state.media || state.busy || !!state.audio || state.recordRequest;
   const viewer = $("role").value === "viewer";
+  const signOpen = state.signCamera && !!state.media;
   $("start").disabled = !state.caps || locked || !!state.imageJob || state.deletePending || (!viewer && !state.caps.privacy_ready);
   $("image-file").disabled = !state.caps || !state.caps.privacy_ready || locked || !!state.imageJob || state.deletePending || viewer;
   $("analyse-image").disabled = $("image-file").disabled || !$("image-file").files?.length;
@@ -72,10 +77,17 @@ function controls() {
   $("azure-describe-image").disabled = $("azure-describe-image").hidden || $("analyse-image").disabled;
   $("ask-image").disabled = !state.allowed || !state.imageResult || locked;
   $("image-test").hidden = viewer;
+  $("sign-reader").hidden = viewer || !state.caps?.azure_sign_consent_version;
+  $("open-sign-camera").hidden = signOpen;
+  $("open-sign-camera").disabled = $("sign-reader").hidden || $("start").disabled;
+  $("read-sign").hidden = $("stop-sign-camera").hidden = !signOpen;
+  $("read-sign").setAttribute("aria-disabled", String(!signOpen || !!state.signRead));
+  $("repeat-sign").hidden = !state.signResult;
+  $("stop").hidden = state.signCamera;
   $("stop").disabled = !state.pc && !state.media && !state.audio && !state.recordRequest;
   $("revoke").disabled = !state.session || !state.canManage || state.deleting;
-  $("ask").disabled = !state.allowed || !state.canManage || state.busy || !!state.audio || state.recordRequest;
-  $("record").disabled = !state.allowed || !state.canManage || !state.caps?.voice_input || state.busy || state.recordRequest;
+  $("ask").disabled = !state.allowed || state.signCamera || !state.canManage || state.busy || !!state.audio || state.recordRequest;
+  $("record").disabled = !state.allowed || state.signCamera || !state.canManage || !state.caps?.voice_input || state.busy || state.recordRequest;
   $("speak").disabled = !state.answerId || !state.allowed || state.busy;
   $("connect").disabled = locked || state.deleting || !!state.account;
   $("token").disabled = locked || state.deleting || state.authMode === "accounts";
@@ -91,8 +103,9 @@ function controls() {
   $("refresh-sessions").disabled = locked || !state.caps;
   for (const name of ["role", "language", "mode", "target"]) $(name).disabled = locked || state.deletePending;
   $("session-bar").hidden = !state.session;
-  $("session-label").textContent = state.deletePending ? "Deletion needs attention" : state.imageSession ? "Saved-image session" : state.pc ? "Session open" : "Stream stopped";
-  $("session-detail").textContent = state.deletePending ? "Keep this tab open and retry Stop & delete session." : "Stop the stream to pause. Stop & delete if anyone says no.";
+  $("session-label").textContent = state.deletePending ? "Deletion needs attention" : state.imageSession ? "Saved-image session" : signOpen ? "Sign camera open" : state.pc ? "Session open" : "Camera stopped";
+  $("session-detail").textContent = state.deletePending ? "Keep this tab open and retry Stop & delete session."
+    : state.signCamera ? "Stop & delete if anyone says no." : "Stop the stream to pause. Stop & delete if anyone says no.";
   $("options-hint").textContent = locked ? "Stop the stream or finish your question before changing these options." : viewer ? "The phone controls capture mode. Choose the language for your questions." : "Choose your mode and language before starting.";
   const voiceHint = recording ? "Recording… Select Stop recording when you are done (15 seconds maximum)."
     : state.recordRequest ? "Waiting for microphone permission…"
@@ -151,8 +164,8 @@ function selectFrame(frame) {
   if (frame) { showView("live"); $("question").focus(); }
 }
 async function api(path, options = {}) {
-  const {body, blob, ...rest} = options;
-  const response = await fetch(path, {...rest, cache: "no-store", signal: requests.signal,
+  const {body, blob, signal = requests.signal, ...rest} = options;
+  const response = await fetch(path, {...rest, cache: "no-store", signal,
     headers: {Authorization: `Bearer ${state.token}`, ...(body && !(body instanceof FormData) ? {"Content-Type": "application/json"} : {})},
     body: body instanceof FormData ? body : body ? JSON.stringify(body) : undefined});
   syncClock(response.headers?.get("X-Server-Time"));
@@ -186,6 +199,8 @@ function clearMemory() {
   $("question").value = ""; $("question-source").textContent = "Search recent session memory";
   $("use-memory").hidden = true;
   resetImageTest();
+  state.signCamera = false;
+  clearSignResult(); signStatus("Open the sign camera to get started.");
 }
 function clearImageResult(message = "Choose an image, then select Analyze image.") {
   state.imageResult = null; $("image-result").textContent = ""; $("image-result").hidden = true;
@@ -194,6 +209,78 @@ function clearImageResult(message = "Choose an image, then select Analyze image.
 function resetImageTest() {
   $("image-file").value = ""; state.imageJob = null; state.imageSession = false; state.imageSequence = 0;
   clearImageResult(state.caps ? undefined : "Connect to your laptop, then choose an image.");
+}
+function signStatus(message) {
+  if ($("sign-status").textContent !== message) $("sign-status").textContent = message;
+}
+function clearSignResult() {
+  state.signResult = null;
+  $("sign-result").textContent = ""; $("sign-result").hidden = true;
+}
+function repeatSign() {
+  expireMemory();
+  const result = state.signResult;
+  if (result) say(result.text, result.language, result.expires_at);
+}
+async function readSign() {
+  if (!state.signCamera || !state.media || !state.allowed || state.signRead || document.hidden) return;
+  const video = $("video");
+  if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
+    signStatus("Camera is warming up. Hold steady and select Read sign again.");
+    return;
+  }
+  const request = new AbortController();
+  const session = state.session, language = $("language").value;
+  state.signRead = request; clearSignResult(); controls();
+  window.speechSynthesis?.cancel();
+  signStatus("Taking one photo. Hold the camera steady.");
+  const timer = setTimeout(() => request.abort(), 25000);
+  try {
+    const canvas = document.createElement("canvas");
+    const scale = Math.min(1, 1280 / Math.max(video.videoWidth, video.videoHeight));
+    canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+    canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+    canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+    const image = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", 0.92));
+    if (state.signRead !== request || document.hidden) return;
+    if (!image) {
+      signStatus("Could not take a photo. Hold steady and select Read sign again.");
+      return;
+    }
+    const body = new FormData();
+    body.append("image", image, image.type === "image/png" ? "sign.png" : "sign.jpg");
+    signStatus("Azure is reading the sign…");
+    const result = await api(`/sessions/${session}/read-sign`, {method: "POST", body, signal: request.signal});
+    if (state.signRead !== request || document.hidden) return;
+    if (!result.text) {
+      signStatus("No clear text detected. Move closer, hold the phone steady, and select Read sign again.");
+      return;
+    }
+    if (expired(result.expires_at)) {
+      signStatus("This reading expired. Select Read sign to take another photo.");
+      return;
+    }
+    state.signResult = {...result, language};
+    $("sign-result").textContent = result.text;
+    $("sign-result").lang = language;
+    $("sign-result").hidden = false;
+    signStatus("Sign text ready. Swipe to read it or select Repeat sign text.");
+    if ($("auto-speak").checked) say(result.text, language, result.expires_at);
+  } catch (e) {
+    if (state.signRead !== request || document.hidden) return;
+    if (e.status === 401 && state.account) { clearAccount("Your sign-in expired. Sign in again."); return; }
+    if ([403, 404, 409].includes(e.status)) {
+      void stopStream();
+      signStatus("This sign session ended. Open the sign camera again to retry.");
+    } else if (request.signal.aborted || e.name === "TypeError") {
+      signStatus("Could not get the reading. Check your internet connection, then select Read sign again.");
+    } else {
+      signStatus("The photo could not be read. Wait a moment, then select Read sign again.");
+    }
+  } finally {
+    clearTimeout(timer);
+    if (state.signRead === request) { state.signRead = null; controls(); }
+  }
 }
 function clearAnswer(message = "A little context starts with a question.") {
   state.answer = ""; state.answerId = null; state.answerExpires = null;
@@ -365,6 +452,10 @@ function stopMedia() {
   state.voiceFeedback = "";
   state.audio?.getTracks().forEach(t => t.stop()); state.audio = null;
   state.media?.getTracks().forEach(t => t.stop()); state.media = null;
+  state.signRead?.abort(); state.signRead = null;
+  if (state.signCamera) {
+    clearSignResult(); signStatus("Sign camera stopped. Open it again when ready.");
+  }
   const pc = state.pc; state.pc = null; if (pc) pc.close();
   $("video").srcObject = null;
   if ($("live-status").textContent !== "Camera off") $("live-status").textContent = "Camera off";
@@ -372,12 +463,13 @@ function stopMedia() {
   window.speechSynthesis?.cancel(); controls();
 }
 async function stopStream() {
-  state.generation++; state.imageSession = false; stopMedia();
+  const generation = ++state.generation;
+  state.imageSession = false; stopMedia();
   if (state.session && $("role").value === "publisher") {
     try { await api(`/sessions/${state.session}/stop`, {method: "POST"}); }
-    catch (e) { error(e.message); }
+    catch (e) { if (generation === state.generation && !state.signCamera) error(e.message); }
   }
-  $("stream-detail").textContent = "Stream stopped. Consented memory remains until it expires or you delete it.";
+  if (generation === state.generation) $("stream-detail").textContent = state.signCamera ? "" : "Stream stopped. Consented memory remains until it expires or you delete it.";
 }
 async function revoke() {
   const session = state.session;
@@ -397,24 +489,27 @@ async function revoke() {
   state.deleting = false; controls();
 }
 function permission(kind = "camera") {
-  const image = kind !== "camera";
+  const signCamera = kind === "sign-camera";
+  const image = !signCamera && kind !== "camera";
   const azureRead = kind === "azure-read";
   const azureDescribe = kind === "azure-describe";
   const azure = azureRead || azureDescribe;
-  const requiresCloud = azure || state.caps.cloud_processing;
+  const requiresCloud = signCamera || azure || state.caps.cloud_processing;
   $("everyone").checked = false; $("cloud").checked = false; $("admin-share").checked = false;
-  $("admin-share-label").hidden = !state.account;
+  $("admin-share-label").hidden = !state.account || signCamera;
   $("admin-share-copy").textContent = image
     ? "Everyone pictured agrees that WorldLens administrators may view this session’s protected images and answers."
     : "Everyone agrees that WorldLens administrators may view this session’s protected video and memory.";
   $("permission-error").hidden = true;
   $("cloud-label").hidden = !requiresCloud;
-  $("cloud-copy").textContent = azure ? `I agree to sending this one face-covered image to Microsoft Azure for ${azureRead ? "reading" : "scene description"}.` : "They also agree to sending selected covered images to the configured cloud AI provider.";
-  $("permission-copy").textContent = image ? "Analyze a saved image without using your camera. Only use an image you have permission to upload, and confirm anyone pictured agrees. Detected faces are covered before AI, sharing and temporary storage; detection can miss people. Images and answers expire with session memory. Stop & delete session removes them." + (azureRead ? " WorldLens sends one protected image to Microsoft Azure, which may retain the image and result for up to 24 hours."
+  $("cloud-copy").textContent = signCamera ? "I agree to sending one face-covered photo to Microsoft Azure each time I select Read sign."
+    : azure ? `I agree to sending this one face-covered image to Microsoft Azure for ${azureRead ? "reading" : "scene description"}.` : "They also agree to sending selected covered images to the configured cloud AI provider.";
+  $("permission-copy").textContent = signCamera ? "The camera preview stays on this device. Each time you select Read sign, WorldLens covers detected faces and sends one photo to Microsoft Azure. Face detection can miss people. Azure may keep the image and result for up to 24 hours."
+    : image ? "Analyze a saved image without using your camera. Only use an image you have permission to upload, and confirm anyone pictured agrees. Detected faces are covered before AI, sharing and temporary storage; detection can miss people. Images and answers expire with session memory. Stop & delete session removes them." + (azureRead ? " WorldLens sends one protected image to Microsoft Azure, which may retain the image and result for up to 24 hours."
     : azureDescribe ? " WorldLens sends one protected image to Azure Vision for a caption and object detection. Local deletion cannot guarantee deletion by the cloud provider."
     : state.caps.cloud_processing ? " This server uses cloud AI: selected covered images will be sent to the configured cloud provider. Local deletion cannot guarantee deletion by that provider." : " Processing runs on your laptop.") : state.caps.consent_text;
   $("everyone-copy").textContent = image ? "I have permission to use this image, and anyone pictured has agreed." : "Everyone present has explicitly agreed to this session.";
-  $("allow").textContent = azureRead ? "Agree — read with Azure" : azureDescribe ? "Agree — describe with Azure" : image ? "Agree — analyze image" : "They agree — start";
+  $("allow").textContent = signCamera ? "Agree — open sign camera" : azureRead ? "Agree — read with Azure" : azureDescribe ? "Agree — describe with Azure" : image ? "Agree — analyze image" : "They agree — start";
   const dialog = $("permission-dialog"); dialog.showModal();
   return new Promise(resolve => {
     const finish = value => { state.playback++; window.speechSynthesis?.cancel(); dialog.close(); dialog.oncancel = null; resolve(value); };
@@ -562,28 +657,41 @@ async function refreshSessions() {
   if (!data.items.length) { const empty = element("option", "No sessions yet — start on your phone"); empty.value = ""; $("sessions").append(empty); }
   if ([...$("sessions").options].some(o => o.value === previous)) $("sessions").value = previous;
 }
-async function start() {
-  if ($("start").disabled) return;
+async function start(signCamera = false) {
+  if ($(signCamera ? "open-sign-camera" : "start").disabled) return;
   state.busy = true; error(); controls(); const generation = ++state.generation;
   const publisher = $("role").value === "publisher";
   try {
+    if (signCamera) {
+      const agreed = await permission("sign-camera");
+      if (generation !== state.generation || document.hidden) return;
+      if (!agreed) { signStatus("Sign camera cancelled. Open it when ready."); return; }
+    }
     clearMemory(); state.allowed = false;
     if (publisher) {
       if (!navigator.mediaDevices?.getUserMedia) throw new Error("Camera access needs HTTPS with a trusted certificate (or localhost on the laptop). See SETUP_WINDOWS.md.");
-      if ($("mode").value === "find" && !$("target").value.trim()) throw new Error("Enter the object to find.");
-      const session = await api("/sessions", {method: "POST"}); state.session = session.id;
-      if (generation !== state.generation || document.hidden) { await revoke(); return; }
+      if (!signCamera && $("mode").value === "find" && !$("target").value.trim()) throw new Error("Enter the object to find.");
+      const session = await api("/sessions", {method: "POST"});
+      if (generation !== state.generation) return;
+      state.session = session.id; state.signCamera = signCamera;
+      if (document.hidden) { await revoke(); return; }
       controls();
-      const agreed = await permission();
-      if (!agreed || generation !== state.generation || document.hidden) { await revoke(); return; }
+      if (!signCamera) {
+        const agreed = await permission();
+        if (generation !== state.generation) return;
+        if (!agreed || document.hidden) { await revoke(); return; }
+      }
       await api(`/sessions/${state.session}/consent`, {method: "POST", body: {
-        decision: "allow", cloud_allowed: state.caps.cloud_processing, version: state.caps.consent_version,
-        ...(state.account ? {admin_view_allowed: $("admin-share").checked} : {})
+        decision: "allow",
+        cloud_allowed: signCamera || state.caps.cloud_processing,
+        version: signCamera ? state.caps.azure_sign_consent_version : state.caps.consent_version,
+        ...(state.account && !signCamera ? {admin_view_allowed: $("admin-share").checked} : {})
       }});
       if (generation !== state.generation || document.hidden) return;
       state.allowed = true;
       $("live-status").textContent = "Waiting for camera permission…";
-      const media = await navigator.mediaDevices.getUserMedia({audio: false, video: {facingMode: {ideal: "environment"}, width: {ideal: 640}, height: {ideal: 480}}});
+      const media = await navigator.mediaDevices.getUserMedia({audio: false, video: {facingMode: {ideal: "environment"},
+        width: {ideal: signCamera ? 1920 : 640}, height: {ideal: signCamera ? 1080 : 480}}});
       if (generation !== state.generation || document.hidden) { media.getTracks().forEach(t => t.stop()); return; }
       state.media = media; $("video").srcObject = media; controls();
       media.getVideoTracks().forEach(track => track.addEventListener("ended", () => {
@@ -591,6 +699,14 @@ async function start() {
         error("The camera stopped. Check camera permission and start again.");
         void stopStream();
       }, {once: true}));
+      if (signCamera) {
+        $("live-status").textContent = "Sign camera on";
+        $("preview-label").textContent = "This preview stays on this device. Select Read sign to send one protected photo to Azure.";
+        $("stream-detail").textContent = "";
+        signStatus("Sign camera open. Aim at the sign and select Read sign.");
+        if (state.view === "live") $("read-sign").focus({preventScroll: true});
+        return;
+      }
       $("preview-label").textContent = "This phone preview is local. The server covers detected faces before sharing or saving frames.";
     } else {
       state.session = $("sessions").value;
@@ -628,7 +744,12 @@ async function start() {
     $("stream-detail").textContent = "Useful covered frames are remembered automatically. The first AI result may take a few minutes on a laptop.";
   } catch (e) {
     if (generation !== state.generation) return;
-    stopMedia(); error(e.message);
+    stopMedia();
+    if (signCamera) {
+      signStatus(e.name === "NotAllowedError"
+        ? "Camera permission was denied. Allow camera access in your browser, then open the sign camera again."
+        : "The sign camera could not open. Check your camera and connection, then try again.");
+    } else error(e.message);
     if (publisher && state.allowed && state.session) await api(`/sessions/${state.session}/stop`, {method: "POST"}).catch(() => {});
   } finally { state.busy = false; controls(); void poll(); }
 }
@@ -638,13 +759,14 @@ function element(tag, text, className) {
 }
 async function poll() {
   expireMemory();
-  if (!state.session || !state.allowed || state.polling) return;
+  if (!state.session || !state.allowed || state.polling || (state.signCamera && !state.media)) return;
   state.polling = true; const generation = state.generation; const session = state.session;
   const connection = state.pc, opening = state.busy;
   try {
     const info = await api(`/sessions/${session}`);
     if (generation !== state.generation) return;
     if (info.consent !== "allowed") { state.generation++; state.allowed = false; stopMedia(); clearMemory(); error("Permission was revoked. This session has been cleared."); return; }
+    if (state.signCamera) return;
     if (!info.streaming && !opening && !state.busy && connection && state.pc === connection && connection.connectionState === "connected") stopMedia();
     const [data, questions] = await Promise.all([api(`/history?session_id=${session}&recent=true&limit=12`), api(`/sessions/${session}/questions`)]);
     if (generation !== state.generation) return;
@@ -658,7 +780,7 @@ async function poll() {
     if (generation === state.generation && e.name !== "AbortError") {
       if (e.status === 401 && state.account) { clearAccount("Your sign-in expired. Sign in again."); return; }
       if ([403, 404].includes(e.status)) { state.generation++; state.allowed = false; stopMedia(); clearMemory(); }
-      error(e.message);
+      if (!state.signCamera) error(e.message);
     }
   } finally { state.polling = false; controls(); }
 }
@@ -848,7 +970,14 @@ $("load-accounts").onclick = async () => {
     }
   } catch (e) { if (generation === state.generation) error(e.message); }
 };
-$("start").onclick = start; $("stop").onclick = stopStream; $("revoke").onclick = revoke;
+$("start").onclick = () => start(); $("stop").onclick = stopStream; $("revoke").onclick = revoke;
+$("open-sign-camera").onclick = () => start(true);
+$("read-sign").onclick = readSign;
+$("repeat-sign").onclick = repeatSign;
+$("stop-sign-camera").onclick = () => {
+  void stopStream();
+  $("open-sign-camera").focus({preventScroll: true});
+};
 $("analyse-image").onclick = () => uploadImage();
 $("azure-image").onclick = () => uploadImage("read");
 $("azure-describe-image").onclick = () => uploadImage("describe");
@@ -885,7 +1014,7 @@ void loadAuthMode();
 if (location.pathname === "/dashboard") { $("role").value = "viewer"; $("role").onchange(); }
 document.addEventListener("visibilitychange", () => {
   expireMemory();
-  if (document.hidden && (state.pc || state.audio || state.busy || state.recordRequest)) void stopStream();
+  if (document.hidden && (state.pc || state.media || state.audio || state.busy || state.recordRequest)) void stopStream();
   if (!document.hidden) void poll();
 });
 window.addEventListener("pageshow", () => { expireMemory(); void poll(); });

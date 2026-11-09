@@ -9,6 +9,7 @@ import httpx
 
 API_VERSION = "2024-11-30"
 AZURE_READ_CONSENT_VERSION = "2026-11-azure-read-v1"
+AZURE_SIGN_CONSENT_VERSION = "2026-11-azure-sign-v1"
 MODEL_PATH = "/documentintelligence/documentModels/prebuilt-read"
 RESULT_PATH = f"{MODEL_PATH}/analyzeResults/"
 MAX_IMAGE_BYTES = 4 * 1024 * 1024

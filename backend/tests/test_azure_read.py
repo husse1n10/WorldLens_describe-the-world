@@ -11,12 +11,14 @@ from fastapi.testclient import TestClient
 from app.accounts import new_account
 from app.azure_read import (
     AZURE_READ_CONSENT_VERSION,
+    AZURE_SIGN_CONSENT_VERSION,
     RESULT_PATH,
     AzureReadError,
     read_frame,
 )
 from app.azure_vision import AZURE_VISION_CONSENT_VERSION, describe_frame
 from app.config import Settings
+from app.consent import revoke
 from app.main import create_app
 from app.models import Analysis, utcnow
 from app.privacy import RedactedFrame
@@ -48,7 +50,11 @@ def azure_app(tmp_path, request):
         azure_vision_endpoint=ENDPOINT, azure_vision_key="vision-key",
     )
     provider = SimpleNamespace(
-        local=SimpleNamespace(render_reading=render_reading, telemetry=SimpleNamespace()),
+        local=SimpleNamespace(
+            render_reading=render_reading,
+            gate=SimpleNamespace(active=False, waiters=[]),
+            telemetry=SimpleNamespace(snapshot=lambda: {}),
+        ),
         answer=local_answer, close=close,
     )
     app = create_app(cfg, start_worker=False, start_cleanup=False, provider=provider, redactor=Redactor())
@@ -137,6 +143,60 @@ def test_local_fallback_when_azure_cannot_read(azure_app, image_bytes, monkeypat
     assert response.status_code == 200, response.text
     assert response.json()["answer"] == "Local reading"
     assert response.json()["read_provider"] == "local_fallback"
+
+
+def test_live_read_sends_one_protected_photo_without_saving_it(azure_app, image_bytes, monkeypatch):
+    app, client = azure_app
+    calls = []
+
+    async def mock_read(endpoint, key, data):
+        calls.append((endpoint, key, data))
+        return ["Entrance", "مخرج"]
+
+    monkeypatch.setattr("app.main.read_frame", mock_read)
+    files = {"image": ("sign.jpg", image_bytes, "image/jpeg")}
+    assert client.get("/status").json()["azure_sign_consent_version"] == AZURE_SIGN_CONSENT_VERSION
+    upload_session = session(client)
+    assert client.post(f"/sessions/{upload_session}/read-sign", files=files).status_code == 403
+    assert calls == []
+
+    sign_session = session(client, version=AZURE_SIGN_CONSENT_VERSION)
+    url = f"/sessions/{sign_session}/read-sign"
+    assert client.post(url, files={"image": ("sign.jpg", b"bad pixels", "image/jpeg")}).status_code == 422
+    assert calls == []
+    result = client.post(url, files=files)
+    assert result.status_code == 200, result.text
+    assert result.headers["Cache-Control"] == "no-store"
+    assert result.json()["text"] == "Entrance\nمخرج"
+    assert datetime.fromisoformat(result.json()["expires_at"]) > datetime.now(UTC)
+    assert calls == [(ENDPOINT, "test-key", b"protected image bytes")]
+    assert client.get(f"/history?session_id={sign_session}").json()["items"] == []
+    assert client.get(f"/sessions/{sign_session}/questions").json()["items"] == []
+    client.post(f"/sessions/{sign_session}/stop")
+    assert client.post(url, files=files).status_code == 409
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("outcome", ["empty", "unavailable", "revoked"])
+def test_live_read_reports_failure_or_revocation_without_guessing(azure_app, image_bytes, monkeypatch, outcome):
+    app, client = azure_app
+    identifier = session(client, version=AZURE_SIGN_CONSENT_VERSION)
+
+    async def mock_read(*_):
+        if outcome == "revoked":
+            revoke(app.state.factory, app.state.settings, identifier)
+            return ["This text should not be returned"]
+        if outcome == "unavailable":
+            raise AzureReadError("test provider error")
+        return []
+
+    monkeypatch.setattr("app.main.read_frame", mock_read)
+    response = client.post(
+        f"/sessions/{identifier}/read-sign", files={"image": ("sign.jpg", image_bytes, "image/jpeg")},
+    )
+    assert response.status_code == {"empty": 200, "unavailable": 503, "revoked": 403}[outcome], response.text
+    if outcome == "empty":
+        assert response.json()["text"] == ""
 
 
 @pytest.mark.parametrize("safe_location", [True, False])

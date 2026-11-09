@@ -4,7 +4,7 @@ import hashlib
 import io
 import wave
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from functools import partial
 from pathlib import Path
 from uuid import UUID
@@ -20,7 +20,7 @@ from sqlalchemy.orm import sessionmaker
 
 from .accounts import AccountAuth, check_session, session_access, session_scope
 from .audit import AuditLog
-from .azure_read import AZURE_READ_CONSENT_VERSION, AzureReadError, read_frame
+from .azure_read import AZURE_READ_CONSENT_VERSION, AZURE_SIGN_CONSENT_VERSION, AzureReadError, read_frame
 from .azure_read import MAX_IMAGE_BYTES as AZURE_MAX_BYTES
 from .azure_vision import AZURE_VISION_CONSENT_VERSION, AzureVisionError, describe_frame
 from .config import Settings
@@ -276,6 +276,7 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             "consent_text": consent_text,
             "consent_version": CONSENT_VERSION,
             "azure_read_consent_version": AZURE_READ_CONSENT_VERSION if azure_enabled else None,
+            "azure_sign_consent_version": AZURE_SIGN_CONSENT_VERSION if azure_enabled else None,
             "azure_vision_consent_version": AZURE_VISION_CONSENT_VERSION if vision_enabled else None,
             "retention_minutes": cfg.capture_retention_minutes,
             "privacy_ready": (cfg.model_cache / "face_detection_yunet.onnx").is_file(),
@@ -349,7 +350,7 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
     async def consent(identifier: UUID, body: ConsentRequest, actor=Depends(authorize)):
         if body.decision == "deny":
             return await erase_session(identifier, actor)
-        if body.version == AZURE_READ_CONSENT_VERSION and not (azure_enabled and body.cloud_allowed):
+        if body.version in (AZURE_READ_CONSENT_VERSION, AZURE_SIGN_CONSENT_VERSION) and not (azure_enabled and body.cloud_allowed):
             raise HTTPException(422, "Azure Read consent requires the configured Azure reading option.")
         if body.version == AZURE_VISION_CONSENT_VERSION and not (vision_enabled and body.cloud_allowed):
             raise HTTPException(422, "Azure Vision consent requires the configured Azure description option.")
@@ -535,6 +536,36 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             if hashlib.sha256(image).hexdigest() != row.image_sha256:
                 raise HTTPException(409, "The protected snapshot changed. Take a new snapshot.")
             return image, path, mode, captured_at
+
+    @app.post("/sessions/{identifier}/read-sign", dependencies=auth)
+    async def read_sign(identifier: UUID, image: UploadFile = File(), actor=Depends(authorize)):
+        if not azure_enabled:
+            raise HTTPException(503, "Azure Read is not configured.")
+        if interactive_lock.locked():
+            raise HTTPException(429, "Another voice or question request is running.")
+
+        def check_read_permission():
+            with LIFECYCLE_LOCK, factory() as db:
+                session_access(db, identifier, actor)
+                require_allowed(db, identifier, capture=True, azure_version=AZURE_SIGN_CONSENT_VERSION)
+
+        async with interactive_lock:
+            await asyncio.to_thread(check_read_permission)
+            data = await image.read(MAX_IMAGE_BYTES + 1)
+            await image.close()
+            try:
+                normalized = await asyncio.to_thread(normalize_image, data)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+            protected = await asyncio.to_thread(protector.apply, normalized)
+            await asyncio.to_thread(check_read_permission)
+            try:
+                lines = await read_frame(cfg.azure_read_endpoint, cfg.azure_read_key.get_secret_value(), protected.jpeg)
+            except AzureReadError as exc:
+                raise HTTPException(503, "Azure could not read the snapshot. Try again.") from exc
+            await asyncio.to_thread(check_read_permission)
+            expires_at = utcnow() + timedelta(minutes=cfg.capture_retention_minutes)
+            return JSONResponse({"text": "\n".join(lines), "expires_at": iso(expires_at)}, headers={"Cache-Control": "no-store"})
 
     @app.post("/analyses/{identifier}/azure-read", dependencies=auth)
     async def azure_read(identifier: UUID, body: AzureImageRequest, actor=Depends(authorize)):
