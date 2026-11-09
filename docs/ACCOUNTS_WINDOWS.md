@@ -1,56 +1,73 @@
-# Try WorldLens user accounts on Windows
+# Switch WorldLens to user accounts on Windows
 
-Use this branch with a disposable database for the first account test. The existing Azure setup can continue in legacy mode until both clients are ready.
+The accounts branch includes browser sign-in, private session memory, Azure Read, and Azure Vision descriptions. Use `/app` in the phone browser and `/dashboard` on the laptop. The installed Android preview needs an updated build to sign in to an accounts-mode server.
 
-## Update the source
+## 1. Update the laptop
 
-If you run WorldLens from a Git checkout, switch to the accounts branch with a clean working tree. For the v0.8.2 Windows folder installed from a ZIP, stop the server with **Ctrl+C** and run this in its existing `backend` folder. This applies the account changes over the earlier Azure backend and web updates.
+If you use a Git checkout, switch to `feat/worldlens-accounts` and pull the update with a clean working tree. For the existing Azure-enabled v0.8.2 folder installed from a ZIP, stop WorldLens with **Ctrl+C**. Paste this block in PowerShell to update that installation. Adjust the first path if you installed WorldLens elsewhere.
 
 ```powershell
+Set-Location "$env:USERPROFILE\Downloads\WorldLens_describe-the-world-main\WorldLens_describe-the-world-main\backend" -ErrorAction Stop
 $source = Join-Path $env:TEMP ("worldlens-accounts-" + [guid]::NewGuid().ToString("N"))
 git clone --depth 1 --filter=blob:none --sparse --branch feat/worldlens-accounts https://github.com/husse1n10/WorldLens_describe-the-world.git $source
 if ($LASTEXITCODE -ne 0) { throw 'GitHub checkout failed.' }
 git -C $source sparse-checkout add backend/app backend/scripts backend/web
 if ($LASTEXITCODE -ne 0) { throw 'Could not retrieve the account files.' }
 
+$sourceBackend = Join-Path $source 'backend'
+$files = @(
+    'app\accounts.py', 'app\azure_read.py', 'app\azure_vision.py', 'app\config.py',
+    'app\consent.py', 'app\main.py', 'app\middleware.py', 'app\models.py',
+    'app\repository.py', 'app\schema_upgrade.py', 'app\schemas.py', 'app\streaming.py',
+    'scripts\create_user.py', 'web\app.js', 'web\index.html'
+)
+foreach ($file in $files) {
+    if (!(Test-Path -LiteralPath (Join-Path $sourceBackend $file) -PathType Leaf)) {
+        throw "Missing update file $file."
+    }
+}
 $backup = Join-Path 'upgrade-backups' ('accounts-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $backup -ErrorAction Stop | Out-Null
-Copy-Item .\app,.\web -Destination $backup -Recurse -ErrorAction Stop
-$modules = 'accounts.py','config.py','consent.py','main.py','middleware.py','models.py','repository.py','schema_upgrade.py','schemas.py','streaming.py'
-Copy-Item -LiteralPath ($modules | ForEach-Object { Join-Path "$source\backend\app" $_ }) -Destination .\app -Force -ErrorAction Stop
-Copy-Item -LiteralPath "$source\backend\web\app.js","$source\backend\web\index.html" -Destination .\web -Force -ErrorAction Stop
-Copy-Item -LiteralPath "$source\backend\scripts\create_user.py" -Destination .\scripts -Force -ErrorAction Stop
+Copy-Item -LiteralPath '.\app','.\web','.\.env' -Destination $backup -Recurse -ErrorAction Stop
+foreach ($file in $files) {
+    Copy-Item -LiteralPath (Join-Path $sourceBackend $file) -Destination $file -Force -ErrorAction Stop
+}
+Write-Host "Backed up your source and settings to $backup"
+notepad .env
 ```
 
-Your `.env`, models, media directory, and TLS certificates stay in place. Back up the database before running the migration. Keep each test database with its own media directory. For a separate SQLite test in the current folder, copy `.env` to a private backup and edit these values while the server is stopped.
+## 2. Enable sign-in
+
+In Notepad, set this value in `.env`. Replace the existing `AUTH_MODE` line if there is one.
 
 ```dotenv
-DATABASE_URL=sqlite:///./worldlens_accounts_test.db
-MEDIA_DIR=media-accounts-test
 AUTH_MODE=accounts
 ```
 
-Run the migration and create accounts. Each account command prompts privately for a password of at least 15 characters.
+Delete the `APP_TOKEN` line from `.env`. Keep your `DATABASE_URL`, media directory, `AI_MODE=local`, and the existing `AZURE_READ_*` and `AZURE_VISION_*` settings. Save and close Notepad. The database upgrade adds account tables and ownership fields to your existing database. Previous token-mode captures remain subject to normal expiry and are outside the new accounts' history.
+
+## 3. Create your first user and start WorldLens
+
+Run these commands in the same terminal. Enter your chosen password twice when prompted. It must be at least 15 characters and stays hidden as you type.
 
 ```powershell
 .\.venv\Scripts\python scripts/init_db.py
-if ($LASTEXITCODE -ne 0) { throw 'Database migration failed.' }
-.\.venv\Scripts\python scripts/create_user.py alice
-.\.venv\Scripts\python scripts/create_user.py bob
-.\.venv\Scripts\python scripts/create_user.py monitor --role admin
-.\.venv\Scripts\python scripts/run.py --lan
+if ($LASTEXITCODE -ne 0) { throw 'Database setup failed.' }
+.\.venv\Scripts\python scripts/create_user.py hussein
+if ($LASTEXITCODE -ne 0) { throw 'Account creation failed.' }
+.\.venv\Scripts\python scripts/run.py --lan --port 8001
 ```
 
-In `AUTH_MODE=accounts`, the server accepts sign-in sessions and rejects the shared `APP_TOKEN`. You can remove the `APP_TOKEN` line from the account-mode configuration. Keep `AZURE_READ_ENDPOINT` and `AZURE_READ_KEY` if you use Azure reading. On the LAN, open the existing HTTPS address with the trusted WorldLens certificate.
+Open `https://YOUR-LAPTOP-IP:8001/app`, refresh the page, and sign in as `hussein` with the password you created. The laptop dashboard is at `/dashboard` on the same address. If a different port is used, match the port in the startup log.
 
-To return to the original demo installation, restore the previous database and media settings and select `AUTH_MODE=legacy` with a valid shared token. The account tables can stay in the upgraded schema. Earlier unowned sessions stay accessible only in legacy mode while they are still retained.
+To add a second user, run `scripts/create_user.py` with a different username from a PowerShell window in `backend`. Add `--role admin` to create a demo administrator. Admin viewing requires the session owner's permission.
 
-## Try separate identities
+## Check separate identities when testing
 
-1. Open `/app` and sign in as Alice. Upload a permitted test image and leave admin sharing off. Confirm the image appears in Alice's memory.
-2. Sign in as Bob in a separate browser tab. In **Settings → Device role**, choose **Laptop dashboard**, then go to **Live**. Confirm Alice's session stays private.
-3. Sign in as Monitor in a third tab. In **Settings**, open **Registered accounts**. Confirm that Alice's private session stays absent from the session list.
-4. As Alice, start a new camera session or upload another permitted photo, this time explicitly allowing admin viewing. In Monitor's dashboard, refresh the session list and open the shared session. Admin access covers viewing protected video and memory. The owner can stop and delete the session.
-5. Stop and delete the session as Alice. Refresh Monitor's dashboard and confirm the shared content is gone.
+1. Open `/app` and sign in as `hussein`. Upload a permitted test image with admin sharing unchecked. Confirm the image appears in your memory.
+2. Sign in as a second user in `/dashboard` in a separate browser tab. Confirm your private session stays absent from the list.
+3. Sign in as an administrator in a third tab. In **Settings**, open **Registered accounts**. Confirm that your private session stays absent from the admin session list too.
+4. As `hussein`, start a new camera session or upload another permitted photo and explicitly allow admin viewing. In the admin dashboard, refresh the session list and open the shared session. Admin access covers viewing protected video and memory. The owner can stop and delete the session.
+5. Stop and delete the session as `hussein`. Refresh the admin dashboard and confirm the shared content is gone.
 
-The Android source on this branch has username and password sign-in. The current installed preview uses the legacy shared token. Test the account-capable APK on the phone before switching a shared demo installation to account mode.
+For rollback, set `AUTH_MODE=legacy` and restore the `APP_TOKEN` from the private `.env` backup, then restart. The added database fields can stay in place. Legacy sessions and account sessions have separate access scopes.

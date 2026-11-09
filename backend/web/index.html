@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#f5f6fa">
   <title>Describe the World · Live</title>
   <link rel="stylesheet" href="/static/styles.css">
-  <script src="/static/app.js?v=accounts-1" defer></script>
+  <script src="/static/app.js?v=accounts-azure-vision" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
@@ -68,6 +68,7 @@
             <p id="image-file-hint" class="small">JPEG, PNG or WebP, up to 6 MB. Times in Memory show when you add the photo.</p>
             <button id="analyse-image" class="secondary" type="button" disabled>Analyze image</button>
             <button id="azure-image" class="secondary" type="button" hidden disabled>Read image with Azure</button>
+            <button id="azure-describe-image" class="secondary" type="button" hidden disabled>Describe image with Azure</button>
             <p id="image-status" class="small" role="status" tabindex="-1">Connect to your laptop, then choose an image.</p>
             <div id="image-result" class="image-result" dir="auto" hidden></div>
             <button id="ask-image" class="text-button" type="button" hidden>Ask about this image</button>

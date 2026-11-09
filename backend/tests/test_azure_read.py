@@ -8,12 +8,14 @@ import pytest
 from conftest import TOKEN
 from fastapi.testclient import TestClient
 
+from app.accounts import new_account
 from app.azure_read import (
     AZURE_READ_CONSENT_VERSION,
     RESULT_PATH,
     AzureReadError,
     read_frame,
 )
+from app.azure_vision import AZURE_VISION_CONSENT_VERSION, describe_frame
 from app.config import Settings
 from app.main import create_app
 from app.models import Analysis, utcnow
@@ -23,7 +25,7 @@ ENDPOINT = "https://test-worldlens.cognitiveservices.azure.com"
 
 
 @pytest.fixture
-def azure_app(tmp_path):
+def azure_app(tmp_path, request):
     class Redactor:
         def apply(self, data):
             return RedactedFrame(b"protected image bytes", 1)
@@ -37,25 +39,29 @@ def azure_app(tmp_path):
     async def close():
         pass
 
+    auth_mode = getattr(request, "param", "legacy")
     cfg = Settings(
         _env_file=None, database_url=f"sqlite:///{tmp_path / 'azure_test'}",
-        app_token=TOKEN, media_dir=tmp_path / "media", audit_dir=tmp_path / "logs",
+        auth_mode=auth_mode, app_token=TOKEN if auth_mode == "legacy" else "",
+        media_dir=tmp_path / "media", audit_dir=tmp_path / "logs",
         ai_mode="local", auto_initialize=True, azure_read_endpoint=ENDPOINT, azure_read_key="test-key",
+        azure_vision_endpoint=ENDPOINT, azure_vision_key="vision-key",
     )
     provider = SimpleNamespace(
         local=SimpleNamespace(render_reading=render_reading, telemetry=SimpleNamespace()),
         answer=local_answer, close=close,
     )
     app = create_app(cfg, start_worker=False, start_cleanup=False, provider=provider, redactor=Redactor())
-    with TestClient(app, headers={"Authorization": "Bearer " + TOKEN}) as client:
+    headers = {"Authorization": "Bearer " + TOKEN} if auth_mode == "legacy" else {}
+    with TestClient(app, base_url="https://testserver", headers=headers) as client:
         yield app, client
 
 
-def session(client, version=AZURE_READ_CONSENT_VERSION, cloud=True):
+def session(client, version=AZURE_READ_CONSENT_VERSION, cloud=True, *, share=False):
     identifier = client.post("/sessions").json()["id"]
     granted = client.post(
         f"/sessions/{identifier}/consent",
-        json={"decision": "allow", "version": version, "cloud_allowed": cloud},
+        json={"decision": "allow", "version": version, "cloud_allowed": cloud, "admin_view_allowed": share},
     )
     assert granted.status_code == 200, granted.text
     return identifier
@@ -171,3 +177,95 @@ def test_document_intelligence_http_contract(monkeypatch, safe_location):
         with pytest.raises(AzureReadError):
             asyncio.run(operation)
         assert requests == ["POST"]
+
+
+def test_vision_description_requires_its_own_consent_and_uses_protected_image(azure_app, image_bytes, monkeypatch):
+    app, client = azure_app
+    sent = []
+
+    async def describe(endpoint, key, image):
+        sent.append((endpoint, key, image))
+        return "A cup on a desk.", ["cup"]
+
+    monkeypatch.setattr("app.main.describe_frame", describe)
+    read_session = session(client)
+    read_image = capture(app, client, read_session, image_bytes, mode="describe")
+    vision_session = session(client, version=AZURE_VISION_CONSENT_VERSION)
+    vision_image = capture(app, client, vision_session, image_bytes, mode="describe")
+
+    def call(identifier, session_id):
+        return client.post(
+            f"/analyses/{identifier}/azure-describe",
+            json={"session_id": session_id, "language": "en"},
+        )
+
+    assert call(read_image, read_session).status_code == 403
+    assert call(vision_image, read_session).status_code == 404
+    assert request_read(client, vision_image, vision_session).status_code == 403
+    assert sent == []
+    result = call(vision_image, vision_session)
+    assert result.status_code == 200, result.text
+    assert result.json()["answer"] == "A cup on a desk. Possible objects: cup."
+    assert result.json()["description_provider"] == "azure"
+    assert sent == [(ENDPOINT, "vision-key", b"protected image bytes")]
+
+
+@pytest.mark.parametrize("azure_app", ["accounts"], indirect=True)
+def test_only_the_owner_can_send_a_shared_photo_to_azure(azure_app, image_bytes, monkeypatch):
+    app, client = azure_app
+    password = "test-account-password"
+    users = {"owner": "user", "other": "user", "monitor": "admin"}
+    with app.state.factory.begin() as db:
+        db.add_all(new_account(name, password, role) for name, role in users.items())
+    assert client.get("/sessions", headers={"Authorization": "Bearer " + TOKEN}).status_code == 401
+    headers = {}
+    for name in users:
+        response = client.post("/auth/login", json={"username": name, "password": password})
+        assert response.status_code == 200, response.text
+        headers[name] = {"Authorization": "Bearer " + response.json()["access_token"]}
+    client.headers.update(headers["owner"])
+    calls = []
+
+    async def read(*args):
+        calls.append("read")
+        return ["Entrance"]
+
+    async def describe(*args):
+        calls.append("describe")
+        return "A cup on a desk.", ["cup"]
+
+    monkeypatch.setattr("app.main.read_frame", read)
+    monkeypatch.setattr("app.main.describe_frame", describe)
+    for mode, version in (("read", AZURE_READ_CONSENT_VERSION), ("describe", AZURE_VISION_CONSENT_VERSION)):
+        session_id = session(client, version=version, share=True)
+        photo = capture(app, client, session_id, image_bytes, mode=mode)
+        url = f"/analyses/{photo}/azure-{mode}"
+        assert client.get(f"/analyses/{photo}", headers=headers["monitor"]).status_code == 200
+        for name in ("other", "monitor"):
+            response = client.post(url, json={"session_id": session_id}, headers=headers[name])
+            assert response.status_code == 404
+        response = client.post(url, json={"session_id": session_id})
+        assert response.status_code == 200, response.text
+    assert calls == ["read", "describe"]
+
+
+def test_vision_image_analysis_request_and_result():
+    def handler(request):
+        assert request.method == "POST"
+        assert request.url.path == "/computervision/imageanalysis:analyze"
+        assert request.url.params["api-version"] == "2024-02-01"
+        assert request.url.params["features"] == "caption,objects"
+        assert request.headers["Ocp-Apim-Subscription-Key"] == "vision-key"
+        assert request.content == b"protected image bytes"
+        return httpx.Response(200, json={
+            "captionResult": {"text": "A cup on a desk.", "confidence": .85},
+            "objectsResult": {"values": [{"tags": [
+                {"name": "cup", "confidence": .94},
+                {"name": "unknown", "confidence": .15},
+            ]}]},
+        })
+
+    result = asyncio.run(describe_frame(
+        ENDPOINT, "vision-key", b"protected image bytes", transport=httpx.MockTransport(handler),
+    ))
+    assert result == ("A cup on a desk.", ["cup"])

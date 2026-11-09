@@ -194,7 +194,7 @@ class QuestionRequest(BaseModel):
         return self
 
 
-class AzureReadRequest(BaseModel):
+class AzureImageRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     session_id: UUID
     language: Literal["en", "fr"] = "en"
@@ -204,7 +204,7 @@ class ConsentRequest(BaseModel):
     decision: Literal["allow", "deny"]
     cloud_allowed: bool = False
     admin_view_allowed: bool = Field(default=False, strict=True)
-    version: Literal["2026-10-v1", "2026-11-azure-read-v1"] = "2026-10-v1"
+    version: Literal["2026-10-v1", "2026-11-azure-read-v1", "2026-11-azure-vision-v1"] = "2026-10-v1"
 
 
 class WebRTCOffer(BaseModel):

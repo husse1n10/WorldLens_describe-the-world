@@ -335,3 +335,34 @@ test('an unchecked sharing box prevents reusing a previously shared image sessio
   const decisions = sent.filter(c => c.url.endsWith('/consent')).map(c => JSON.parse(c.options.body).admin_view_allowed);
   assert.deepEqual(decisions, [true, false]);
 });
+
+test('Azure scene descriptions use a separate consent and preserve the laptop result on failure', async () => {
+  const {app, sent} = setup();
+  app.state.account = {role:'user', expires_at:frame.expires_at};
+  app.state.caps.azure_vision_consent_version = '2026-11-azure-vision-v1';
+  app.controls();
+  assert.equal(app.get('azure-describe-image').hidden, false);
+  const originalFetch = app.context.fetch;
+  app.context.fetch = async (url, options) => {
+    if (!url.endsWith('/azure-describe')) return originalFetch(url, options);
+    sent.push({url, options});
+    return {ok:false, status:503, json:async () => ({detail:'Vision quota reached.'})};
+  };
+  const pending = app.get('azure-describe-image').onclick();
+  app.get('everyone').checked = true;
+  app.get('allow').onclick();
+  assert.equal(sent.length, 0);
+  assert.match(app.get('cloud-copy').textContent, /scene description/);
+  app.get('cloud').checked = true;
+  app.get('allow').onclick();
+  await pending;
+  assert.deepEqual(JSON.parse(sent[1].options.body), {
+    decision:'allow', cloud_allowed:true, version:'2026-11-azure-vision-v1', admin_view_allowed:false
+  });
+  assert.equal(sent[2].options.body.get('scan_mode'), 'describe');
+  await app.showImageResult([frame]);
+  assert.equal(sent[3].url, '/analyses/uploaded-frame/azure-describe');
+  assert.equal(sent.length, 4);
+  assert.match(app.get('image-result').textContent, /Visible text/);
+  assert.match(app.get('image-status').textContent, /laptop result is shown/);
+});
