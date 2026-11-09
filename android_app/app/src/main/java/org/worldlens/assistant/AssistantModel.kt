@@ -3,6 +3,7 @@ package org.worldlens.assistant
 import android.Manifest
 import android.app.Application
 import android.content.pm.PackageManager
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -34,6 +35,12 @@ internal class AssistantModel(private val app: Application) : AndroidViewModel(a
     var language by mutableStateOf(AnswerLanguage.English)
     var speechRate by mutableFloatStateOf(1f)
 
+    var task by mutableStateOf(AssistantTask.Read)
+        private set
+    var findTarget by mutableStateOf(FindTarget.Chair)
+        private set
+    var findReply by mutableStateOf<FindReply?>(null)
+        private set
     var capabilities by mutableStateOf<Capabilities?>(null)
         private set
     var cameraState by mutableStateOf(CameraState.Off)
@@ -53,15 +60,18 @@ internal class AssistantModel(private val app: Application) : AndroidViewModel(a
     private var revokeRequired by mutableStateOf(false)
     private var usableSession by mutableStateOf(false)
     private var api: WorldLensApi? = null
+    private var analyzer: SnapshotAnalyzer? = null
     private var visible = false
     private var playNextAnswer = false
     private var cameraJob: Job? = null
     private var workJob: Job? = null
     private var recordingTimer: Job? = null
     private var expiryJob: Job? = null
+    private var cueExpiryJob: Job? = null
     private val recorder = QuestionRecorder(app)
     private val speech = PhoneSpeech(app) {
         if (visible && answer != null) status = "Speech playback failed. Try Repeat answer."
+        else if (visible && findReply != null) status = "Speech playback failed. Try Find again."
     }
 
     val hasSession: Boolean get() = sessionId != null
@@ -70,7 +80,31 @@ internal class AssistantModel(private val app: Application) : AndroidViewModel(a
     val canAsk: Boolean get() =
         usableSession && !revokeRequired && !working && !recording && !deleting &&
             (cameraState == CameraState.Live || cameraState == CameraState.Off)
-    val canRecord: Boolean get() = canAsk && capabilities?.voiceInput == true
+    val canRead: Boolean get() = canAsk && cameraState == CameraState.Live
+    val canFind: Boolean get() = canRead && capabilities?.objectsReady == true
+    val canRecord: Boolean get() = capabilities?.voiceInput == true && when (task) {
+        AssistantTask.Read -> false
+        AssistantTask.Find -> canFind
+        AssistantTask.Recall -> canAsk
+    }
+
+    fun selectTask(value: AssistantTask) {
+        if (working || recording || deleting || value == task) return
+        task = value
+        clearAnswer()
+        status = when (value) {
+            AssistantTask.Read -> "Aim at text and choose Read sign."
+            AssistantTask.Find -> "Choose an object, then hold the camera steady."
+            AssistantTask.Recall -> "Ask about something the camera saw recently."
+        }
+    }
+
+    fun selectFindTarget(value: FindTarget) {
+        if (working || recording || deleting || value == findTarget) return
+        findTarget = value
+        clearFindReply()
+        stopSpeaking()
+    }
 
     fun foreground(visible: Boolean) {
         this.visible = visible
@@ -107,7 +141,8 @@ internal class AssistantModel(private val app: Application) : AndroidViewModel(a
     }
 
     fun microphonePermissionDenied() {
-        status = "Microphone permission is required to record. You can type a question here."
+        status = if (task == AssistantTask.Find) "Microphone permission is required to record. Use the object picker."
+            else "Microphone permission is required to record. You can type a question here."
     }
 
     fun startCamera() {
@@ -139,13 +174,15 @@ internal class AssistantModel(private val app: Application) : AndroidViewModel(a
                 }
                 check(allowed == true) { "The backend did not confirm consent in time." }
                 status = "Connecting the rear camera to the laptop…"
-                CameraPublisher(app).run(
+                val publisher = CameraPublisher(app)
+                publisher.run(
                     exchange = { sdp -> remote.publish(session.id, sdp, scanLanguage) },
                     onLive = {
                         wentLive = true
                         usableSession = true
+                        analyzer = SnapshotAnalyzer(remote, session.id, publisher.snapshots)
                         cameraState = CameraState.Live
-                        status = "Camera live. Wait for the laptop to remember a frame, then ask a question."
+                        status = "Camera live. Choose Read, Find, or Recall."
                     },
                 )
             } catch (cancelled: CancellationException) {
@@ -154,7 +191,15 @@ internal class AssistantModel(private val app: Application) : AndroidViewModel(a
                 failure = message(error, "The camera session failed.")
             } finally {
                 cameraState = CameraState.Stopping
+                analyzer = null
                 stopQuestionWork()
+                if (wentLive && failure != null && visible && !deleting) {
+                    speech.speak(
+                        if (language == AnswerLanguage.French) "La caméra en direct est déconnectée."
+                        else "The live camera disconnected.",
+                        language, speechRate,
+                    )
+                }
                 if (id != null && !deleting) {
                     val stoppedSession = id
                     withContext(NonCancellable) {
@@ -263,7 +308,8 @@ internal class AssistantModel(private val app: Application) : AndroidViewModel(a
         try {
             recorder.start()
             recording = true
-            status = "Recording. Speak now, then stop to ask."
+            status = if (task == AssistantTask.Find) "Recording. Say the object name, then stop to find."
+                else "Recording. Speak now, then stop to ask."
             recordingTimer = viewModelScope.launch {
                 delay(15_000)
                 finishRecording()
@@ -287,20 +333,133 @@ internal class AssistantModel(private val app: Application) : AndroidViewModel(a
             return
         }
         val spokenLanguage = language
+        val voiceTask = task
         clearAnswer()
         playNextAnswer = true
         runWork("Transcribing your question…") {
             val transcript = remote.transcribe(id, audio, spokenLanguage).take(1000)
-            check(transcript.isNotBlank()) { "No speech was recognized. Try again or type your question." }
-            question = transcript
-            ask(remote, id, transcript, spokenLanguage)
+            if (voiceTask == AssistantTask.Find) {
+                val target = FindTarget.fromSpeech(transcript, spokenLanguage)
+                if (target == null) {
+                    showFindReply(
+                        "Choose an object in the list or say just its name.",
+                        "Choisissez un objet dans la liste ou dites seulement son nom.",
+                        spokenLanguage,
+                    )
+                } else {
+                    findTarget = target
+                    find(checkNotNull(analyzer), target, spokenLanguage)
+                }
+            } else {
+                check(transcript.isNotBlank()) { "No speech was recognized. Try again or type your question." }
+                question = transcript
+                ask(remote, id, transcript, spokenLanguage)
+            }
+        }
+    }
+
+    fun readSign() {
+        val remote = api ?: return
+        val id = sessionId ?: return
+        val source = analyzer ?: return
+        if (!visible || task != AssistantTask.Read || !canRead) return
+        val requestedLanguage = language
+        clearAnswer()
+        playNextAnswer = true
+        runWork("Reading a fresh camera frame…") {
+            val snapshot = source.analyze(requestedLanguage, 45_000)
+            if (snapshot == null) {
+                status = "The laptop needs another moment. Hold the sign steady and try Read again."
+                if (visible && playNextAnswer) speech.speak(
+                    if (requestedLanguage == AnswerLanguage.French) "Gardez le panneau bien en vue et réessayez."
+                    else "Hold the sign steady and try Read again.",
+                    requestedLanguage, speechRate,
+                )
+                return@runWork
+            }
+            val prompt = if (requestedLanguage == AnswerLanguage.French) "Lisez le texte visible dans cette image."
+                else "Read the visible text in this frame."
+            ask(remote, id, prompt, requestedLanguage, snapshot.id)
+        }
+    }
+
+    fun findObject() {
+        val source = analyzer ?: return
+        if (!visible || task != AssistantTask.Find || !canFind) return
+        val target = findTarget
+        val requestedLanguage = language
+        clearAnswer()
+        playNextAnswer = true
+        runWork("Checking a fresh camera frame. Hold the phone steady.") { find(source, target, requestedLanguage) }
+    }
+
+    private suspend fun find(source: SnapshotAnalyzer, target: FindTarget, requestedLanguage: AnswerLanguage) {
+        status = "Checking a fresh camera frame. Hold the phone steady."
+        val snapshot = source.analyze(requestedLanguage, FIND_AGE_LIMIT_MILLIS)
+        if (snapshot == null) {
+            showFindReply("No fresh object result yet. Hold the phone steady and try again.",
+                "Aucun résultat récent. Gardez le téléphone stable et réessayez.", requestedLanguage)
+            return
+        }
+        if (!snapshot.evidence.detectorReady) {
+            showFindReply("Object detection was unavailable for this frame.",
+                "La détection d’objets était indisponible pour cette image.", requestedLanguage)
+            return
+        }
+        val match = snapshot.evidence.locate(target)
+        if (match == null) {
+            showFindReply("I can’t confirm the ${target.canonical} or its side in this view.",
+                "Je ne peux pas confirmer la position de cet objet dans l’image.", requestedLanguage)
+            return
+        }
+        if (!source.viewAgrees(snapshot, match)) {
+            showFindReply("The view changed or the frame is too old. Hold steady and try again.",
+                "La vue a changé ou l’image est trop ancienne. Gardez le téléphone stable et réessayez.",
+                requestedLanguage)
+            return
+        }
+        val en = match.sides.joinToString(", ") { it.english }
+        val fr = match.sides.joinToString(", ") { it.french }
+        showFindReply(
+            "Possible ${target.canonical}. In the camera view, $en.",
+            "Objet possible, ${target.label(AnswerLanguage.French)}. Dans l’image, $fr.",
+            requestedLanguage,
+            snapshot.stamp,
+        )
+    }
+
+    private fun showFindReply(
+        english: String,
+        french: String,
+        requestedLanguage: AnswerLanguage,
+        stamp: CameraStamp? = null,
+    ) {
+        val freshStamp = stamp?.takeIf { SystemClock.elapsedRealtime() - it.tick in 0..(FIND_AGE_LIMIT_MILLIS - 2_000) }
+        val inFrench = requestedLanguage == AnswerLanguage.French
+        val text = if (stamp != null && freshStamp == null) {
+            if (inFrench) "L’image est trop ancienne pour indiquer une direction. Réessayez."
+            else "The frame is too old for a direction. Try again."
+        } else if (inFrench) french else english
+        clearFindReply()
+        val reply = FindReply(text, freshStamp?.capturedAt)
+        findReply = reply
+        status = "Find result ready."
+        if (visible && playNextAnswer) speech.speak(reply.text, requestedLanguage, speechRate)?.let { status = it }
+        if (freshStamp != null) cueExpiryJob = viewModelScope.launch {
+            val remaining = FIND_AGE_LIMIT_MILLIS - (SystemClock.elapsedRealtime() - freshStamp.tick)
+            delay(remaining.coerceAtLeast(0))
+            if (findReply === reply) {
+                clearFindReply()
+                stopSpeaking()
+                status = "That view has expired. Choose Find again for a new direction."
+            }
         }
     }
 
     fun askQuestion(choice: EvidenceChoice? = null) {
         val remote = api ?: return
         val id = sessionId ?: return
-        if (!visible || !canAsk || question.isBlank()) return
+        if (!visible || task != AssistantTask.Recall || !canAsk || question.isBlank()) return
         val prior = answer
         if (choice != null && (prior == null || choice !in prior.choices || !choice.expiresAt.isAfter(Instant.now()))) {
             status = "That frame expired. Ask about a newer view."
@@ -320,7 +479,7 @@ internal class AssistantModel(private val app: Application) : AndroidViewModel(a
         selectedLanguage: AnswerLanguage,
         choiceId: String? = null,
     ) {
-        status = "Looking at recent frames…"
+        status = if (choiceId == null) "Looking at recent frames…" else "Checking the selected frame…"
         val reply = remote.ask(id, text, selectedLanguage, choiceId)
         check(!reply.expired()) { "The answer expired before it arrived. Ask about a newer view." }
         answer = reply
@@ -372,7 +531,14 @@ internal class AssistantModel(private val app: Application) : AndroidViewModel(a
         expiryJob?.cancel()
         expiryJob = null
         answer = null
+        clearFindReply()
         stopSpeaking()
+    }
+
+    private fun clearFindReply() {
+        cueExpiryJob?.cancel()
+        cueExpiryJob = null
+        findReply = null
     }
 
     private fun stopQuestionWork() {
@@ -381,6 +547,7 @@ internal class AssistantModel(private val app: Application) : AndroidViewModel(a
         recorder.discard()
         recording = false
         workJob?.cancel()
+        clearFindReply()
         stopSpeaking()
     }
 
@@ -414,3 +581,5 @@ internal class AssistantModel(private val app: Application) : AndroidViewModel(a
         speech.close()
     }
 }
+
+internal data class FindReply(val text: String, val capturedAt: Instant?)

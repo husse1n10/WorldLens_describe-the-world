@@ -11,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,6 +24,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -178,21 +181,45 @@ private fun AssistantScreen(model: AssistantModel, requestCamera: () -> Unit, re
                         }
                     }
                     if (model.hasSession) {
-                        Heading("Ask about recent frames")
-                        if (capabilities.voiceInput) {
-                            if (model.recording) Action("Stop recording and ask", model::finishRecording)
-                            else Action("Record question", requestMic, enabled = model.canRecord)
+                        Heading("Choose a task")
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            AssistantTask.entries.forEach { task ->
+                                FilterChip(
+                                    selected = model.task == task,
+                                    onClick = { model.selectTask(task) },
+                                    label = { Text(task.name) },
+                                    modifier = Modifier.heightIn(min = 48.dp),
+                                    enabled = !model.recording && !model.working && !model.deleting,
+                                )
+                            }
                         }
-                        OutlinedTextField(
-                            value = model.question,
-                            onValueChange = { model.question = it.take(1000) },
-                            modifier = Modifier.fillMaxWidth(),
-                            label = { Text("Your question") },
-                            placeholder = { Text("What does the sign say?") },
-                            minLines = 2,
-                            enabled = model.canAsk,
-                        )
-                        Action("Ask WorldLens", { model.askQuestion() }, model.canAsk && model.question.isNotBlank())
+                        when (model.task) {
+                            AssistantTask.Read -> {
+                                Heading("Read visible text")
+                                Text("Aim at a sign or label and hold the phone steady. Read uses a fresh camera snapshot.")
+                                if (model.cameraState == CameraState.Off) Text("Recall is available for earlier frames.")
+                                Action("Read sign", model::readSign, enabled = model.canRead)
+                            }
+                            AssistantTask.Find -> FindControls(model, requestMic, capabilities)
+                            AssistantTask.Recall -> {
+                                Heading("Recall an earlier view")
+                                Text("Ask about something from the last five minutes, such as the sign you just passed.")
+                                if (capabilities.voiceInput) {
+                                    if (model.recording) Action("Stop recording and ask", model::finishRecording)
+                                    else Action("Record recall question", requestMic, enabled = model.canRecord)
+                                }
+                                OutlinedTextField(
+                                    value = model.question,
+                                    onValueChange = { model.question = it.take(1000) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    label = { Text("Your question") },
+                                    placeholder = { Text("What did the earlier sign say?") },
+                                    minLines = 2,
+                                    enabled = model.canAsk,
+                                )
+                                Action("Ask about earlier frames", { model.askQuestion() }, model.canAsk && model.question.isNotBlank())
+                            }
+                        }
                         model.answer?.let { reply ->
                             Heading("Answer")
                             Text(reply.text, style = MaterialTheme.typography.bodyLarge)
@@ -262,6 +289,42 @@ private fun AssistantScreen(model: AssistantModel, requestCamera: () -> Unit, re
             },
             dismissButton = { TextButton(onClick = { deleteDialog = false }) { Text("Keep session") } },
         )
+    }
+}
+
+@Composable
+private fun FindControls(model: AssistantModel, requestMic: () -> Unit, capabilities: Capabilities) {
+    var picking by remember { mutableStateOf(false) }
+    Heading("Find a common object")
+    Text("Choose an object and hold the phone steady while WorldLens checks its position in the camera view.")
+    if (!capabilities.objectsReady) Text("Find needs the object detection model to be available on the laptop.")
+    Box(Modifier.fillMaxWidth()) {
+        OutlinedButton(
+            onClick = { picking = true },
+            enabled = !model.working && !model.recording && !model.deleting,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        ) { Text("Object · ${model.findTarget.label(model.language)}") }
+        DropdownMenu(expanded = picking, onDismissRequest = { picking = false }) {
+            FindTarget.entries.forEach { target ->
+                DropdownMenuItem(
+                    text = { Text(target.label(model.language)) },
+                    onClick = {
+                        picking = false
+                        model.selectFindTarget(target)
+                    },
+                )
+            }
+        }
+    }
+    Action("Find ${model.findTarget.label(model.language)}", model::findObject, enabled = model.canFind)
+    if (capabilities.voiceInput) {
+        if (model.recording) Action("Stop recording and find", model::finishRecording)
+        else Action("Say the object name", requestMic, enabled = model.canRecord)
+    }
+    model.findReply?.let { reply ->
+        Heading("Find result")
+        Text(reply.text, style = MaterialTheme.typography.bodyLarge)
+        reply.capturedAt?.let { Text("Camera frame at ${displayTime(it)}") }
     }
 }
 

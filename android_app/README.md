@@ -1,6 +1,6 @@
 # WorldLens Android
 
-This Kotlin and Jetpack Compose client is the first native Android build. It connects to the WorldLens v0.8.2 backend in local AI mode, publishes rear camera video to the protected laptop dashboard, and asks questions about recent frames. The phone speaks answers in English or French using an installed offline voice.
+WorldLens Android 0.2.0 adds dedicated **Read**, **Find**, and **Recall** controls. The Kotlin app uses the v0.8.2 backend in local AI mode, publishes rear camera video to the protected laptop dashboard, and speaks in English or French using an installed offline voice.
 
 ## Build and install
 
@@ -18,10 +18,22 @@ The APK is at `app\build\outputs\apk\debug\app-debug.apk`. Android Studio can in
 2. Use the same demo CA the Android browser already trusts. The debug build accepts Android's user-installed CAs and verifies the hostname or IP in the certificate. Release builds use the system trust store.
 3. Open WorldLens and enter the backend origin, for example `https://192.168.1.20:8000`, and the existing app token. Enter both values in the app. The token stays in memory.
 4. Choose **Start with permission** and confirm consent before granting Android camera access. Open `/dashboard` on the laptop, refresh sessions and open the phone's session.
-5. Aim at a clear sign until the laptop has stored a frame. Choose English or French, tap **Record question**, ask what the sign says, then tap **Stop recording and ask**. WorldLens also accepts typed questions. It offers a choice when more than one stored frame matches and gives the evidence time for a sourced answer.
+5. Choose English or French and select a task.
+
+## Read, Find, and Recall
+
+| Task | Use it on the phone |
+| --- | --- |
+| **Read** | Aim at a sign or label and tap **Read sign**. WorldLens takes a fresh snapshot and reads from that exact protected image. Arabic sign reading follows the laptop’s existing OCR settings. |
+| **Find** | Pick a chair, bottle, cup, book, or backpack, or say its name. Hold the phone steady. WorldLens checks for a possible match and reports its side relative to the camera view. |
+| **Recall** | Record or type a question about the last five minutes. If several frames match, choose a frame. WorldLens gives the evidence time in the interface and the frame’s age in speech. |
+
+Read and Find take a snapshot from the running camera and use the backend’s existing face covering, OCR, and detector pipeline. The snapshot joins temporary memory. Android uses the backend’s Read scan mode for background sampling, which keeps OCR, object metadata, and visual search available without running a caption for each frame.
+
+Find uses scored YOLOX boxes and withholds cues for weak detections, ambiguous positions, and poor views. It compares the current camera image against the snapshot after analysis. A changed or rotated view can make the direction uncertain. A cue expires 12 seconds after capture, and playback needs at least two seconds before that deadline. These limits and the image comparison are classroom defaults awaiting phone measurements. Find cues appear in the app. Read and Recall answers appear in the dashboard’s question history.
 
 **Stop camera** ends capture and leaves recent memory available. **Stop & delete session** revokes consent and requests deletion. Complete that step to start another session from this app. Leaving the app ends the camera and discards any recording in progress. The recording is limited to a short clip and is sent only to the connected laptop for transcription.
 
 ## Device checks
 
-The debug APK build and Android lint can be checked with `assembleDebug` and `lintDebug`. Physical Android and TalkBack checks are pending. Verify live dashboard video, microphone denial and retry, audible English and French answers, recall of an earlier frame, leaving the app, network loss, and deletion. Install the desired offline voices in Android text-to-speech settings if playback reports that they are missing. This milestone covers a foreground native client. Live Find direction and measured distance have separate device checks.
+Run `testDebugUnitTest`, `assembleDebug`, and `lintDebug` for host checks. Physical Android and TalkBack checks are pending. Check live video, a clear sign, a supported object on each side, movement during Find, recall of an earlier frame, English and French audio, network loss, and session deletion. Install the desired offline voices in Android text-to-speech settings if playback reports that they are missing.

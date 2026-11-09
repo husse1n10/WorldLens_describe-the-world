@@ -11,6 +11,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.webrtc.Camera2Enumerator
 import org.webrtc.CameraVideoCapturer
+import org.webrtc.CapturerObserver
 import org.webrtc.DataChannel
 import org.webrtc.DefaultVideoDecoderFactory
 import org.webrtc.DefaultVideoEncoderFactory
@@ -25,10 +26,12 @@ import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
 import org.webrtc.SurfaceTextureHelper
 import org.webrtc.VideoCapturer
+import org.webrtc.VideoFrame
 import org.webrtc.VideoSource
 import org.webrtc.VideoTrack
 
 internal class CameraPublisher(private val context: Context) {
+    val snapshots = CameraSnapshots()
     private var egl: EglBase? = null
     private var factory: PeerConnectionFactory? = null
     private var texture: SurfaceTextureHelper? = null
@@ -117,7 +120,15 @@ internal class CameraPublisher(private val context: Context) {
         val helper = SurfaceTextureHelper.create("WorldLens camera", contextEgl)
             ?: error("Could not prepare the camera video surface.")
         texture = helper
-        camera.initialize(helper, context, videoSource.capturerObserver)
+        val downstream = videoSource.capturerObserver
+        camera.initialize(helper, context, object : CapturerObserver {
+            override fun onCapturerStarted(success: Boolean) = downstream.onCapturerStarted(success)
+            override fun onCapturerStopped() = downstream.onCapturerStopped()
+            override fun onFrameCaptured(frame: VideoFrame) {
+                downstream.onFrameCaptured(frame)
+                snapshots.offer(frame)
+            }
+        })
         val videoTrack = peerFactory.createVideoTrack("worldlens-camera", videoSource).also { track = it }
 
         val configuration = PeerConnection.RTCConfiguration(emptyList()).apply {
@@ -173,6 +184,7 @@ internal class CameraPublisher(private val context: Context) {
     }
 
     private fun release() {
+        snapshots.close()
         capturer?.let { camera ->
             runCatching { camera.stopCapture() }
             runCatching { camera.dispose() }

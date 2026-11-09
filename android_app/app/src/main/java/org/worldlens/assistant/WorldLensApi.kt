@@ -20,6 +20,7 @@ import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import org.json.JSONArray
 import org.json.JSONObject
 
 internal enum class AnswerLanguage(val code: String, val locale: Locale, val label: String) {
@@ -31,9 +32,14 @@ internal data class Capabilities(
     val consentText: String,
     val consentVersion: String,
     val voiceInput: Boolean,
+    val objectsReady: Boolean,
 )
 
 internal data class Session(val id: String, val consentVersion: String)
+
+internal enum class AnalysisStatus { Pending, Completed, Failed }
+
+internal data class SnapshotAnalysis(val id: String, val status: AnalysisStatus, val evidence: FrameEvidence?)
 
 internal data class EvidenceChoice(
     val id: String,
@@ -69,6 +75,7 @@ internal class WorldLensApi private constructor(private val origin: HttpUrl, pri
             consentText = data.getString("consent_text"),
             consentVersion = data.getString("consent_version"),
             voiceInput = data.optBoolean("voice_input"),
+            objectsReady = data.optBoolean("object_detection_enabled") && data.optBoolean("object_model_available"),
         )
     }
 
@@ -92,7 +99,7 @@ internal class WorldLensApi private constructor(private val origin: HttpUrl, pri
             "sessions/$sessionId/webrtc",
             JSONObject()
                 .put("type", "offer").put("role", "publisher").put("sdp", sdp)
-                .put("options", JSONObject().put("mode", "describe").put("language", language.code)),
+                .put("options", JSONObject().put("mode", "read").put("language", language.code)),
         )
         check(result.getString("type") == "answer") { "The server returned an invalid video answer." }
         return result.getString("sdp")
@@ -106,6 +113,30 @@ internal class WorldLensApi private constructor(private val origin: HttpUrl, pri
         val result = request("DELETE", "sessions/$sessionId")
         check(result.getString("consent") == "revoked") { "The server did not confirm revocation." }
         return result.getInt("files_pending_cleanup")
+    }
+
+    suspend fun submitSnapshot(
+        sessionId: String,
+        sequence: Int,
+        photo: CameraPhoto,
+        language: AnswerLanguage,
+    ): SnapshotAnalysis {
+        val body = MultipartBody.Builder().setType(MultipartBody.FORM)
+            .addFormDataPart("session_id", sessionId)
+            .addFormDataPart("request_id", UUID.randomUUID().toString())
+            .addFormDataPart("sequence", sequence.toString())
+            .addFormDataPart("captured_at", photo.stamp.capturedAt.toString())
+            .addFormDataPart("language", language.code)
+            .addFormDataPart("scan_mode", "read")
+            .addFormDataPart("image", "snapshot.jpg", photo.jpeg.toRequestBody("image/jpeg".toMediaType()))
+            .build()
+        return parseSnapshot(request("POST", "analyses", body), sessionId, photo.stamp.capturedAt)
+    }
+
+    suspend fun snapshotAnalysis(sessionId: String, id: String, capturedAt: Instant): SnapshotAnalysis {
+        val result = parseSnapshot(request("GET", "analyses/$id"), sessionId, capturedAt)
+        check(result.id == id) { "The backend returned a different snapshot." }
+        return result
     }
 
     suspend fun transcribe(sessionId: String, audio: ByteArray, language: AnswerLanguage): String {
@@ -132,6 +163,9 @@ internal class WorldLensApi private constructor(private val origin: HttpUrl, pri
         val data = post("questions", input)
         check(data.getString("session_id") == sessionId && data.getString("language") == language.code) {
             "The server returned an answer for a different session or language."
+        }
+        check(choiceId == null || data.optString("analysis_id") == choiceId) {
+            "The server returned an answer for a different snapshot."
         }
         val choices = data.optJSONArray("candidates")
         return SourcedAnswer(
@@ -222,3 +256,36 @@ internal class WorldLensApi private constructor(private val origin: HttpUrl, pri
 }
 
 private fun timestamp(value: String): Instant = OffsetDateTime.parse(value).toInstant()
+
+internal fun parseSnapshot(data: JSONObject, sessionId: String, capturedAt: Instant): SnapshotAnalysis {
+    check(
+        data.getString("session_id") == sessionId && data.getString("privacy_state") == "redacted" &&
+            data.getString("mode") == "local" && timestamp(data.getString("captured_at")) == capturedAt,
+    ) { "The server returned an unverified camera snapshot." }
+    val status = when (data.getString("status")) {
+        "queued", "running" -> AnalysisStatus.Pending
+        "completed" -> AnalysisStatus.Completed
+        else -> AnalysisStatus.Failed
+    }
+    val evidence = if (status == AnalysisStatus.Completed) parseEvidence(data.getJSONObject("result")) else null
+    return SnapshotAnalysis(UUID.fromString(data.getString("id")).toString(), status, evidence)
+}
+
+private fun parseEvidence(result: JSONObject): FrameEvidence {
+    val issues = result.optJSONObject("image_quality")?.optJSONArray("issues") ?: JSONArray()
+    val poorView = (0 until issues.length()).any { issues.optString(it) in setOf("dark", "blurred", "obstructed") }
+    val observations = result.optJSONArray("objects") ?: JSONArray()
+    val detections = (0 until observations.length()).mapNotNull { index ->
+        val row = observations.optJSONObject(index) ?: return@mapNotNull null
+        if (row.optString("source") != "yolox" || row.isNull("model_revision") ||
+            row.optString("model_revision").isBlank()
+        ) return@mapNotNull null
+        val target = FindTarget.entries.firstOrNull { it.canonical == row.optString("source_label") }
+            ?: return@mapNotNull null
+        val bounds = row.optJSONArray("box") ?: return@mapNotNull null
+        if (bounds.length() != 4) return@mapNotNull null
+        val box = DetectionBox(bounds.optDouble(0), bounds.optDouble(1), bounds.optDouble(2), bounds.optDouble(3))
+        DetectedObject(target, row.optDouble("score"), box)
+    }
+    return FrameEvidence(result.optString("object_detection_status") == "completed", poorView, detections)
+}
