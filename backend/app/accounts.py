@@ -1,4 +1,4 @@
-"""Password verification, opaque sign-in sessions, and capture ownership."""
+"""Account creation, sign-in sessions, and capture ownership."""
 
 import hashlib
 import re
@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 
 from fastapi import HTTPException
 from sqlalchemy import and_, delete, or_, select
+from sqlalchemy.exc import IntegrityError
 
 from .models import Account, AccountLogin, CaptureSession, utcnow
 
@@ -64,9 +65,27 @@ class AccountAuth:
                 self._attempts.clear()
             attempts = self._attempts.get(client, 0)
             if self._total >= 24 or attempts >= 5 or not self._slots.acquire(blocking=False):
-                raise HTTPException(429, "Too many sign-in attempts. Try again in a minute.")
+                raise HTTPException(429, "Too many account requests. Try again in a minute.")
             self._attempts[client] = attempts + 1
             self._total += 1
+
+    def register(self, username, password, client):
+        if not isinstance(username, str) or not isinstance(password, str):
+            raise HTTPException(422, "Enter a username and password.")
+        self._admit(client)
+        try:
+            account = new_account(username, password, "user")
+            with self.factory.begin() as db:
+                db.add(account)
+                return account.username
+        except UnicodeEncodeError:
+            raise HTTPException(422, "Use valid text for your password.") from None
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        except IntegrityError:
+            raise HTTPException(409, "That username is unavailable. Choose another one.") from None
+        finally:
+            self._slots.release()
 
     def login(self, username, password, client):
         if not isinstance(username, str) or not isinstance(password, str) or len(password) > 128:

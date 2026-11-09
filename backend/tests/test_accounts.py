@@ -17,10 +17,11 @@ from app.streaming import Peer
 
 
 @pytest.fixture
-def env_accounts(tmp_path):
+def env_accounts(tmp_path, request):
     cfg = Settings(
         _env_file=None, database_url=f"sqlite:///{tmp_path / 'accounts_test.db'}",
         app_token=TOKEN, auth_mode="accounts", ai_mode="demo", auto_initialize=True,
+        allow_account_signup=getattr(request, "param", False),
         media_dir=tmp_path / "media", audit_dir=tmp_path / "logs",
     )
     app = create_app(cfg, start_worker=False, start_cleanup=False, redactor=TestRedactor())
@@ -96,6 +97,7 @@ def test_only_owners_and_consented_administrators_can_access_memory_or_video(env
 def test_login_expiry_logout_and_https(env_accounts, monkeypatch):
     monkeypatch.setattr("app.accounts.time", SimpleNamespace(monotonic=lambda: 10.0))
     app, client, _ = env_accounts
+    assert client.post("/auth/register", json={}).status_code == 404
     assert client.post("http://testserver/auth/login", json={}).status_code == 403
     invalid = client.post("/auth/login", json={"username": "alice", "password": "bad"})
     assert invalid.status_code == 401
@@ -126,6 +128,33 @@ def test_login_expiry_logout_and_https(env_accounts, monkeypatch):
     for _ in range(2):
         assert client.post("/auth/login", json={"username": "alice", "password": "bad"}).status_code == 401
     assert client.post("/auth/login", json={"username": "alice", "password": "bad"}).status_code == 429
+
+
+@pytest.mark.parametrize("env_accounts", [True], indirect=True)
+def test_browser_signup_creates_regular_users_with_the_existing_login_limits(env_accounts, monkeypatch):
+    monkeypatch.setattr("app.accounts.time", SimpleNamespace(monotonic=lambda: 10.0))
+    _, client, _ = env_accounts
+    password = "test-only-long-password"
+    details = {"username": " New.User ", "password": password}
+    assert client.get("/auth/mode").json() == {"mode": "accounts", "signup_enabled": True}
+    assert client.post("http://testserver/auth/register", json=details).status_code == 403
+    assert client.post("/auth/register", json=details | {"role": "admin"}).status_code == 422
+    assert client.post("/auth/register", json=details | {"password": "a" * 2048}).status_code == 413
+    assert client.post("/auth/register", json=details | {"password": "short"}).status_code == 422
+
+    created = client.post("/auth/register", json=details)
+    assert created.status_code == 201
+    assert created.json() == {"username": "new.user"}
+    assert client.post("/auth/register", json=details | {"username": "NEW.USER"}).status_code == 409
+
+    login = client.post("/auth/login", json={"username": "new.user", "password": password})
+    assert login.status_code == 200
+    assert login.json()["role"] == "user"
+    headers = {"Authorization": "Bearer " + login.json()["access_token"]}
+    assert client.get("/status", headers=headers).status_code == 200
+    assert client.get("/auth/users", headers=headers).status_code == 403
+    assert client.post("/auth/register", json=details | {"username": "invalid!"}).status_code == 422
+    assert client.post("/auth/register", json=details | {"username": "other-user"}).status_code == 429
 
 
 def test_legacy_mode_cannot_access_account_owned_rows(env_accounts, image_bytes):

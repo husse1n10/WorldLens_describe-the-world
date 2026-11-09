@@ -1,6 +1,6 @@
 # Switch WorldLens to user accounts on Windows
 
-The accounts branch includes browser sign-in, private session memory, Azure Read, and Azure Vision descriptions. Use `/app` in the phone browser and `/dashboard` on the laptop. The installed Android preview needs an updated build to sign in to an accounts-mode server.
+The accounts branch includes browser signup and sign-in, private session memory, Azure Read, and Azure Vision descriptions. Use `/app` in the phone browser and `/dashboard` on the laptop. The installed Android preview needs an updated build to sign in to an accounts-mode server.
 
 ## 1. Update the laptop
 
@@ -19,7 +19,7 @@ $files = @(
     'app\accounts.py', 'app\azure_read.py', 'app\azure_vision.py', 'app\config.py',
     'app\consent.py', 'app\main.py', 'app\middleware.py', 'app\models.py',
     'app\repository.py', 'app\schema_upgrade.py', 'app\schemas.py', 'app\streaming.py',
-    'scripts\create_user.py', 'web\app.js', 'web\index.html'
+    'scripts\create_user.py', 'web\app.js', 'web\index.html', 'web\styles.css'
 )
 foreach ($file in $files) {
     if (!(Test-Path -LiteralPath (Join-Path $sourceBackend $file) -PathType Leaf)) {
@@ -38,29 +38,32 @@ notepad .env
 
 ## 2. Enable sign-in
 
-In Notepad, set this value in `.env`. Replace the existing `AUTH_MODE` line if there is one.
+In Notepad, set these values in `.env`. Replace the existing lines if they are already present. `ALLOW_ACCOUNT_SIGNUP=true` lets people who can reach the server create regular user accounts from the sign-in page.
 
 ```dotenv
 AUTH_MODE=accounts
+ALLOW_ACCOUNT_SIGNUP=true
 ```
 
 Delete the `APP_TOKEN` line from `.env`. Keep your `DATABASE_URL`, media directory, `AI_MODE=local`, and the existing `AZURE_READ_*` and `AZURE_VISION_*` settings. Save and close Notepad. The database upgrade adds account tables and ownership fields to your existing database. Previous token-mode captures remain subject to normal expiry and are outside the new accounts' history.
 
-## 3. Create your first user and start WorldLens
+## 3. Start WorldLens and create a user
 
-Run these commands in the same terminal. Enter your chosen password twice when prompted. It must be at least 15 characters and stays hidden as you type.
+Run these commands in the same terminal.
 
 ```powershell
 .\.venv\Scripts\python scripts/init_db.py
 if ($LASTEXITCODE -ne 0) { throw 'Database setup failed.' }
-.\.venv\Scripts\python scripts/create_user.py hussein
-if ($LASTEXITCODE -ne 0) { throw 'Account creation failed.' }
 .\.venv\Scripts\python scripts/run.py --lan --port 8001
 ```
 
-Open `https://YOUR-LAPTOP-IP:8001/app`, refresh the page, and sign in as `hussein` with the password you created. The laptop dashboard is at `/dashboard` on the same address. If a different port is used, match the port in the startup log.
+Open `https://YOUR-LAPTOP-IP:8001/app` and select **Create account**. Enter a username and a password of at least 15 characters, confirm the password, then create the account. Sign in with those credentials. The laptop dashboard is at `/dashboard` on the same address. If a different port is used, match the port in the startup log.
 
-To add a second user, run `scripts/create_user.py` with a different username from a PowerShell window in `backend`. Add `--role admin` to create a demo administrator. Admin viewing requires the session owner's permission.
+To create a demo administrator, run this from a PowerShell window in `backend`. Admin viewing requires the session owner's permission.
+
+```powershell
+.\.venv\Scripts\python scripts/create_user.py monitor --role admin
+```
 
 ## Check separate identities when testing
 

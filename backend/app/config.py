@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
     database_url: SecretStr
     auth_mode: Literal["legacy", "accounts"] = "legacy"
+    allow_account_signup: bool = False
     app_token: SecretStr = SecretStr("")
     media_dir: Path = Path("media")
     audit_dir: Path = Path("logs")

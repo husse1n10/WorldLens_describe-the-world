@@ -86,6 +86,7 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
     inference = provider or InferenceProvider(cfg)
     protector = redactor or FaceRedactor(cfg.model_cache)
     accounts = AccountAuth(factory) if cfg.auth_mode == "accounts" else None
+    signup_enabled = accounts is not None and cfg.allow_account_signup
     hub = StreamHub(factory, cfg, protector, accounts=accounts)
 
     audit = AuditLog(cfg.audit_dir)
@@ -203,18 +204,34 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
 
     @app.get("/auth/mode")
     def auth_mode():
-        return {"mode": cfg.auth_mode}
+        return {"mode": cfg.auth_mode, **({"signup_enabled": True} if signup_enabled else {})}
 
-    @app.post("/auth/login")
-    async def login(request: Request):
-        if accounts is None:
-            raise HTTPException(404, "Account sign-in is disabled.")
+    async def credentials(request):
         try:
             data = await request.json()
         except (UnicodeError, ValueError):
             raise HTTPException(422, "Enter a username and password.") from None
         if not isinstance(data, dict):
             raise HTTPException(422, "Enter a username and password.")
+        return data
+
+    @app.post("/auth/register", status_code=201)
+    async def register(request: Request):
+        if not signup_enabled:
+            raise HTTPException(404, "Account creation is disabled.")
+        data = await credentials(request)
+        if data.keys() != {"username", "password"}:
+            raise HTTPException(422, "Enter a username and password.")
+        username = await asyncio.to_thread(
+            accounts.register, data["username"], data["password"], request.client.host if request.client else "",
+        )
+        return {"username": username}
+
+    @app.post("/auth/login")
+    async def login(request: Request):
+        if accounts is None:
+            raise HTTPException(404, "Account sign-in is disabled.")
+        data = await credentials(request)
         token, account, expiry = await asyncio.to_thread(
             accounts.login, data.get("username"), data.get("password"),
             request.client.host if request.client else "",

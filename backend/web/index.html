@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#f5f6fa">
   <title>Describe the World · Live</title>
   <link rel="stylesheet" href="/static/styles.css">
-  <script src="/static/app.js?v=accounts-azure-vision" defer></script>
+  <script src="/static/app.js?v=account-signup" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
@@ -36,7 +36,10 @@
       <form id="connect-form"><label for="token" id="token-label">App access token<input id="token" type="password" autocomplete="off" spellcheck="false" required minlength="32" aria-describedby="connection-status" placeholder="Paste your laptop’s access token"></label>
         <label for="username" id="username-label" hidden>Username<input id="username" type="text" maxlength="32" autocomplete="username" autocapitalize="none" spellcheck="false" disabled></label>
         <label for="password" id="password-label" hidden>Password<input id="password" type="password" maxlength="128" autocomplete="current-password" disabled></label>
-        <button type="submit" id="connect"><span id="connect-copy">Connect</span> <svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button></form>
+        <label for="confirm-password" id="confirm-password-label" hidden>Confirm password<input id="confirm-password" type="password" minlength="15" maxlength="128" autocomplete="new-password" disabled></label>
+        <button type="submit" id="connect"><span id="connect-copy">Connect</span> <svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+        <button id="signup-toggle" type="button" class="secondary" hidden>Create account</button>
+      </form>
       <button id="sign-out" type="button" class="secondary" hidden>Sign out</button>
       <p id="connection-status" class="small" role="status">Find the token in your laptop’s .env file. It stays in this tab’s memory.</p>
     </div>

@@ -49,16 +49,16 @@ class RequestMiddleware:
 
         try:
             path = scope["path"]
-            login = path.rstrip("/") == "/auth/login"
+            credential_request = path.rstrip("/") in ("/auth/login", "/auth/register")
             public = path in PUBLIC_PATHS or path.rstrip("/") == "/auth/mode"
-            if self.accounts and (login or not public) and scope["scheme"] != "https":
+            if self.accounts and (credential_request or not public) and scope["scheme"] != "https":
                 try:
                     local = ip_address((scope.get("client") or ("",))[0]).is_loopback
                 except ValueError:
                     local = False
                 if not local:
                     return await reject(403, "Use HTTPS for WorldLens accounts.")
-            if not (public or login):
+            if not (public or credential_request):
                 scheme, _, token = headers.get(b"authorization", b"").partition(b" ")
                 actor = None
                 if scheme.lower() == b"bearer" and token:
@@ -69,7 +69,7 @@ class RequestMiddleware:
                 if actor is None:
                     return await reject(401, "Sign in to WorldLens." if self.accounts else "Invalid app access token.")
                 scope.setdefault("state", {})["actor"] = actor
-            limit = 2048 if login else MAX_BODY
+            limit = 2048 if credential_request else MAX_BODY
             try:
                 length = int(headers.get(b"content-length", b"0"))
             except ValueError:

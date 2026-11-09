@@ -161,6 +161,7 @@ test('account-mode browser signs in with a password and clears user data on sign
   assert.equal(app.get('token-label').hidden, true);
   assert.equal(app.get('username-label').hidden, false);
   assert.equal(app.get('connect-copy').textContent, 'Sign in');
+  assert.equal(app.get('signup-toggle').hidden, true);
   app.get('username').value = 'monitor';
   app.get('password').value = 'test-only password';
   const requests = [];
@@ -189,4 +190,34 @@ test('account-mode browser signs in with a password and clears user data on sign
   assert.equal(app.state.session, null);
   assert.equal(app.get('admin-accounts').hidden, true);
   assert.equal(app.get('account-list').textContent, '');
+});
+
+test('browser signup checks the repeated password and returns to sign-in after creation', async () => {
+  const app = client({authMode:'accounts', signupEnabled:true});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(app.get('signup-toggle').hidden, false);
+  app.get('signup-toggle').onclick();
+  assert.equal(app.get('confirm-password-label').hidden, false);
+  assert.equal(app.get('password').autocomplete, 'new-password');
+  app.get('username').value = 'New.User';
+  app.get('password').value = 'test-only long password';
+  app.get('confirm-password').value = 'a different password';
+  const requests = [];
+  app.context.fetch = async (url, options) => {
+    requests.push({url, body:JSON.parse(options.body)});
+    return ok({username:'new.user'});
+  };
+  await app.get('connect-form').onsubmit({preventDefault(){}});
+  assert.equal(requests.length, 0);
+  assert.match(app.get('error').textContent, /Passwords do not match/);
+
+  app.get('confirm-password').value = app.get('password').value;
+  await app.get('connect-form').onsubmit({preventDefault(){}});
+  assert.deepEqual(requests, [{url:'/auth/register', body:{username:'New.User', password:'test-only long password'}}]);
+  assert.equal(app.get('username').value, 'new.user');
+  assert.equal(app.get('confirm-password-label').hidden, true);
+  assert.equal(app.get('password').value, '');
+  assert.equal(app.get('confirm-password').value, '');
+  assert.equal(app.get('connect-copy').textContent, 'Sign in');
+  assert.match(app.get('connection-status').textContent, /Account created/);
 });

@@ -1,7 +1,7 @@
 /* Local, same-origin client. Access tokens and camera frames are never put in storage. */
 "use strict";
 const $ = id => document.getElementById(id);
-const state = {token: "", authMode: "legacy", account: null, canManage: true, caps: null, session: null, allowed: false, selected: null,
+const state = {token: "", authMode: "legacy", signupEnabled: false, registering: false, account: null, canManage: true, caps: null, session: null, allowed: false, selected: null,
   pc: null, media: null, recorder: null, audio: null, generation: 0, busy: false,
   polling: false, frames: new Map(), questions: new Map(), signature: "", questionSignature: "", answer: "",
   view: "live", deleting: false, deletePending: false, recordRequest: false,
@@ -80,6 +80,9 @@ function controls() {
   $("connect").disabled = locked || state.deleting || !!state.account;
   $("token").disabled = locked || state.deleting || state.authMode === "accounts";
   for (const name of ["username", "password"]) $(name).disabled = $("connect").disabled || state.authMode !== "accounts";
+  $("confirm-password").disabled = $("connect").disabled || !state.registering;
+  $("signup-toggle").hidden = !state.signupEnabled;
+  $("signup-toggle").disabled = $("connect").disabled;
   $("connect-form").hidden = !!state.account;
   $("sign-out").hidden = !state.account;
   $("sign-out").disabled = state.deleting;
@@ -718,31 +721,59 @@ function clearAccount(message) {
   $("connection-status").textContent = message;
   controls();
 }
+function showAccountForm(registering) {
+  state.registering = registering;
+  $("confirm-password-label").hidden = !registering;
+  $("confirm-password").required = registering;
+  $("confirm-password").value = "";
+  $("password").value = "";
+  $("password").minLength = registering ? 15 : 0;
+  $("password").autocomplete = registering ? "new-password" : "current-password";
+  $("connect-copy").textContent = registering ? "Create account" : "Sign in";
+  $("signup-toggle").textContent = registering ? "Back to sign in" : "Create account";
+  $("setup-title").textContent = registering ? "Create a WorldLens account" : "Sign in to WorldLens";
+  $("connection-status").textContent = registering
+    ? "Choose a username and a password of at least 15 characters."
+    : "Use your WorldLens username and password.";
+}
 async function loadAuthMode() {
   try {
     const setup = await api("/auth/mode");
     if (setup.mode !== "accounts") return;
     state.authMode = "accounts";
+    state.signupEnabled = setup.signup_enabled === true;
     $("token").required = false; $("token-label").hidden = true;
     for (const name of ["username", "password"]) {
       $(name).required = true; $(name + "-label").hidden = false;
     }
-    $("connect-copy").textContent = "Sign in";
-    $("setup-title").textContent = "Sign in to WorldLens";
-    $("connection-status").textContent = "Use your WorldLens username and password.";
+    showAccountForm(false);
     controls();
   } catch (_) { /* Older servers use the original token form. */ }
 }
+$("signup-toggle").onclick = () => {
+  if (!state.signupEnabled || $("signup-toggle").disabled) return;
+  error(); showAccountForm(!state.registering); controls(); $("username").focus();
+};
 $("connect-form").onsubmit = async event => {
   event.preventDefault(); if ($("connect").disabled) return;
+  if (state.registering && $("password").value !== $("confirm-password").value) {
+    error("Passwords do not match."); $("confirm-password").focus(); return;
+  }
   const oldToken = state.token;
   state.busy = true; controls(); error();
-  let account = null;
+  let account = null, created = false;
   try {
     if (state.authMode === "accounts") {
-      account = await api("/auth/login", {method: "POST", body: {
-        username: $("username").value, password: $("password").value
-      }});
+      const body = {username: $("username").value, password: $("password").value};
+      if (state.registering) {
+        const result = await api("/auth/register", {method: "POST", body});
+        showAccountForm(false);
+        $("username").value = result.username;
+        $("connection-status").textContent = "Account created. Sign in with your new password.";
+        created = true;
+        return;
+      }
+      account = await api("/auth/login", {method: "POST", body});
       state.token = account.access_token;
     } else {
       state.token = $("token").value.trim();
@@ -771,7 +802,11 @@ $("connect-form").onsubmit = async event => {
   } catch (e) {
     if (account && !state.account) await api("/auth/logout", {method: "POST"}).catch(() => {});
     state.token = oldToken; error(e.message);
-  } finally { $("password").value = ""; state.busy = false; controls(); }
+  } finally {
+    $("password").value = ""; $("confirm-password").value = "";
+    state.busy = false; controls();
+    if (created) $("password").focus();
+  }
 };
 $("sign-out").onclick = async () => {
   if (!state.account) return;
