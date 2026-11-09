@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <!-- Local classroom builds use the WorldLens CA already installed on the test phone. -->
+    <debug-overrides>
+        <trust-anchors>
+            <certificates src="user" overridePins="false" />
+        </trust-anchors>
+    </debug-overrides>
+</network-security-config>
