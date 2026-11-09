@@ -6,6 +6,7 @@ from fastapi import HTTPException
 from sqlalchemy import delete, select
 
 from .azure_read import AZURE_READ_CONSENT_VERSION
+from .azure_vision import AZURE_VISION_CONSENT_VERSION
 from .deletion import queue_deletion, retry_deletions
 from .models import Analysis, CaptureSession, Question, utcnow
 
@@ -22,7 +23,7 @@ CONSENT_TEXT = (
 )
 
 
-def require_allowed(db, identifier, *, capture=False, cloud=False, azure_read=False):
+def require_allowed(db, identifier, *, capture=False, cloud=False, azure_version=None):
     session = db.get(CaptureSession, str(identifier))
     if session is None:
         raise HTTPException(404, "Session not found.")
@@ -30,8 +31,11 @@ def require_allowed(db, identifier, *, capture=False, cloud=False, azure_read=Fa
         raise HTTPException(403, "Permission is not granted or has been revoked.")
     if capture and session.stopped_at is not None:
         raise HTTPException(409, "Session stopped. Start a new consented session.")
-    azure_consent = session.consent_version == AZURE_READ_CONSENT_VERSION
-    if (cloud or azure_read) and (not session.cloud_allowed or azure_consent != azure_read):
+    if cloud:
+        azure_scope = session.consent_version in (AZURE_READ_CONSENT_VERSION, AZURE_VISION_CONSENT_VERSION)
+        if azure_scope or not session.cloud_allowed:
+            raise HTTPException(403, "This session has no permission for cloud processing.")
+    if azure_version and (session.consent_version != azure_version or not session.cloud_allowed):
         raise HTTPException(403, "This session has no permission for cloud processing.")
     return session
 

@@ -27,6 +27,8 @@ class Settings(BaseSettings):
     arabic_text_enabled: bool = False
     azure_read_endpoint: str = ""
     azure_read_key: SecretStr = SecretStr("")
+    azure_vision_endpoint: str = ""
+    azure_vision_key: SecretStr = SecretStr("")
     object_detection_enabled: bool = True
     image_enhancement_enabled: bool = True
     auto_initialize: bool = False
@@ -56,12 +58,16 @@ class Settings(BaseSettings):
             raise ValueError("Generate an APP_TOKEN with python scripts/setup_env.py")
         if self.ai_mode not in ("demo", "remote", "local", "hf_space"):
             raise ValueError("AI_MODE must be demo, local, hf_space or remote")
-        azure_key = self.azure_read_key.get_secret_value()
-        if (self.azure_read_endpoint or azure_key) and (
-            self.ai_mode != "local" or not ENDPOINT.fullmatch(self.azure_read_endpoint)
-            or not azure_key or not azure_key.isascii() or any(c.isspace() for c in azure_key)
+        for name, endpoint, secret in (
+            ("Azure Read", self.azure_read_endpoint, self.azure_read_key),
+            ("Azure Vision", self.azure_vision_endpoint, self.azure_vision_key),
         ):
-            raise ValueError("Azure Read requires AI_MODE=local and a Document Intelligence endpoint and key.")
+            azure_key = secret.get_secret_value()
+            if (endpoint or azure_key) and (
+                self.ai_mode != "local" or not ENDPOINT.fullmatch(endpoint)
+                or not azure_key or not azure_key.isascii() or any(c.isspace() for c in azure_key)
+            ):
+                raise ValueError(f"{name} requires AI_MODE=local and its resource endpoint and key.")
         if self.ai_mode == "hf_space" and (self.hf_space.count("/") != 1 or ":" in self.hf_space):
             raise ValueError("HF_SPACE must be your Hugging Face owner/space name.")
         if not 1 <= self.capture_retention_minutes <= 1440 or not 1 <= self.max_session_frames <= 5000:

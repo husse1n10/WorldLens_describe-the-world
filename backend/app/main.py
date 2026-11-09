@@ -22,6 +22,7 @@ from sqlalchemy.orm import sessionmaker
 from .audit import AuditLog
 from .azure_read import AZURE_READ_CONSENT_VERSION, AzureReadError, read_frame
 from .azure_read import MAX_IMAGE_BYTES as AZURE_MAX_BYTES
+from .azure_vision import AZURE_VISION_CONSENT_VERSION, AzureVisionError, describe_frame
 from .config import Settings
 from .consent import (
     CONSENT_TEXT,
@@ -51,7 +52,7 @@ from .repository import (
 )
 from .schema_upgrade import initialize_schema
 from .schemas import (
-    AzureReadRequest,
+    AzureImageRequest,
     ConsentRequest,
     Language,
     QuestionRequest,
@@ -89,6 +90,7 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
     audit = AuditLog(cfg.audit_dir)
     local_models = getattr(inference, "local", None)
     azure_enabled = cfg.ai_mode == "local" and bool(cfg.azure_read_endpoint) and local_models is not None
+    vision_enabled = cfg.ai_mode == "local" and bool(cfg.azure_vision_endpoint) and local_models is not None
     consent_text = LOCAL_CONSENT_TEXT if cfg.ai_mode == "local" else CONSENT_TEXT
     if local_models:
         local_models.telemetry.observer = audit.event
@@ -219,6 +221,7 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             "consent_text": consent_text,
             "consent_version": CONSENT_VERSION,
             "azure_read_consent_version": AZURE_READ_CONSENT_VERSION if azure_enabled else None,
+            "azure_vision_consent_version": AZURE_VISION_CONSENT_VERSION if vision_enabled else None,
             "retention_minutes": cfg.capture_retention_minutes,
             "privacy_ready": (cfg.model_cache / "face_detection_yunet.onnx").is_file(),
             "arabic_text_enabled": bool(local_models and cfg.arabic_text_enabled),
@@ -291,6 +294,8 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             return await erase_session(identifier)
         if body.version == AZURE_READ_CONSENT_VERSION and not (azure_enabled and body.cloud_allowed):
             raise HTTPException(422, "Azure Read consent requires the configured Azure reading option.")
+        if body.version == AZURE_VISION_CONSENT_VERSION and not (vision_enabled and body.cloud_allowed):
+            raise HTTPException(422, "Azure Vision consent requires the configured Azure description option.")
 
         def grant():
             with LIFECYCLE_LOCK, factory.begin() as db:
@@ -444,13 +449,15 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             )
         return await inference.answer(path, question, language)
 
-    def azure_snapshot(identifier, session_id):
+    def azure_snapshot(identifier, session_id, scan_mode, consent_version):
         with LIFECYCLE_LOCK, factory() as db:
             row = db.get(Analysis, str(identifier))
             if row is None or row.session_id != str(session_id):
                 raise HTTPException(404, "Snapshot not found in this session.")
-            require_allowed(db, session_id, capture=True, azure_read=True)
-            if (row.request_options or {}).get("mode") != "read" or (utcnow() - row.captured_at).total_seconds() > 90:
+            require_allowed(db, session_id, capture=True, azure_version=consent_version)
+            if (row.request_options or {}).get("mode") != scan_mode:
+                raise HTTPException(409, f"Choose a {scan_mode.title()} image before using Azure.")
+            if scan_mode == "read" and (utcnow() - row.captured_at).total_seconds() > 90:
                 raise HTTPException(409, "Take a fresh Read snapshot before using Azure.")
             path, mode, captured_at = question_source(factory, cfg, identifier)
             try:
@@ -459,19 +466,21 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             except OSError as exc:
                 raise HTTPException(404, "The protected snapshot is unavailable.") from exc
             if len(image) > AZURE_MAX_BYTES:
-                raise HTTPException(413, "The protected snapshot exceeds the Azure Read size limit.")
+                raise HTTPException(413, "The protected snapshot exceeds the Azure size limit.")
             if hashlib.sha256(image).hexdigest() != row.image_sha256:
                 raise HTTPException(409, "The protected snapshot changed. Take a new snapshot.")
             return image, path, mode, captured_at
 
     @app.post("/analyses/{identifier}/azure-read", dependencies=auth)
-    async def azure_read(identifier: UUID, body: AzureReadRequest):
+    async def azure_read(identifier: UUID, body: AzureImageRequest):
         if not azure_enabled:
             raise HTTPException(503, "Azure Read is not configured on this laptop.")
         if interactive_lock.locked():
             raise HTTPException(429, "Another voice or question request is running.")
         async with interactive_lock, inference.interactive() if hasattr(inference, "interactive") else contextlib.nullcontext():
-            image, path, mode, captured_at = await asyncio.to_thread(azure_snapshot, identifier, body.session_id)
+            image, path, mode, captured_at = await asyncio.to_thread(
+                azure_snapshot, identifier, body.session_id, "read", AZURE_READ_CONSENT_VERSION,
+            )
             question = "Read the visible text in this frame." if body.language == "en" else "Lisez le texte visible dans cette image."
             try:
                 lines = await read_frame(cfg.azure_read_endpoint, cfg.azure_read_key.get_secret_value(), image)
@@ -486,6 +495,36 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
                 save_answer, factory, identifier, question, answer, mode, captured_at, body.language,
             )
             return response | {"read_provider": provider_name}
+
+    @app.post("/analyses/{identifier}/azure-describe", dependencies=auth)
+    async def azure_describe(identifier: UUID, body: AzureImageRequest):
+        if not vision_enabled:
+            raise HTTPException(503, "Azure Vision is not configured on this laptop.")
+        if interactive_lock.locked():
+            raise HTTPException(429, "Another voice or question request is running.")
+        async with interactive_lock:
+            image, _, mode, captured_at = await asyncio.to_thread(
+                azure_snapshot, identifier, body.session_id, "describe", AZURE_VISION_CONSENT_VERSION,
+            )
+            try:
+                caption, objects = await describe_frame(
+                    cfg.azure_vision_endpoint, cfg.azure_vision_key.get_secret_value(), image,
+                )
+            except AzureVisionError as exc:
+                raise HTTPException(503, str(exc)) from exc
+            answer = caption + (" Possible objects: " + ", ".join(objects) + "." if objects else "")
+            if body.language == "fr":
+                try:
+                    answer = await local_models.run(local_models.translate, answer, "en", "fr", priority=0)
+                except (OSError, ValueError) as exc:
+                    raise HTTPException(503, "The laptop could not translate the Azure description.") from exc
+                if not answer.strip():
+                    raise HTTPException(503, "The laptop could not translate the Azure description.")
+            question = "Describe this image." if body.language == "en" else "Décrivez cette image."
+            response = await asyncio.to_thread(
+                save_answer, factory, identifier, question, answer, mode, captured_at, body.language,
+            )
+            return response | {"description_provider": "azure"}
 
     @app.post("/questions", dependencies=auth)
     async def ask(body: QuestionRequest):
