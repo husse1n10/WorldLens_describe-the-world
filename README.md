@@ -2,6 +2,28 @@
 
 # WorldLens — v0.8.2
 
+## Azure classroom demo
+
+Open [WorldLens on your phone](https://worldlens-demo.francecentral.cloudapp.azure.com/app) and the [dashboard on your laptop](https://worldlens-demo.francecentral.cloudapp.azure.com/dashboard). Sign in with the same WorldLens account on both devices to view your own session.
+
+1. On the phone, choose **English** or **Français**, then select **Start with permission**. Once the camera is live, point it at a clear sign until a frame appears in **Memory**.
+2. On the laptop, select **Refresh** under **Phone session**, choose the active **Live** session, and select **Open selected session** to see the protected stream and recent frames.
+3. Turn the phone camera away from the sign. Select **Record question**, ask what the sign said, review the transcript, and select **Ask assistant**. Use **Memory → Past questions → Read answer aloud** to replay the answer.
+
+For a single photo, select **Open sign camera → Read sign**. With separate consent, WorldLens covers detected faces and sends that snapshot to Azure Document Intelligence Read. The text is read as printed. Choose the matching language before opening the camera. **Repeat sign text** replays the reading.
+
+| Component | Azure demo setup |
+|---|---|
+| Web app and API | Ubuntu VM with Caddy for HTTPS and one FastAPI process managed by `worldlens.service` |
+| Live video | WebRTC through the VM’s authenticated coturn relay over TCP 3478. The relay connects to the private peer on the same VM. |
+| Database and media | MySQL on the VM stores accounts, session metadata, OCR, detections, timestamps and questions. Protected image files are in the backend’s configured media directory. |
+| Spoken questions | Whisper transcribes on the VM. CLIP and stored text help find frames, and the vision-language model answers using the selected evidence. |
+| Spoken output | Piper uses Lessac for English and Siwis for French on the VM. The browser’s voice is the fallback. |
+
+The deployed backend uses `AUTH_MODE=accounts` and `AI_MODE=local` in `backend/.env`. See [the settings example](backend/.env.example) for `DATABASE_URL`, the Azure Read settings, `PIPER_SIGN_DIR`, and the TURN host and secret settings. Keep credentials in the VM’s runtime configuration. CPU model installation uses `requirements-ai.txt` and `scripts/download_models.py`.
+
+Phone live video through TURN and English/French sign playback have been confirmed. The full spoken-question flow in both languages and the separate laptop dashboard are part of the final acceptance pass. See the [submission checklist](docs/ASSIGNMENT_REQUIREMENTS.md) for evaluation and handoff items.
+
 This update adds a pinned local **YOLOX-S object detector** with positions/boxes/model scores in every scan mode, original-preserving image enhancement for visual analysis, evidence-based fallback descriptions, and searchable object metadata. It keeps OCR on the original protected pixels. The source-only update needs one new model download; the offline update includes that model. See the linked update guide before replacing files in a running installation.
 
 **Camera-free testing:** Live now has **Test a saved image → Upload image → Analyze image**, using the same protected analysis and memory flow. See [saved-image testing and installation](docs/V080_IMAGE_UPLOAD.md). A [generated Arabic pharmacy image](docs/test-images/arabic-pharmacy.png) is included for a first functional test. Settings also shows whether Arabic text processing is enabled on the server.
@@ -14,9 +36,9 @@ The **Live, Memory and Settings** redesign, interactive priority, verified OCR r
 
 A phone camera, a laptop, and free pretrained models. This update builds on the supplied Flutter/FastAPI project and adds **WebRTC, permission before capture, face covering, recent visual memory, and a separate web dashboard**.
 
-**No training and no paid API are required.** Pretrained weights come from their publishers through Hugging Face, RapidAI/ModelScope and OpenCV. The default runs on your laptop; Hugging Face cloud hosting is optional and depends on your account’s free eligibility and quota.
+The local setup uses pretrained weights from Hugging Face, RapidAI/ModelScope and OpenCV. Optional hosted services depend on the account’s eligibility and quota.
 
-## Start here
+## Local Windows setup
 
 For a fresh installation, read [SETUP_WINDOWS.md](SETUP_WINDOWS.md), then the optional Arabic steps in [UPGRADE_V080_WINDOWS.md](UPGRADE_V080_WINDOWS.md). The quickest demo uses the phone browser on Android or iPhone and the laptop dashboard. The included Flutter client retains its v0.4 implementation; its earlier analyzer and widget-test results are historical evidence, not a new v0.8.0 run. No verified APK is included. Native iOS builds still need macOS/Xcode; the browser route works without building an iOS app.
 
@@ -41,7 +63,7 @@ The first model download is several GB and can take a long time. It is not train
 - **Face protection:** OpenCV YuNet detects faces; generously sized solid covers are applied before AI, dashboard video or image storage. It does not identify people. If processing fails, the frame is discarded. Detection is imperfect, so test with consenting people in a controlled scene.
 - **Remember:** sharp, well-lit, changed frames are sampled, with one active analysis per camera and a bounded queue. All frames, including bookmarked ones, expire after 15 minutes by default. No full video is saved.
 - **Local AI:** SmolVLM-500M describes images; YOLOX-S supplies possible object detections; RapidOCR reads text; OpenAI CLIP matches questions with stored images; Whisper base transcribes speech. English/French translation uses pretrained Marian models. CLIP is for retrieval, not answer generation. Generic doors/signs are outside YOLOX's fixed vocabulary; a missed detection does not establish absence.
-- **Ask and hear:** select a frame or ask about the last five minutes. Replies include the evidence frame’s timestamp. The phone’s installed voice reads answers aloud. Browser voice recording accepts Android WebM and iPhone MP4 audio.
+- **Ask and hear:** select a frame or ask about the last five minutes. Replies include the evidence frame’s timestamp. With Piper configured, English and French answers use the server voices. The phone’s installed voice provides fallback playback. Browser voice recording accepts Android WebM and iPhone MP4 audio.
 - **Dashboard:** open `/dashboard` on the laptop to view protected video, recent frames and questions. `/app` is the accessible phone page.
 - **Database:** SQLite provides an immediate local start. MySQL remains supported for the course database deployment. Additive migration leaves existing v0.3 data intact but inaccessible to the new privacy flow until normal retention removes it; old sessions do not acquire consent automatically.
 
@@ -76,6 +98,6 @@ Backend tests use an isolated temporary SQLite database by default. For MySQL va
 
 For a synthetic WebRTC run in environments that cannot enumerate interfaces, use `python -m pytest -q --webrtc-loopback` from `backend`. The explicit option applies only to the synthetic stream test and records loopback scope; it does not verify phone/LAN streaming. The normal discovery test is retained. See [evaluation workflow](docs/EVALUATION_WORKFLOW.md) for a camera-free HTTP runner that records actual speed/source/OCR observations and keeps unjudged answers and missing tester feedback marked as unmeasured. Its executable [test tools ZIP](updates/WorldLens_test_tools.zip) works with the existing environment without updating app source.
 
-Run one server process only. The bounded AI worker, WebRTC peers and consent locks live in that process. This is a classroom LAN prototype, not a multi-user public service. It must not be used to decide whether walking or crossing is safe.
+Run one server process only. The bounded AI worker, WebRTC peers and consent locks live in that process. Use WorldLens in a controlled classroom demo with consenting participants. Keep independent mobility aids in use for walking and crossing.
 
 Older files under `docs/` are retained as development history. Use `docs/V082_VISUAL_EVIDENCE.md` and `docs/ASSIGNMENT_REQUIREMENTS.md` for the current code and submission checklist. Earlier logs and screenshots are historical evidence, not new v0.8.2 device validation.
