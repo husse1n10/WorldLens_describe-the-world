@@ -4,28 +4,21 @@
 window.worldLensMobile = (() => {
   const views = ["home", "sign", "live", "question", "memory", "settings"];
   const titles = {home: "Home", sign: "Read a sign", live: "Live camera", question: "Ask a question", memory: "Memory", settings: "Settings"};
-  const signStates = {
-    off: ["Camera off", "plain"],
-    connecting: ["Camera connecting", "busy"],
-    live: ["Camera live", "live"],
-    reading: ["Reading sign", "busy"],
-    result: ["Sign text ready", "result"],
-    "no-text": ["No text found", "problem"],
-    connection: ["Connection interrupted", "problem"],
-    retry: ["Try another photo", "problem"],
-    blocked: ["Camera access blocked", "problem"],
+  const signTones = {
+    off: "plain", connecting: "busy", live: "live", reading: "busy", result: "result",
+    "no-text": "problem", connection: "problem", retry: "problem", blocked: "problem",
   };
   const questionStates = {
-    ready: ["Ready for a question", "plain", "Speak or type a question about what the camera saw."],
-    microphone: ["Microphone connecting", "busy", "Your browser may ask for microphone access."],
-    recording: ["Recording", "recording", "Recording. Speak now. Select Stop recording when you are done."],
-    transcribing: ["Checking what you said", "busy", "Transcribing your recording."],
-    review: ["Check your question", "plain", "Review the words below, then send your question or record again."],
-    sending: ["Looking at the evidence", "busy", "WorldLens is checking your recent camera memory."],
-    answer: ["Answer ready", "result", "Answer ready. Read it below or play it aloud."],
-    "voice-error": ["Recording needs attention", "problem", ""],
-    "send-error": ["Question not sent", "problem", ""],
-    "empty-question": ["Enter a question", "problem", "Type a question or start recording."],
+    ready: ["Ready for a question", "plain"],
+    microphone: ["Waiting for the microphone…", "busy"],
+    recording: ["Recording. Speak now.", "recording"],
+    transcribing: ["Checking what you said…", "busy"],
+    review: ["Check your question", "plain"],
+    sending: ["Looking for an answer…", "busy"],
+    answer: ["Answer ready", "result"],
+    "voice-error": ["Try again", "problem"],
+    "send-error": ["Question not sent", "problem"],
+    "empty-question": ["Enter a question", "problem"],
   };
   const memoryFilters = {all: "all", frames: "frames", signs: "signs", questions: "questions"};
   const signs = [];
@@ -35,6 +28,7 @@ window.worldLensMobile = (() => {
   let opening = null;
   let questionStage = "ready";
   let questionIssue = "";
+  let typing = false;
   let micExplained = false;
   let micOrigin = null;
   let recordingSince = 0;
@@ -47,18 +41,12 @@ window.worldLensMobile = (() => {
     if ($(id).textContent !== value) $(id).textContent = value;
   }
 
-  function card(name, label, tone, copy) {
-    $(name + "-state").dataset.tone = tone;
-    write(name + "-state-title", label);
-    const status = name === "sign" ? "sign-status" : "voice-hint";
-    write(status, copy);
-  }
-
   function showView(view, focus) {
     const next = views.includes(view) ? view : "home";
     if (state.view !== next && state.caps) {
       const leavingSign = state.view === "sign" && ((state.signCamera && state.media) || opening === "sign");
-      if (leavingSign) {
+      const leavingQuestionSetup = state.view === "question" && opening === "live";
+      if (leavingSign || leavingQuestionSetup) {
         opening = null;
         void stopStream();
       }
@@ -94,9 +82,16 @@ window.worldLensMobile = (() => {
 
   async function openCamera(kind) {
     const sign = kind === "sign";
+    const view = state.view;
+    const forQuestion = view === "question";
     const button = $(sign ? "open-sign-camera" : "start");
     if (opening || button.disabled || (sign && state.media)) return;
-    if (!sign && $("mode").value === "find" && !$("target").value.trim()) {
+    const options = captureOptions();
+    if (forQuestion) {
+      options.mode = "describe";
+      options.target = "";
+    }
+    if (!sign && options.mode === "find" && !options.target) {
       $("camera-options").open = true;
       $("target").focus();
       return;
@@ -104,12 +99,19 @@ window.worldLensMobile = (() => {
     const origin = document.activeElement;
     opening = kind;
     try {
-      await start(sign);
+      await start(sign, options);
     } finally {
+      const cancelled = opening !== kind;
       opening = null;
       render();
-      // Browser permission can return focus to the body after hiding its trigger.
-      if (state.view === kind) focusAfterAction(kind + "-heading", origin.hidden ? origin : document.body);
+      if (!cancelled && state.view === view) {
+        if (forQuestion && !$("question-workspace").hidden) {
+          focusAfterAction($("record").hidden ? "question" : "record", origin);
+        } else {
+          // Browser permission can return focus to the body after hiding its trigger.
+          focusAfterAction(view + "-heading", origin.hidden ? origin : document.body);
+        }
+      }
     }
   }
 
@@ -125,7 +127,10 @@ window.worldLensMobile = (() => {
     signStage = stage;
     signCopy = copy;
     if (stage !== "no-text") retry = null;
-    if (state.view === "sign") renderSign();
+    if (state.view === "sign") {
+      renderSign();
+      if (stage === "result" && document.activeElement === $("read-sign")) $("sign-result-label").focus();
+    }
   }
 
   function retryHint() {
@@ -139,28 +144,40 @@ window.worldLensMobile = (() => {
     const pending = opening === "sign";
     const signAvailable = Boolean(state.caps?.azure_sign_consent_version && state.caps.privacy_ready);
     const liveOn = !state.signCamera && Boolean(state.media || state.pc);
-    const waiting = (signStage === "live" && !videoReady) || (pending && signStage === "off");
+    const waiting = !videoReady && (pending || signStage === "live");
     const stage = waiting ? "connecting" : signStage;
-    const [title, tone] = signStates[stage];
     const blocked = !signAvailable || liveOn;
     const copy = !state.caps?.privacy_ready ? "Face protection must be ready before you use the camera."
       : !state.caps.azure_sign_consent_version ? "Sign reading is unavailable on this server."
       : liveOn ? "Stop the live camera before opening the sign camera."
-      : waiting && signStage !== "connecting" ? "Getting the camera preview ready."
+      : waiting && signStage !== "connecting" ? "Opening camera…"
       : signCopy;
-    $("sign-status").lang = stage === "no-text" && retryHint() ? retry.language : "en";
-    card("sign", blocked ? "Camera unavailable" : title, blocked ? "problem" : tone, copy);
+    const hint = retryHint();
+    const result = Boolean(state.signResult);
+    const aiming = (signOn || pending) && !result;
+    $("sign-state").dataset.tone = blocked ? "problem" : signTones[stage];
+    $("sign-status").lang = hint ? hint.language : "en";
+    write("sign-status", copy);
     $("sign-result-card").hidden = $("sign-result").hidden;
-    $("view-sign").dataset.result = String(Boolean(state.signResult));
+    $("view-sign").dataset.result = String(result);
+    $("view-sign").dataset.aiming = $("app-shell").dataset.aiming = String(aiming);
+    $("sign-preview").hidden = !signOn && !pending;
     $("open-sign-camera").hidden = signOn || pending;
-    write("open-sign-camera", stage === "blocked" || stage === "retry" ? "Try again" : "Open sign camera");
+    write("open-sign-camera", stage === "blocked" || stage === "retry" ? "Try again" : "Open camera");
     $("read-sign").hidden = !signOn && !pending;
     $("read-sign").setAttribute("aria-disabled", String(!videoReady || Boolean(state.signRead)));
-    $("read-sign").classList.toggle("primary", !state.signResult);
-    $("read-sign").classList.toggle("secondary", Boolean(state.signResult));
+    $("read-sign").classList.toggle("primary", !result);
+    $("read-sign").classList.toggle("secondary", result);
+    write("take-photo-label", result ? "Take another photo" : "Take photo");
     $("stop-sign-camera").hidden = !signOn && !pending;
-    $("repeat-sign").hidden = !state.signResult && !retryHint();
-    write("play-sign-label", state.signResult ? "Play sign text" : "Play retry hint");
+    const replay = $("repeat-sign");
+    const replaySlot = $(hint ? "sign-hint-actions" : "sign-controls");
+    if (replay.parentElement !== replaySlot) replaySlot.prepend(replay);
+    $("sign-hint-actions").hidden = !hint;
+    replay.hidden = !result && !hint;
+    replay.classList.toggle("primary", result);
+    replay.classList.toggle("secondary", !result);
+    write("play-sign-label", result ? "Read aloud" : "Hear hint");
   }
 
   function setQuestionStage(stage) {
@@ -188,42 +205,55 @@ window.worldLensMobile = (() => {
   }
 
   function renderQuestion() {
-    const available = state.allowed && !state.signCamera && state.canManage;
+    const connecting = opening === "live";
+    const hasContext = state.pc || state.frames.size || state.selectedFrame || state.imageSession || state.answerId;
+    const available = state.allowed && !state.signCamera && state.canManage && !connecting && Boolean(hasContext);
     $("question-gate").hidden = available;
     $("question-workspace").hidden = !available;
     if (!available) {
-      write("question-gate-copy", state.signCamera && state.media
-        ? "Stop the sign camera, then start live camera to ask about the scene."
-        : "Start a live camera session or choose a saved frame in Memory.");
+      $("question-camera").disabled = $("start").disabled;
+      write("question-gate-copy", connecting ? "Opening camera…"
+        : !state.caps?.privacy_ready ? "Camera unavailable. Check Settings."
+        : state.signCamera && state.media ? "Stop the sign camera first."
+        : "Let WorldLens see what you’re asking about.");
       return;
     }
     const recording = state.recorder?.state === "recording";
     const hasAnswer = Boolean(state.answerId);
     const stage = state.recordRequest ? "microphone" : recording ? "recording" : state.recordJob?.transcribing ? "transcribing"
       : questionStage === "answer" && !hasAnswer ? "ready" : questionStage;
-    const [title, tone, status] = questionStates[stage];
+    const [title, tone] = questionStates[stage];
     const inProgress = ["microphone", "recording", "transcribing"].includes(stage);
-    const retrying = ["review", "voice-error", "send-error"].includes(stage);
+    const review = stage === "review" || stage === "send-error";
+    const voiceError = stage === "voice-error";
     const sending = stage === "sending";
     const voice = Boolean(state.caps?.voice_input);
-    card("question", title, tone, questionIssue || (stage === "ready" && !voice ? "Type a question about what the camera saw." : status));
+    const showDraft = !inProgress && !hasAnswer && (typing || !voice || review || sending);
+    $("question-state").dataset.tone = tone;
+    write("question-state-title", stage === "ready" && state.pc?.connectionState === "connected" ? "Camera ready" : title);
+    write("voice-hint", questionIssue);
+    $("voice-hint").hidden = !questionIssue;
+    $("question-preview").hidden = !state.media || !!state.selectedFrame || stage !== "ready" || typing;
     $("recording-visual").hidden = !recording;
     $("record-elapsed").hidden = !recording;
     if (recording) {
       const elapsed = Math.floor(Math.max(0, performance.now() - recordingSince) / 1000);
       write("record-elapsed", "0:" + String(Math.min(elapsed, 15)).padStart(2, "0"));
     }
-    $("question-draft").hidden = inProgress || hasAnswer;
-    $("question-draft").dataset.review = String(retrying);
+    $("question-draft").hidden = !showDraft;
+    $("question-draft").dataset.review = String(review);
+    $("question-context").hidden = !state.selectedFrame || inProgress || hasAnswer || sending;
     $("question").readOnly = sending;
-    write("question-label", retrying ? "Your question" : "Type your question");
-    $("record").hidden = !voice || retrying || sending || hasAnswer;
+    write("question-label", review ? "Your question" : "Type your question");
+    $("record").hidden = !voice || (!inProgress && (typing || review || voiceError || sending || hasAnswer));
     $("record").removeAttribute("aria-pressed");
-    $("record-again").hidden = !voice || !retrying || hasAnswer;
+    $("record-again").hidden = !voice || inProgress || hasAnswer || !(review || voiceError);
     $("record-again").disabled = $("record").disabled;
-    $("ask").hidden = inProgress || hasAnswer;
-    $("ask").classList.toggle("primary", !voice || retrying);
-    $("ask").classList.toggle("secondary", voice && !retrying);
+    $("record-again").classList.toggle("primary", voiceError);
+    $("record-again").classList.toggle("secondary", !voiceError);
+    $("type-question").hidden = !voice || inProgress || hasAnswer || review || sending;
+    write("type-question", typing ? "Record instead" : "Type instead");
+    $("ask").hidden = !showDraft;
     write("ask", sending ? "Sending…" : stage === "send-error" ? "Try again" : "Send question");
     $("cancel-recording").hidden = !inProgress;
     $("answer-card").hidden = !hasAnswer;
@@ -236,6 +266,7 @@ window.worldLensMobile = (() => {
       void record();
       return;
     }
+    typing = false;
     micOrigin = document.activeElement;
     if (micExplained) {
       void record();
@@ -373,6 +404,7 @@ window.worldLensMobile = (() => {
     const live = state.pc?.connectionState === "connected";
     $("camera-indicator").dataset.active = String(cameraOn);
     write("camera-indicator-text", cameraOn ? "Camera on" : opening ? "Connecting" : "Camera off");
+    if (!connected || !sign) $("app-shell").dataset.aiming = "false";
     if (!connected) return;
     write("mobile-account", state.account ? "Signed in as " + state.account.username : "Connected with an access token.");
     $("edit-connection").hidden = Boolean(state.account);
@@ -387,7 +419,7 @@ window.worldLensMobile = (() => {
     $("session-bar").hidden = !state.session && !opening;
     $("session-privacy").hidden = !state.session;
     if (state.deletePending) $("session-privacy").open = true;
-    const slot = $(sign ? "sign-preview" : "live-preview");
+    const slot = $(sign ? "sign-preview" : state.view === "question" ? "question-preview" : "live-preview");
     if ($("camera-preview").parentElement !== slot) slot.append($("camera-preview"));
     if (sign) renderSign();
     if (state.view === "question") renderQuestion();
@@ -407,8 +439,12 @@ window.worldLensMobile = (() => {
     for (const name of ["home", "memory", "settings"]) $("nav-" + name).onclick = () => showView(name, true);
     for (const kind of ["all", "signs"]) $("show-" + kind).onclick = () => showMemory(kind);
     $("home-sign").onclick = () => { showView("sign", true); void openCamera("sign"); };
-    $("home-live").onclick = $("question-camera").onclick = () => { showView("live", true); void openCamera("live"); };
-    $("home-question").onclick = $("live-question").onclick = () => showView("question", true);
+    $("home-question").onclick = () => {
+      showView("question", true);
+      if (!$("question-gate").hidden) void openCamera("live");
+    };
+    $("question-camera").onclick = () => openCamera("live");
+    $("live-question").onclick = () => showView("question", true);
     $("open-sign-camera").onclick = () => openCamera("sign");
     $("start").onclick = () => openCamera("live");
     $("stop").onclick = $("stop-sign-camera").onclick = stopCamera;
@@ -430,6 +466,11 @@ window.worldLensMobile = (() => {
       }
     };
     $("record").onclick = $("record-again").onclick = startRecording;
+    $("type-question").onclick = () => {
+      typing = !typing;
+      setQuestionStage("ready");
+      $(typing ? "question" : "record").focus();
+    };
     $("allow-microphone").onclick = () => {
       $("microphone-dialog").close();
       micExplained = true;
@@ -448,6 +489,7 @@ window.worldLensMobile = (() => {
       stopPlayback();
       clearAnswer();
       $("question").value = "";
+      typing = false;
       setQuestionStage("ready");
       controls();
       ($("record").hidden ? $("question") : $("record")).focus();
@@ -485,6 +527,7 @@ window.worldLensMobile = (() => {
     clearMemory() {
       signs.length = 0;
       retry = null;
+      typing = false;
       setQuestionStage("ready");
       renderMemory();
     },

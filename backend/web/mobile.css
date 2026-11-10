@@ -108,7 +108,6 @@ main { flex: 1; min-inline-size: 0; padding: 1.1rem max(1rem, env(safe-area-inse
   text-align: start;
 }
 .task-card strong { display: block; font-size: 1.22rem; line-height: 1.2; }
-.task-card small { display: block; margin-block-start: .24rem; font-weight: 500; color: var(--muted); font-size: .92rem; }
 .task-icon, .permission-icon {
   display: grid;
   place-items: center;
@@ -195,7 +194,48 @@ main { flex: 1; min-inline-size: 0; padding: 1.1rem max(1rem, env(safe-area-inse
 }
 .camera-empty svg { inline-size: 2rem; block-size: 2rem; }
 .video-caption { position: absolute; inset: auto .6rem .55rem; padding: .2rem .45rem; border-radius: .4rem; color: white; background: #0b1626; font-size: .79rem; }
+.sign-heading-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .85rem; }
+#sign-status { color: var(--ink); font-size: 1rem; font-weight: 680; }
+:is(#sign-preview, #question-preview) .video-caption { display: none; }
 #view-sign[data-result="true"] .camera-preview { aspect-ratio: 4 / 1; max-block-size: 6rem; }
+
+.app-shell[data-aiming="true"] :is(.phone-header, .phone-dock) { display: none; }
+.app-shell[data-aiming="true"] main { padding: 0; }
+.app-shell[data-aiming="true"] :is(#error, .session-controls) { margin: 1rem; }
+#view-sign[data-aiming="true"] {
+  display: flex;
+  flex-direction: column;
+  gap: .5rem;
+  min-block-size: 100vh;
+  min-block-size: 100dvh;
+  padding-block-start: max(.5rem, env(safe-area-inset-top));
+}
+#view-sign[data-aiming="true"] .sign-heading-row { padding-inline: .85rem; }
+#view-sign[data-aiming="true"] h1 { font-size: 1.4rem; }
+#view-sign[data-aiming="true"] #sign-state { margin-inline: .85rem; padding: .55rem .75rem; }
+#view-sign[data-aiming="true"] #sign-reader { display: flex; flex: 1; flex-direction: column; gap: 0; }
+#sign-hint-actions { margin: 0 .85rem .5rem; }
+#view-sign[data-aiming="true"] #sign-preview { display: flex; flex: 1; min-block-size: 10rem; }
+#view-sign[data-aiming="true"] .camera-preview {
+  flex: 1;
+  aspect-ratio: auto;
+  max-block-size: none;
+  border: 0;
+  border-radius: 0;
+}
+#view-sign[data-aiming="true"] #sign-controls {
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 1;
+  padding: .6rem max(.85rem, env(safe-area-inset-right)) max(.6rem, env(safe-area-inset-bottom)) max(.85rem, env(safe-area-inset-left));
+  background: white;
+  border-block-start: 1px solid var(--line);
+}
+@media (max-height: 30rem) {
+  #view-sign[data-aiming="true"] #sign-preview { min-block-size: 7rem; }
+  #view-sign[data-aiming="true"] #sign-controls { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+}
+
 .recording-visual { align-content: center; gap: .6rem; background: #f8f1f3; color: var(--danger); font-weight: 800; }
 .recording-visual svg { inline-size: min(80%, 14rem); block-size: 5rem; stroke-width: 2.6; }
 .task-controls { gap: .55rem; }

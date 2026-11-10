@@ -51,6 +51,7 @@ function expireMemory() {
   if (state.answerId && expired(state.answerExpires)) clearAnswer("This answer has expired.");
   if (state.selectedFrame && expired(state.selectedFrame.expires_at)) {
     selectFrame(null); $("question-source").textContent = "Selected frame expired. Choose a new frame or search recent memory.";
+    if (mobile && state.view === "question") error($("question-source").textContent);
   }
   const candidates = state.candidates.filter(frame => !expired(frame.expires_at));
   if (candidates.length !== state.candidates.length) renderCandidates(candidates);
@@ -346,7 +347,7 @@ async function readSign() {
     $("sign-result").lang = language;
     $("sign-result").hidden = false;
     mobile?.saveSign(state.signResult, capturedAt);
-    signStatus(mobile ? "Sign text ready. Read it below or play it aloud." : "Sign text ready. Swipe to read it or select Repeat sign text.", "result");
+    signStatus(mobile ? "Sign text ready." : "Sign text ready. Swipe to read it or select Repeat sign text.", "result");
     if ($("auto-speak").checked) void playSpeech(state.signResult);
   } catch (e) {
     if (state.signRead !== request || document.hidden) return;
@@ -601,7 +602,7 @@ function permission(kind = "camera") {
     : "Everyone agrees that WorldLens administrators may view this session’s protected video and memory.";
   $("permission-error").hidden = true;
   $("cloud-label").hidden = !requiresCloud;
-  const readLabel = mobile ? "Take photo and read" : "Read sign";
+  const readLabel = mobile ? "Take photo" : "Read sign";
   $("cloud-copy").textContent = signCamera ? "I agree to sending one face-covered photo to Microsoft Azure each time I select " + readLabel + "."
     : azure ? `I agree to sending this one face-covered image to Microsoft Azure for ${azureRead ? "reading" : "scene description"}.` : "They also agree to sending selected covered images to the configured cloud AI provider.";
   $("permission-copy").textContent = signCamera ? "The camera preview stays on this device. Each time you select " + readLabel + ", WorldLens covers detected faces and sends one photo to Microsoft Azure. Face detection can miss people. Azure may keep the image and result for up to 24 hours." + (mobile ? " Recognized text stays in temporary Memory in this tab." : "")
@@ -762,26 +763,30 @@ async function refreshSessions() {
   if (!data.items.length) { const empty = element("option", "No sessions yet — start on your phone"); empty.value = ""; $("sessions").append(empty); }
   if ([...$("sessions").options].some(o => o.value === previous)) $("sessions").value = previous;
 }
-async function start(signCamera = false) {
+async function start(signCamera = false, options = captureOptions()) {
   if ($(signCamera ? "open-sign-camera" : "start").disabled) return;
   state.busy = true; error(); controls(); const generation = ++state.generation;
   const publisher = $("role").value === "publisher";
+  const permissionFirst = signCamera || (mobile && publisher);
   try {
-    if (signCamera) {
-      const agreed = await permission("sign-camera");
+    if (permissionFirst) {
+      const agreed = await permission(signCamera ? "sign-camera" : "camera");
       if (generation !== state.generation || document.hidden) return;
-      if (!agreed) { signStatus("Sign camera cancelled. Open it when ready."); return; }
+      if (!agreed) {
+        if (signCamera) signStatus(mobile ? "Camera cancelled." : "Sign camera cancelled. Open it when ready.");
+        return;
+      }
     }
     clearMemory(); state.allowed = false;
     if (publisher) {
       if (!navigator.mediaDevices?.getUserMedia) throw new Error("Camera access needs HTTPS with a trusted certificate (or localhost on the laptop). See SETUP_WINDOWS.md.");
-      if (!signCamera && $("mode").value === "find" && !$("target").value.trim()) throw new Error("Enter the object to find.");
+      if (!signCamera && options.mode === "find" && !options.target) throw new Error("Enter the object to find.");
       const session = await api("/sessions", {method: "POST"});
       if (generation !== state.generation) return;
       state.session = session.id; state.signCamera = signCamera;
       if (document.hidden) { await revoke(); return; }
       controls();
-      if (!signCamera) {
+      if (!permissionFirst) {
         const agreed = await permission();
         if (generation !== state.generation) return;
         if (!agreed || document.hidden) { await revoke(); return; }
@@ -809,7 +814,7 @@ async function start(signCamera = false) {
         $("live-status").textContent = "Sign camera on";
         $("preview-label").textContent = "This preview stays on this device. Select Read sign to send one protected photo to Azure.";
         $("stream-detail").textContent = "";
-        signStatus(mobile ? "Camera live. Point at a sign, then take a photo." : "Sign camera open. Aim at the sign and select Read sign.", "live");
+        signStatus(mobile ? "Camera ready. Point at the sign." : "Sign camera open. Aim at the sign and select Read sign.", "live");
         if (!mobile && state.view === "live") $("read-sign").focus({preventScroll: true});
         return;
       }
@@ -848,7 +853,7 @@ async function start(signCamera = false) {
       controls();
     };
     await pc.setLocalDescription(await pc.createOffer()); await gather(pc);
-    const answer = await api(`/sessions/${state.session}/webrtc`, {method: "POST", body: {sdp: pc.localDescription.sdp, type: "offer", role: publisher ? "publisher" : "viewer", options: captureOptions()}});
+    const answer = await api(`/sessions/${state.session}/webrtc`, {method: "POST", body: {sdp: pc.localDescription.sdp, type: "offer", role: publisher ? "publisher" : "viewer", options}});
     if (generation !== state.generation) return;
     await pc.setRemoteDescription(answer);
     $("stream-detail").textContent = "Useful covered frames are remembered automatically. The first AI result may take a few minutes on a laptop.";
@@ -862,7 +867,7 @@ async function start(signCamera = false) {
         : "The sign camera could not open. Check your camera and connection, then try again.",
         e.name === "NotAllowedError" ? "blocked" : "retry");
     } else error(mobile && e.name === "NotAllowedError"
-      ? "Camera access blocked. Allow it in your browser’s site settings, then select Start live camera."
+      ? "Camera access blocked. Allow it in your browser’s site settings, then try again."
       : e.message);
     if (publisher && state.allowed && state.session) await api(`/sessions/${state.session}/stop`, {method: "POST"}).catch(() => {});
   } finally { state.busy = false; controls(); void poll(); }
@@ -1181,7 +1186,7 @@ if (!mobile) {
 }
 $("show-frames").onclick = () => showMemory("frames");
 $("show-questions").onclick = () => showMemory("questions");
-$("open-questions").onclick = () => { showMemory("questions"); showView("memory"); };
+if (!mobile) $("open-questions").onclick = () => { showMemory("questions"); showView("memory"); };
 $("large-text").onchange = () => document.documentElement.classList.toggle("large-text", $("large-text").checked);
 $("auto-speak").onchange = () => { if (!$("auto-speak").checked) stopPlayback(); };
 window.addEventListener("hashchange", () => { const view = location.hash.slice(1); if (mobile || ["live", "memory", "settings"].includes(view)) showView(view); });

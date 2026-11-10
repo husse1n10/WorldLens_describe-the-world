@@ -7,9 +7,9 @@
   <title>WorldLens · Home</title>
   <link rel="icon" href="/static/worldlens.svg" type="image/svg+xml">
   <link rel="manifest" href="/static/worldlens.webmanifest">
-  <link rel="stylesheet" href="/static/mobile.css?v=bright-1">
-  <script src="/static/mobile.js?v=bright-1" defer></script>
-  <script src="/static/app.js?v=bright-1" defer></script>
+  <link rel="stylesheet" href="/static/mobile.css?v=bright-2">
+  <script src="/static/mobile.js?v=bright-2" defer></script>
+  <script src="/static/app.js?v=bright-2" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
@@ -30,7 +30,7 @@
   <symbol id="i-shield" viewBox="0 0 24 24"><path d="m12 2 8 3v6c0 5-8 11-8 11S4 16 4 11V5l8-3Z"/><path d="m8 11 3 3 5-6"/></symbol>
 </svg>
 
-<div class="app-shell">
+<div id="app-shell" class="app-shell">
   <header class="phone-header">
     <span class="wordmark"><span class="brand-icon"><svg aria-hidden="true"><use href="#i-eye"/></svg></span>WorldLens</span>
     <span id="camera-indicator" class="camera-indicator"><span id="camera-indicator-text">Camera off</span></span>
@@ -75,41 +75,38 @@
         <h1 id="home-heading" tabindex="-1">What would you like to do?</h1>
       </div>
       <div class="home-actions">
-        <button id="home-sign" class="task-card" type="button" aria-labelledby="home-sign-label" aria-describedby="home-sign-copy">
+        <button id="home-sign" class="task-card" type="button">
           <span class="task-icon"><svg aria-hidden="true"><use href="#i-scan"/></svg></span>
-          <span><strong id="home-sign-label">Read a sign</strong><small id="home-sign-copy">Take a photo and hear the text.</small></span>
+          <strong>Read a sign</strong>
           <svg class="chevron" aria-hidden="true"><use href="#i-right"/></svg>
         </button>
-        <button id="home-question" class="task-card" type="button" aria-labelledby="home-question-label" aria-describedby="home-question-copy">
+        <button id="home-question" class="task-card" type="button">
           <span class="task-icon"><svg aria-hidden="true"><use href="#i-voice"/></svg></span>
-          <span><strong id="home-question-label">Ask a question</strong><small id="home-question-copy">Speak or type. Listen to the answer.</small></span>
-          <svg class="chevron" aria-hidden="true"><use href="#i-right"/></svg>
-        </button>
-        <button id="home-live" class="task-card" type="button" aria-labelledby="home-live-label" aria-describedby="home-live-copy">
-          <span class="task-icon"><svg aria-hidden="true"><use href="#i-camera"/></svg></span>
-          <span><strong id="home-live-label">Start live camera</strong><small id="home-live-copy">Use the camera to describe what’s around you.</small></span>
+          <strong>Ask a question</strong>
           <svg class="chevron" aria-hidden="true"><use href="#i-right"/></svg>
         </button>
       </div>
     </section>
 
     <section id="view-sign" class="screen" aria-labelledby="sign-heading" hidden>
-      <button class="back-button" type="button" data-view="home"><svg aria-hidden="true"><use href="#i-left"/></svg>Home</button>
-      <h1 id="sign-heading" tabindex="-1">Read a sign</h1>
+      <div class="sign-heading-row">
+        <button class="back-button" type="button" data-view="home"><svg aria-hidden="true"><use href="#i-left"/></svg>Home</button>
+        <h1 id="sign-heading" tabindex="-1">Read a sign</h1>
+      </div>
       <div id="sign-state" class="status-card" data-tone="plain">
-        <strong id="sign-state-title">Camera off</strong>
         <p id="sign-status" role="status" aria-atomic="true">Open the sign camera to get started.</p>
       </div>
       <div id="sign-reader" class="stack" hidden>
-        <div id="sign-preview"></div>
+        <div id="sign-hint-actions" class="stack task-controls" hidden></div>
         <section id="sign-result-card" class="result-card" aria-labelledby="sign-result-label" hidden>
-          <h2 id="sign-result-label" class="section-kicker">Sign says</h2>
+          <h2 id="sign-result-label" class="section-kicker" tabindex="-1">Sign says</h2>
           <div id="sign-result" class="result-text" dir="auto" hidden></div>
         </section>
-        <div class="stack task-controls">
+        <div id="sign-preview" hidden></div>
+        <div id="sign-controls" class="stack task-controls">
           <button id="open-sign-camera" class="button primary" type="button" disabled>Open sign camera</button>
-          <button id="repeat-sign" class="button primary" type="button" hidden><svg aria-hidden="true"><use href="#i-sound"/></svg><span id="play-sign-label">Play sign text</span></button>
-          <button id="read-sign" class="button primary" type="button" hidden aria-disabled="true"><svg aria-hidden="true"><use href="#i-photo"/></svg>Take photo and read</button>
+          <button id="repeat-sign" class="button primary" type="button" hidden><svg aria-hidden="true"><use href="#i-sound"/></svg><span id="play-sign-label">Read aloud</span></button>
+          <button id="read-sign" class="button primary" type="button" hidden aria-disabled="true"><svg aria-hidden="true"><use href="#i-photo"/></svg><span id="take-photo-label">Take photo</span></button>
           <button id="stop-sign-camera" class="button danger-outline" type="button" hidden><svg aria-hidden="true"><use href="#i-stop"/></svg>Stop camera</button>
         </div>
       </div>
@@ -166,23 +163,29 @@
       <button class="back-button" type="button" data-view="home"><svg aria-hidden="true"><use href="#i-left"/></svg>Home</button>
       <h1 id="question-heading" tabindex="-1">Ask a question</h1>
       <div id="question-gate" class="card stack">
-        <h2>Give WorldLens something to look at</h2>
-        <p id="question-gate-copy">Start a live camera session or choose a saved frame in Memory.</p>
-        <button id="question-camera" class="button primary" type="button">Start live camera</button>
-        <button id="question-memory" class="button secondary" type="button" data-view="memory">Open Memory</button>
+        <p id="question-gate-copy" role="status">Let WorldLens see what you’re asking about.</p>
+        <button id="question-camera" class="button primary" type="button">Use camera</button>
       </div>
       <div id="question-workspace" class="stack" hidden>
         <div id="question-state" class="status-card" data-tone="plain">
-          <div class="status-heading"><strong id="question-state-title" tabindex="-1">Ready for a question</strong><span id="record-elapsed" aria-hidden="true" hidden>0:00</span></div>
-          <p id="voice-hint" role="status" aria-atomic="true">Speak or type a question about what the camera saw.</p>
+          <div class="status-heading">
+            <div role="status" aria-atomic="true">
+              <strong id="question-state-title" tabindex="-1">Ready for a question</strong>
+              <p id="voice-hint" hidden></p>
+            </div>
+            <span id="record-elapsed" aria-hidden="true" hidden>0:00</span>
+          </div>
         </div>
+        <div id="question-preview" hidden></div>
         <div id="recording-visual" class="recording-visual" aria-hidden="true" hidden>
           <svg viewBox="0 0 200 80"><path d="M8 35v10m10-18v26m10-21v16m10-31v46m10-52v58m10-47v36m10-52v68m10-61v54m10-46v38m10-57v76m10-58v40m10-54v68m10-58v48m10-33v18m10-35v52m10-44v36m10-30v24m10-20v16m10-26v36" /></svg>
           <span>Recording</span>
         </div>
-        <div id="question-draft" class="card">
+        <div id="question-context" class="stack" hidden>
           <p id="question-source" class="support">Search recent session memory</p>
           <button id="use-memory" class="button secondary compact" type="button" hidden>Use recent memory instead</button>
+        </div>
+        <div id="question-draft" class="card" hidden>
           <label for="question"><span id="question-label">Type your question</span>
             <textarea id="question" rows="3" maxlength="1000" placeholder="What did the last sign say?" dir="auto"></textarea>
           </label>
@@ -196,14 +199,13 @@
         <div id="candidate-frames" class="stack" aria-label="Possible matching frames" hidden></div>
         <div class="stack task-controls">
           <button id="record" class="button primary" type="button" disabled>Start recording</button>
-          <button id="ask" class="button secondary" type="button" disabled>Send question</button>
+          <button id="ask" class="button primary" type="button" hidden disabled>Send question</button>
           <button id="record-again" class="button secondary" type="button" hidden>Record again</button>
+          <button id="type-question" class="text-button" type="button" hidden>Type instead</button>
           <button id="cancel-recording" class="button secondary" type="button" hidden>Cancel recording</button>
           <button id="speak" class="button primary" type="button" hidden disabled><svg aria-hidden="true"><use href="#i-play"/></svg>Play answer</button>
           <button id="new-question" class="button secondary" type="button" hidden>Ask another question</button>
         </div>
-        <button id="open-questions" class="text-button" type="button">View past answers</button>
-        <p id="inference-status" class="support"></p>
       </div>
     </section>
 
@@ -254,6 +256,7 @@
         <h2 id="privacy-heading">Camera and privacy</h2>
         <p>Ask everyone in view before you start. Stop the camera at any time. To remove saved frames and answers, use <strong>Stop and delete session</strong>.</p>
         <p class="support">Face covering can miss people. Descriptions can be wrong. Use your usual mobility aid.</p>
+        <button id="settings-live" class="button secondary" type="button" data-view="live">Live camera tools</button>
         <a class="button secondary" href="/dashboard">Open laptop dashboard</a>
       </section>
       <section class="card stack" aria-labelledby="account-heading">
@@ -271,6 +274,7 @@
         <summary>Server details</summary>
         <p id="processing-badge" class="support">Connect to get started</p>
         <p id="model-status" class="support"></p>
+        <p id="inference-status" class="support"></p>
         <dl class="readiness">
           <div><dt>Face protection</dt><dd id="privacy-status">Not checked</dd></div>
           <div><dt>Voice input</dt><dd id="voice-status">Not checked</dd></div>
