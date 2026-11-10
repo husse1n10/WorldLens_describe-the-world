@@ -288,7 +288,15 @@ async function readSign() {
     const result = await api(`/sessions/${session}/read-sign`, {method: "POST", body, signal: request.signal});
     if (state.signRead !== request || document.hidden) return;
     if (!result.text) {
-      signStatus("No clear text detected. Move closer, hold the phone steady, and select Read sign again.");
+      if (result.retry_hint && !expired(result.expires_at)) {
+        $("sign-result").textContent = result.retry_hint;
+        $("sign-result").lang = language;
+        $("sign-result").hidden = false;
+        signStatus(language === "fr" ? "Texte illisible. Réessayez." : "No readable text. Try another photo.");
+        if ($("auto-speak").checked) void playSpeech({...result, text: result.retry_hint, language});
+      } else {
+        signStatus("No clear text detected. Center the sign in the camera and try another photo.");
+      }
       return;
     }
     if (expired(result.expires_at)) {

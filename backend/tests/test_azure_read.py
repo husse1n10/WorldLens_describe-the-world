@@ -1,4 +1,5 @@
 import asyncio
+import io
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import uuid4
@@ -7,6 +8,7 @@ import httpx
 import pytest
 from conftest import TOKEN
 from fastapi.testclient import TestClient
+from PIL import Image, ImageDraw
 
 from app.accounts import new_account
 from app.azure_read import (
@@ -226,6 +228,43 @@ def test_live_read_reports_failure_or_revocation_without_guessing(azure_app, ima
     assert response.status_code == {"empty": 200, "unavailable": 503, "revoked": 403}[outcome], response.text
     if outcome == "empty":
         assert response.json()["text"] == ""
+
+
+@pytest.mark.parametrize(("scene", "language", "starts_with"), [
+    ("dark", "en", "The photo is too dark"),
+    ("flat", "fr", "Tenez le téléphone"),
+    ("sharp", "en", "I couldn't read the sign"),
+])
+def test_empty_sign_read_speaks_one_retry_hint(azure_app, image_bytes, monkeypatch, tmp_path,
+                                             scene, language, starts_with):
+    app, client = azure_app
+    app.state.settings.piper_sign_dir = tmp_path
+    identifier = session(client, version=AZURE_SIGN_CONSENT_VERSION)
+    photo = Image.new("RGB", (100, 80), color="black" if scene == "dark" else "white")
+    if scene == "sharp":
+        ImageDraw.Draw(photo).rectangle((22, 17, 79, 64), fill="black")
+    encoded = io.BytesIO()
+    photo.save(encoded, format="JPEG")
+    monkeypatch.setattr(app.state.redactor, "apply", lambda _: RedactedFrame(encoded.getvalue(), 0))
+
+    async def no_text(*_):
+        return []
+
+    async def voice(directory, requested_language, hint):
+        assert (directory, requested_language) == (tmp_path, language)
+        assert hint.startswith(starts_with)
+        return "UklGRg=="
+
+    monkeypatch.setattr("app.main.read_frame", no_text)
+    monkeypatch.setattr("app.main.piper_audio", voice)
+    response = client.post(
+        f"/sessions/{identifier}/read-sign", data={"voice_language": language},
+        files={"image": ("sign.jpg", image_bytes, "image/jpeg")},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["text"] == ""
+    assert response.json()["retry_hint"].startswith(starts_with)
+    assert response.json()["audio_wav"] == "UklGRg=="
 
 
 @pytest.mark.parametrize("safe_location", [True, False])

@@ -98,7 +98,7 @@ test('missing text and network errors tell the user how to retry', async () => {
   await openCamera(app);
   app.context.fetch = async () => ok({text: ''});
   await app.get('read-sign').onclick();
-  assert.match(app.get('sign-status').textContent, /No clear text detected. Move closer/);
+  assert.match(app.get('sign-status').textContent, /No clear text detected. Center the sign/);
   assert.equal(app.get('repeat-sign').hidden, true);
   app.context.fetch = async () => { throw new TypeError('Failed to fetch'); };
   await app.get('read-sign').onclick();
@@ -137,6 +137,23 @@ test('sign audio uses the selected language, replays without a request, and stop
   assert.equal(players[1].playing, false);
   assert.equal(app.get('repeat-sign').hidden, true);
   assert.deepEqual(app.revoked, players.map(player => player.src));
+});
+
+test('an unreadable photo shows and speaks one retry hint without another upload', async () => {
+  const {app, sent, captured} = setup();
+  await openCamera(app);
+  app.get('language').value = 'fr';
+  const hint = 'Tenez le téléphone bien immobile et reprenez la photo.';
+  app.context.fetch = async (url, options) => {
+    sent.push({url, options});
+    return ok({text: '', retry_hint: hint, expires_at: '2099-01-01T00:00:00Z'});
+  };
+  await app.get('read-sign').onclick();
+  assert.equal(captured(), 1);
+  assert.equal(sent.length, 3);
+  assert.equal(app.get('sign-result').textContent, hint);
+  assert.equal(app.get('repeat-sign').hidden, true);
+  assert.deepEqual(app.spoken.map(({text, lang}) => [text, lang]), [[hint, 'fr-FR']]);
 });
 
 test('blocked sign audio uses the device voice and releases the audio URL', async () => {

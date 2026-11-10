@@ -38,6 +38,7 @@ from .consent import (
     revoke,
 )
 from .deletion import queue_deletion, retry_deletions
+from .image_processing import sign_retry_hint
 from .media import MAX_AUDIO_BYTES, MAX_IMAGE_BYTES, normalize_audio, normalize_image
 from .memory import needs_selection, retrieve
 from .middleware import RequestMiddleware
@@ -593,11 +594,16 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             expires_at = utcnow() + timedelta(minutes=cfg.capture_retention_minutes)
             text_value = "\n".join(lines)
             result = {"text": text_value, "expires_at": iso(expires_at)}
-            if cfg.piper_sign_dir and voice_language and text_value:
-                audio = await piper_audio(cfg.piper_sign_dir, voice_language, text_value)
+            if voice_language and (cfg.piper_sign_dir or not text_value):
+                speech = text_value
+                if not speech:
+                    speech = await asyncio.to_thread(sign_retry_hint, protected.jpeg, voice_language)
+                    result["retry_hint"] = speech
+                if cfg.piper_sign_dir:
+                    audio = await piper_audio(cfg.piper_sign_dir, voice_language, speech)
+                    if audio:
+                        result["audio_wav"] = audio
                 await asyncio.to_thread(check_read_permission)
-                if audio:
-                    result["audio_wav"] = audio
             return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
     @app.post("/analyses/{identifier}/azure-read", dependencies=auth)
