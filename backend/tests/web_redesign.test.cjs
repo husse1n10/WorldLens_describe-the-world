@@ -14,6 +14,17 @@ test('navigation shows one destination, focuses its heading and preserves permis
   assert.equal(app.state.view,'memory'); assert.equal(app.get('frames-content').hidden,true); assert.equal(app.get('questions-content').hidden,false);
 });
 
+test('the question shortcut and consent dialog focus their headings', async () => {
+  const app = client();
+  app.state.caps = {privacy_ready: true, consent_text: 'Everyone must agree.'};
+  app.get('go-to-question').onclick();
+  assert.equal(app.document.activeElement, app.get('question-title'));
+  const permission = app.permission();
+  assert.equal(app.document.activeElement, app.get('permission-title'));
+  app.get('deny').onclick();
+  assert.equal(await permission, false);
+});
+
 test('new questions do not replace or detach an existing focused read button', () => {
   const app=client(); app.renderQuestions([question]); const node=app.state.questions.get(question.id).node;
   const button=node.children[3]; button.focus(); app.renderQuestions([{...question,id:'q-new'},question]);
@@ -63,6 +74,7 @@ test('turning off automatic speech retains the answer and its replay metadata', 
   app.context.fetch=async()=>ok({id:'q-answer',answer:'Une réponse.',language:'fr',expires_at:'2099-01-01T00:00:00Z',sources:[]});
   await app.ask(); assert.equal(app.spoken.length,0); assert.equal(app.state.answerId,'q-answer'); assert.equal(app.get('answer').lang,'fr');
   assert.equal(app.get('speak').disabled,false);
+  assert.match(app.get('answer-status').textContent, /Answer ready.*Read answer aloud/);
 });
 
 test('Piper plays a new answer and replays it from Memory', async () => {
@@ -245,7 +257,7 @@ test('voice status announces recording, transcription, and when to review the qu
   assert.match(app.get('voice-hint').textContent, /Transcribing your question/);
   transcribe(ok({text:'What is on the sign?'}));
   await pending;
-  assert.match(app.get('voice-hint').textContent, /Transcript ready.*Ask assistant/);
+  assert.match(app.get('voice-hint').textContent, /Transcript ready.*Send question/);
   assert.equal(app.get('question').value, 'What is on the sign?');
   assert.equal(app.document.activeElement, app.get('question'));
 });
@@ -255,7 +267,7 @@ test('successful connection clears the password field and collapses setup', asyn
   app.context.fetch=async()=>ok({mode:'local',model:'test model',privacy_ready:true,voice_input:true,languages:['en','fr'],retention_minutes:15});
   await app.get('connect-form').onsubmit({preventDefault(){}});
   assert.equal(app.get('token').value,''); assert.equal(app.get('connection-panel').open,false);
-  assert.equal(app.get('connection-summary').textContent,'Laptop connected'); assert.equal(app.get('start').disabled,false);
+  assert.equal(app.get('connection-summary').textContent,'Connected'); assert.equal(app.get('start').disabled,false);
 });
 
 test('failed session-list refresh does not roll back a successfully validated connection', async () => {

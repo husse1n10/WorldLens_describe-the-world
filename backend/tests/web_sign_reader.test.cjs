@@ -47,7 +47,7 @@ async function openCamera(app) {
 test('sign camera requires separate Azure consent before opening and never uploads until asked', async () => {
   const {app, sent, cameraRequests, captured} = setup();
   const opening = app.get('open-sign-camera').onclick();
-  assert.match(app.get('cloud-copy').textContent, /each time I select Read sign/);
+  assert.match(app.get('cloud-copy').textContent, /each time I select Take photo and read/);
   app.get('everyone').checked = true;
   app.get('allow').onclick();
   assert.equal(app.get('permission-error').hidden, false);
@@ -102,7 +102,7 @@ test('missing text and network errors tell the user how to retry', async () => {
   assert.equal(app.get('repeat-sign').hidden, true);
   app.context.fetch = async () => { throw new TypeError('Failed to fetch'); };
   await app.get('read-sign').onclick();
-  assert.match(app.get('sign-status').textContent, /Check your internet connection.*Read sign again/);
+  assert.match(app.get('sign-status').textContent, /Check your internet connection.*Take photo and read again/);
   assert.equal(app.get('read-sign')['aria-disabled'], 'false');
 });
 
