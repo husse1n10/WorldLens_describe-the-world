@@ -365,6 +365,12 @@ dialog > * + * { margin-block-start: .75rem; }
 dialog h2 { font-size: 1.55rem; }
 dialog p { color: var(--muted); overflow-wrap: anywhere; }
 
+.tutorial-dialog { inline-size: min(26rem, calc(100% - 1.5rem)); }
+.tutorial-list { display: grid; gap: .5rem; margin: 0; padding-inline-start: 1.5rem; }
+.tutorial-list li { padding-inline-start: .15rem; }
+.tutorial-secondary { display: flex; flex-wrap: wrap; gap: .35rem; }
+.tutorial-secondary button { flex: 1 1 7rem; }
+
 @media (max-width: 23rem) {
   .task-card { gap: .55rem; padding-inline: .7rem; }
   .task-icon { inline-size: 2.45rem; block-size: 2.45rem; }

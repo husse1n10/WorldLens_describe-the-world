@@ -7,8 +7,8 @@
   <title>WorldLens · Home</title>
   <link rel="icon" href="/static/worldlens.svg" type="image/svg+xml">
   <link rel="manifest" href="/static/worldlens.webmanifest">
-  <link rel="stylesheet" href="/static/mobile.css?v=bright-3">
-  <script src="/static/mobile.js?v=bright-3" defer></script>
+  <link rel="stylesheet" href="/static/mobile.css?v=bright-4">
+  <script src="/static/mobile.js?v=bright-4" defer></script>
   <script src="/static/app.js?v=bright-3" defer></script>
 </head>
 <body>
@@ -249,6 +249,10 @@
     <section id="view-settings" class="screen" aria-labelledby="settings-heading" hidden>
       <button class="back-button" type="button" data-view="home"><svg aria-hidden="true"><use href="#i-left"/></svg>Home</button>
       <h1 id="settings-heading" tabindex="-1">Settings</h1>
+      <section class="card stack" aria-labelledby="help-heading">
+        <h2 id="help-heading">Help</h2>
+        <button id="tutorial-open" class="button secondary" type="button">Quick tutorial</button>
+      </section>
       <section class="card stack" aria-labelledby="voice-heading">
         <h2 id="voice-heading">Voice and reading</h2>
         <label for="language">Spoken answer language
@@ -314,6 +318,41 @@
   </div>
 </div>
 
+<dialog id="tutorial-dialog" class="tutorial-dialog" aria-labelledby="tutorial-read-title">
+  <p id="tutorial-progress" class="section-kicker">Quick tutorial · Step 1 of 3</p>
+  <div id="tutorial-read" class="stack">
+    <span class="permission-icon"><svg aria-hidden="true"><use href="#i-scan"/></svg></span>
+    <h2 id="tutorial-read-title" tabindex="-1" aria-describedby="tutorial-progress">Read a sign</h2>
+    <ol class="tutorial-list">
+      <li>Tap <strong>Read a sign</strong> and allow the camera.</li>
+      <li>Point at the sign and tap <strong>Take photo</strong>.</li>
+      <li>Tap <strong>Read aloud</strong> to hear the words.</li>
+    </ol>
+    <p>Tap <strong>Stop camera</strong> when you’re done.</p>
+  </div>
+  <div id="tutorial-ask" class="stack" hidden>
+    <span class="permission-icon"><svg aria-hidden="true"><use href="#i-voice"/></svg></span>
+    <h2 id="tutorial-ask-title" tabindex="-1" aria-describedby="tutorial-progress">Ask a question</h2>
+    <ol class="tutorial-list">
+      <li>Open <strong>Ask a question</strong>. Allow the camera if asked.</li>
+      <li>Tap <strong>Start recording</strong> and allow the microphone if asked. Speak, then tap <strong>Stop recording</strong>. You can also tap <strong>Type instead</strong>.</li>
+      <li>Check your question and tap <strong>Send question</strong>. Tap <strong>Play answer</strong> to listen.</li>
+    </ol>
+  </div>
+  <div id="tutorial-photos" class="stack" hidden>
+    <span class="permission-icon"><svg aria-hidden="true"><use href="#i-memory"/></svg></span>
+    <h2 id="tutorial-photos-title" tabindex="-1" aria-describedby="tutorial-progress">Choose a photo</h2>
+    <p>If WorldLens asks <strong>Which photo?</strong>, tap the picture you meant. WorldLens uses it to answer your question.</p>
+    <p>Open <strong>Memory</strong> to find recent photos and answers.</p>
+  </div>
+  <div class="stack">
+    <button id="tutorial-next" class="button primary" type="button">Next</button>
+    <div class="tutorial-secondary">
+      <button id="tutorial-back" class="text-button" type="button" hidden>Back</button>
+      <button id="tutorial-skip" class="text-button" type="button">Skip tutorial</button>
+    </div>
+  </div>
+</dialog>
 <dialog id="permission-dialog" aria-labelledby="permission-title" aria-describedby="permission-copy">
   <span class="permission-icon"><svg aria-hidden="true"><use href="#i-shield"/></svg></span>
   <h2 id="permission-title" tabindex="-1">Allow camera access?</h2>

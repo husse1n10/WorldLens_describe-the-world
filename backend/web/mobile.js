@@ -22,6 +22,8 @@ window.worldLensMobile = (() => {
     "empty-question": ["Enter a question", "problem"],
   };
   const memoryFilters = {all: "all", frames: "frames", signs: "signs", questions: "questions"};
+  const tutorialSteps = ["read", "ask", "photos"];
+  const tutorialKey = "worldlens.mobile.tutorial.v1";
   const signs = [];
   const photoChoices = new Map();
   let signStage = "off";
@@ -38,9 +40,39 @@ window.worldLensMobile = (() => {
   let preparedAudio = null;
   let memoryFilter = "all";
   let emptySigns;
+  let tutorialStep = 0;
+  let tutorialSeen = false;
 
   function write(id, value) {
     if ($(id).textContent !== value) $(id).textContent = value;
+  }
+
+  function hasSeenTutorial() {
+    if (tutorialSeen) return true;
+    try { return window.localStorage.getItem(tutorialKey) === "1"; }
+    catch { return false; }
+  }
+
+  function showTutorialStep(index) {
+    tutorialStep = index;
+    const current = tutorialSteps[index];
+    for (const step of tutorialSteps) $("tutorial-" + step).hidden = step !== current;
+    write("tutorial-progress", `Quick tutorial · Step ${index + 1} of ${tutorialSteps.length}`);
+    $("tutorial-back").hidden = index === 0;
+    write("tutorial-next", index === tutorialSteps.length - 1 ? "Done" : "Next");
+    const dialog = $("tutorial-dialog");
+    const title = $("tutorial-" + current + "-title");
+    dialog.setAttribute("aria-labelledby", title.id);
+    if (!dialog.open) dialog.showModal();
+    title.focus({preventScroll: true});
+    dialog.scrollTop = 0;
+  }
+
+  function dismissTutorial() {
+    tutorialSeen = true;
+    try { window.localStorage.setItem(tutorialKey, "1"); }
+    catch { /* Keep the preference for this tab when storage is unavailable. */ }
+    $("tutorial-dialog").close();
   }
 
   function showView(view, focus) {
@@ -534,6 +566,14 @@ window.worldLensMobile = (() => {
     for (const button of document.querySelectorAll("[data-view]")) button.onclick = () => showView(button.dataset.view, true);
     for (const name of ["home", "memory", "settings"]) $("nav-" + name).onclick = () => showView(name, true);
     for (const kind of ["all", "signs"]) $("show-" + kind).onclick = () => showMemory(kind);
+    $("tutorial-open").onclick = () => showTutorialStep(0);
+    $("tutorial-back").onclick = () => { if (tutorialStep > 0) showTutorialStep(tutorialStep - 1); };
+    $("tutorial-next").onclick = () => {
+      if (tutorialStep === tutorialSteps.length - 1) dismissTutorial();
+      else showTutorialStep(tutorialStep + 1);
+    };
+    $("tutorial-skip").onclick = dismissTutorial;
+    $("tutorial-dialog").addEventListener("cancel", event => { event.preventDefault(); dismissTutorial(); });
     $("home-sign").onclick = () => { showView("sign", true); void openCamera("sign"); };
     $("home-question").onclick = () => {
       showView("question", true);
@@ -633,9 +673,13 @@ window.worldLensMobile = (() => {
       setQuestionStage("ready");
       renderMemory();
     },
-    connected() { showView(location.hash.slice(1), true); },
+    connected() {
+      showView(location.hash.slice(1), true);
+      if (!hasSeenTutorial()) showTutorialStep(0);
+    },
     signedOut() {
       micExplained = false;
+      if ($("tutorial-dialog").open) $("tutorial-dialog").close();
       showView("home", true);
       history.replaceState(null, "", location.pathname);
     },
