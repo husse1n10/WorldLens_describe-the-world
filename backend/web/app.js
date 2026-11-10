@@ -50,7 +50,9 @@ function expireMemory() {
   }
   if (state.answerId && expired(state.answerExpires)) clearAnswer("This answer has expired.");
   if (state.selectedFrame && expired(state.selectedFrame.expires_at)) {
-    selectFrame(null); $("question-source").textContent = "Selected frame expired. Choose a new frame or search recent memory.";
+    selectFrame(null); $("question-source").textContent = mobile
+      ? "That photo expired. Choose a newer photo."
+      : "Selected frame expired. Choose a new frame or search recent memory.";
     if (mobile && state.view === "question") error($("question-source").textContent);
   }
   const candidates = state.candidates.filter(frame => !expired(frame.expires_at));
@@ -165,10 +167,16 @@ function reconcile(container, nodes) {
   for (const child of [...container.children]) if (!keep.has(child)) child.remove();
 }
 function selectFrame(frame) {
-  if (frame && expired(frame.expires_at)) { expireMemory(); error("This frame has expired. Choose a new frame."); return; }
+  if (frame && expired(frame.expires_at)) {
+    expireMemory();
+    error(mobile ? "That photo expired. Choose another photo." : "This frame has expired. Choose a new frame.");
+    return;
+  }
   state.selected = frame?.id || null;
   state.selectedFrame = frame ? {id: frame.id, captured_at: frame.captured_at, expires_at: frame.expires_at} : null;
-  $("question-source").textContent = frame ? `Selected frame · ${new Date(frame.captured_at).toLocaleTimeString()}` : "Search recent session memory";
+  $("question-source").textContent = frame
+    ? `${mobile ? "Selected photo" : "Selected frame"} · ${new Date(frame.captured_at).toLocaleTimeString()}`
+    : "Search recent session memory";
   $("use-memory").hidden = !frame;
   for (const [id, record] of state.frames) {
     record.node.classList.toggle("selected", id === state.selected);
@@ -369,10 +377,14 @@ function clearAnswer(message = "A little context starts with a question.") {
   state.answer = ""; state.answerId = null; state.answerExpires = null;
   renderCandidates([]);
   $("answer").textContent = message; $("evidence").textContent = "";
-  if (mobile) $("answer-question").textContent = "";
+  if (mobile) {
+    $("answer-question").textContent = "";
+    $("photo-question").textContent = "";
+  }
 }
 function renderCandidates(items) {
   state.candidates = items.filter(frame => !expired(frame.expires_at));
+  if (mobile) return mobile.renderPhotoChoices(state.candidates);
   const nodes = state.candidates.map(frame => {
     const button = element("button", "", "secondary candidate-frame"); button.type = "button";
     const title = element("strong", `Use frame from ${new Date(frame.captured_at).toLocaleTimeString()}`);
@@ -440,7 +452,7 @@ function speakAnswer(answer) {
   say(answer.answer, answer.language, answer.expires_at);
 }
 function renderQuestions(items) {
-  items = items.filter(q => !expired(q.expires_at));
+  items = items.filter(q => !expired(q.expires_at) && (!mobile || q.outcome !== "needs_selection"));
   const signature = JSON.stringify(items);
   if (signature === state.questionSignature) return;
   state.questionSignature = signature;
@@ -503,7 +515,7 @@ async function renderFrames(items, generation) {
         const text = element("p", "", "visible-text"), status = element("p", "", "frame-state");
         const objects = element("p", "", "small"), processing = element("p", "", "small");
         description.dir = "auto"; text.dir = "auto";
-        const select = element("button", "Ask about this frame", "secondary"); select.type = "button";
+        const select = element("button", mobile ? "Ask about this photo" : "Ask about this frame", mobile ? "button secondary" : "secondary"); select.type = "button";
         body.append(time, title, description, text, objects, processing, status, select); node.append(img, body);
         record = {node, img, time, title, description, text, objects, processing, status, select}; state.frames.set(frame.id, record);
       }
@@ -523,7 +535,7 @@ async function renderFrames(items, generation) {
       record.status.textContent = frame.status === "completed" ? "Ready to ask" : frame.status === "failed" ? "Analysis failed" : "Analysis pending";
       if (!url) record.status.textContent += " · Image unavailable";
       record.select.disabled = frame.status !== "completed";
-      record.select.setAttribute("aria-label", `Ask about frame from ${record.time.textContent}`);
+      record.select.setAttribute("aria-label", `Ask about ${mobile ? "photo" : "frame"} from ${record.time.textContent}`);
       record.select.onclick = () => selectFrame(frame);
       record.node.classList.toggle("selected", frame.id === state.selected);
       record.select.setAttribute("aria-pressed", String(frame.id === state.selected));
@@ -903,10 +915,10 @@ async function poll() {
     }
   } finally { state.polling = false; controls(); }
 }
-async function ask() {
+async function ask(origin = $("ask")) {
   expireMemory();
   if ($("ask").disabled) return;
-  const restoreFocus = document.activeElement === $("ask");
+  const restoreFocus = document.activeElement === origin;
   const question = $("question").value.trim();
   if (mobile && !question) {
     mobile.setQuestionStage("empty-question");
@@ -921,9 +933,14 @@ async function ask() {
     const answer = await api("/questions", {method: "POST", body: {question, language: $("language").value, ...(state.selected ? {analysis_id: state.selected} : {session_id: state.session, recent_seconds: 300})}});
     if (generation !== state.generation) return;
     if (expired(answer.expires_at)) {
-      const message = "This answer expired before it arrived. Ask about a newer frame.";
+      const message = mobile ? "That photo expired. Try again for a newer photo." : "This answer expired before it arrived. Ask about a newer frame.";
       clearAnswer(message);
       mobile?.questionError("send", new Error(message));
+      return;
+    }
+    if (mobile && answer.outcome === "needs_selection") {
+      renderCandidates(answer.candidates || []);
+      mobile.showPhotoChoices(restoreFocus ? origin : null);
       return;
     }
     state.answer = answer.answer; state.answerId = answer.id;
@@ -931,12 +948,13 @@ async function ask() {
     $("answer").textContent = answer.answer; $("answer").lang = answer.language;
     renderCandidates(answer.candidates || []);
     $("evidence").textContent = answer.outcome === "needs_selection" ? "Choose a recorded frame before asking again." : answer.sources?.length ? "Evidence: " + answer.sources.map(s => new Date(s.captured_at).toLocaleTimeString()).join(", ") : "No relevant stored image found.";
-    mobile?.showAnswer(question, restoreFocus);
+    mobile?.showAnswer(question, restoreFocus ? origin : null);
     if ($("auto-speak").checked) void speakAnswer(answer);
   } catch (e) {
     if (generation === state.generation) {
-      if (e.status === 404 && state.selected) selectFrame(null);
-      if (mobile) mobile.questionError("send", e);
+      const photoGone = e.status === 404 && state.selected;
+      if (photoGone) selectFrame(null);
+      if (mobile) mobile.questionError("send", photoGone ? new Error("That photo expired. Try again to choose another one.") : e);
       else error(e.message);
       $("answer").textContent = "Unable to answer. Try again when a frame is ready.";
     }
@@ -944,7 +962,7 @@ async function ask() {
   finally {
     state.busy = false; controls();
     if (restoreFocus && generation === state.generation && state.view === "live" && document.activeElement === document.body) $("ask").focus({preventScroll: true});
-    mobile?.finishQuestion(restoreFocus);
+    mobile?.finishQuestion(restoreFocus ? origin : null);
     void poll();
   }
 }
@@ -1162,7 +1180,7 @@ $("azure-image").onclick = () => uploadImage("read");
 $("azure-describe-image").onclick = () => uploadImage("describe");
 $("image-file").onchange = () => { clearImageResult($("image-file").files?.length ? "Image selected. Choose a reading or analysis button to review permission and send it." : undefined); error(); controls(); };
 $("ask-image").onclick = () => { if (state.imageResult) selectFrame(state.imageResult); };
-$("ask").onclick = ask; $("record").onclick = record;
+$("ask").onclick = () => ask(); $("record").onclick = record;
 $("speak").onclick = () => readQuestion(state.answerId, state.answerLanguage);
 $("silence").onclick = stopPlayback;
 $("read-permission").onclick = () => say($("permission-copy").textContent);

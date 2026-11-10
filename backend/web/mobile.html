@@ -7,9 +7,9 @@
   <title>WorldLens · Home</title>
   <link rel="icon" href="/static/worldlens.svg" type="image/svg+xml">
   <link rel="manifest" href="/static/worldlens.webmanifest">
-  <link rel="stylesheet" href="/static/mobile.css?v=bright-2">
-  <script src="/static/mobile.js?v=bright-2" defer></script>
-  <script src="/static/app.js?v=bright-2" defer></script>
+  <link rel="stylesheet" href="/static/mobile.css?v=bright-3">
+  <script src="/static/mobile.js?v=bright-3" defer></script>
+  <script src="/static/app.js?v=bright-3" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
@@ -183,7 +183,7 @@
         </div>
         <div id="question-context" class="stack" hidden>
           <p id="question-source" class="support">Search recent session memory</p>
-          <button id="use-memory" class="button secondary compact" type="button" hidden>Use recent memory instead</button>
+          <button id="use-memory" class="button secondary compact" type="button" hidden>Use recent photos instead</button>
         </div>
         <div id="question-draft" class="card" hidden>
           <label for="question"><span id="question-label">Type your question</span>
@@ -196,7 +196,13 @@
           <div id="answer" class="result-text" dir="auto"></div>
           <p id="evidence" class="support"></p>
         </section>
-        <div id="candidate-frames" class="stack" aria-label="Possible matching frames" hidden></div>
+        <section id="photo-picker" class="stack" aria-labelledby="question-state-title" hidden>
+          <p id="photo-question" class="support" dir="auto"></p>
+          <div id="candidate-frames" class="stack"></div>
+          <p id="photo-picker-empty" class="support" role="status" hidden>These photos are no longer available.</p>
+          <button id="retry-photo-question" class="button primary" type="button" hidden>Try again</button>
+          <button id="edit-photo-question" class="text-button" type="button">Edit question</button>
+        </section>
         <div class="stack task-controls">
           <button id="record" class="button primary" type="button" disabled>Start recording</button>
           <button id="ask" class="button primary" type="button" hidden disabled>Send question</button>
@@ -211,10 +217,10 @@
 
     <section id="view-memory" class="screen" aria-labelledby="memory-heading" hidden>
       <h1 id="memory-heading" tabindex="-1">Memory</h1>
-      <p id="memory-overview" class="support">Your recent signs, frames, and answers.</p>
+      <p id="memory-overview" class="support">Your recent signs, photos, and answers.</p>
       <div class="segmented" role="group" aria-label="Filter memory">
         <button id="show-all" type="button" aria-pressed="true">All</button>
-        <button id="show-frames" type="button" aria-pressed="false" aria-controls="frames-content">Frames</button>
+        <button id="show-frames" type="button" aria-pressed="false" aria-controls="frames-content">Photos</button>
         <button id="show-signs" type="button" aria-pressed="false" aria-controls="signs-content">Signs</button>
         <button id="show-questions" type="button" aria-pressed="false" aria-controls="questions-content">Answers</button>
       </div>
@@ -229,8 +235,8 @@
         <div id="sign-history" class="stack"></div>
       </div>
       <div id="frames-content" class="stack">
-        <h2>Captured frames</h2>
-        <div id="timeline" class="stack"><div class="empty-state"><h2>No frames yet</h2><p>Start a live session to build temporary visual memory.</p></div></div>
+        <h2>Recent photos</h2>
+        <div id="timeline" class="stack"><div class="empty-state"><h2>No photos yet</h2><p>Start the camera to see photos here.</p></div></div>
       </div>
       <div id="questions-content" class="stack">
         <h2>Past answers</h2>
