@@ -7,7 +7,7 @@ const state = {token: "", authMode: "legacy", signupEnabled: false, registering:
   view: "live", deleting: false, deletePending: false, recordRequest: false, voiceFeedback: "",
   answerId: null, answerLanguage: "en", answerExpires: null, playback: 0, timer: null,
   clock: null, speechExpires: null, candidates: [], selectedFrame: null, statusPolling: false,
-  signCamera: false, signRead: null, signResult: null,
+  signCamera: false, signRead: null, signResult: null, signAudio: null,
   imageSession: false, imageAzure: null, imageAdminShare: false, imageSequence: 0, imageJob: null, imageResult: null};
 let requests = new AbortController();
 // Server time handles phone/laptop clock differences. Elapsed monotonic time
@@ -45,7 +45,7 @@ function expireMemory() {
     if (!state.questions.size) $("question-history").replaceChildren(emptyState("No unexpired questions", "Ask about your recent memory from the Live screen."));
   }
   if (state.speechExpires && expired(state.speechExpires)) {
-    state.playback++; state.speechExpires = null; window.speechSynthesis?.cancel();
+    stopPlayback();
   }
   if (state.answerId && expired(state.answerExpires)) clearAnswer("This answer has expired.");
   if (state.selectedFrame && expired(state.selectedFrame.expires_at)) {
@@ -176,12 +176,24 @@ async function api(path, options = {}) {
   }
   return response.status === 204 ? null : blob ? response.blob() : response.json();
 }
+function releaseSignAudio() {
+  const playing = state.signAudio;
+  if (!playing) return;
+  state.signAudio = null;
+  playing.audio.pause();
+  URL.revokeObjectURL(playing.url);
+}
+function stopPlayback() {
+  state.playback++;
+  state.speechExpires = null;
+  releaseSignAudio();
+  window.speechSynthesis?.cancel();
+}
 function say(text, language = $("language").value, expiresAt = null) {
   if (expiresAt && expired(expiresAt)) return;
-  state.playback++;
+  stopPlayback();
   state.speechExpires = expiresAt;
   if (!("speechSynthesis" in window)) return error("Speech is unavailable in this browser. You can read the answer on screen.");
-  speechSynthesis.cancel();
   const utterance = new SpeechSynthesisUtterance(text);
   utterance.lang = {en: "en-US", fr: "fr-FR", ar: "ar"}[language] || "en-US";
   const voice = speechSynthesis.getVoices().find(v => v.localService && v.lang.startsWith(language));
@@ -189,7 +201,7 @@ function say(text, language = $("language").value, expiresAt = null) {
   speechSynthesis.speak(utterance);
 }
 function clearMemory() {
-  state.playback++; state.speechExpires = null; window.speechSynthesis?.cancel();
+  stopPlayback();
   for (const record of state.frames.values()) if (record.url) URL.revokeObjectURL(record.url);
   state.frames.clear(); state.questions.clear(); state.signature = ""; state.questionSignature = "";
   state.selected = null; state.selectedFrame = null; state.canManage = true; clearAnswer();
@@ -217,10 +229,32 @@ function clearSignResult() {
   state.signResult = null;
   $("sign-result").textContent = ""; $("sign-result").hidden = true;
 }
+async function playSign(result) {
+  const {text, language, expires_at: expiresAt, audio_wav: wav} = result;
+  if (expired(expiresAt)) return;
+  if (!wav || typeof Audio === "undefined") return say(text, language, expiresAt);
+
+  stopPlayback();
+  const playback = state.playback;
+  state.speechExpires = expiresAt;
+  try {
+    const audio = new Audio();
+    const bytes = Uint8Array.from(atob(wav), character => character.charCodeAt(0));
+    const url = URL.createObjectURL(new Blob([bytes], {type: "audio/wav"}));
+    state.signAudio = {audio, url};
+    audio.addEventListener("ended", () => {
+      if (playback === state.playback) releaseSignAudio();
+    }, {once: true});
+    audio.src = url;
+    await audio.play();
+  } catch (_) {
+    if (playback === state.playback) say(text, language, expiresAt);
+  }
+}
 function repeatSign() {
   expireMemory();
   const result = state.signResult;
-  if (result) say(result.text, result.language, result.expires_at);
+  if (result) return playSign(result);
 }
 async function readSign() {
   if (!state.signCamera || !state.media || !state.allowed || state.signRead || document.hidden) return;
@@ -232,7 +266,7 @@ async function readSign() {
   const request = new AbortController();
   const session = state.session, language = $("language").value;
   state.signRead = request; clearSignResult(); controls();
-  window.speechSynthesis?.cancel();
+  stopPlayback();
   signStatus("Taking one photo. Hold the camera steady.");
   const timer = setTimeout(() => request.abort(), 25000);
   try {
@@ -249,6 +283,7 @@ async function readSign() {
     }
     const body = new FormData();
     body.append("image", image, image.type === "image/png" ? "sign.png" : "sign.jpg");
+    if (language === "en" || language === "fr") body.append("voice_language", language);
     signStatus("Azure is reading the sign…");
     const result = await api(`/sessions/${session}/read-sign`, {method: "POST", body, signal: request.signal});
     if (state.signRead !== request || document.hidden) return;
@@ -265,7 +300,7 @@ async function readSign() {
     $("sign-result").lang = language;
     $("sign-result").hidden = false;
     signStatus("Sign text ready. Swipe to read it or select Repeat sign text.");
-    if ($("auto-speak").checked) say(result.text, language, result.expires_at);
+    if ($("auto-speak").checked) void playSign(state.signResult);
   } catch (e) {
     if (state.signRead !== request || document.hidden) return;
     if (e.status === 401 && state.account) { clearAccount("Your sign-in expired. Sign in again."); return; }
@@ -444,8 +479,7 @@ async function renderFrames(items, generation) {
   } finally { freshURLs.forEach(URL.revokeObjectURL); }
 }
 function stopMedia() {
-  state.playback++;
-  state.speechExpires = null;
+  stopPlayback();
   clearTimeout(state.timer);
   if (state.recorder?.state === "recording") state.recorder.stop();
   state.recorder = null;
@@ -460,7 +494,7 @@ function stopMedia() {
   $("video").srcObject = null;
   if ($("live-status").textContent !== "Camera off") $("live-status").textContent = "Camera off";
   $("record").textContent = "Record question";
-  window.speechSynthesis?.cancel(); controls();
+  controls();
 }
 async function stopStream() {
   const generation = ++state.generation;
@@ -512,7 +546,7 @@ function permission(kind = "camera") {
   $("allow").textContent = signCamera ? "Agree — open sign camera" : azureRead ? "Agree — read with Azure" : azureDescribe ? "Agree — describe with Azure" : image ? "Agree — analyze image" : "They agree — start";
   const dialog = $("permission-dialog"); dialog.showModal();
   return new Promise(resolve => {
-    const finish = value => { state.playback++; window.speechSynthesis?.cancel(); dialog.close(); dialog.oncancel = null; resolve(value); };
+    const finish = value => { stopPlayback(); dialog.close(); dialog.oncancel = null; resolve(value); };
     $("allow").onclick = () => {
       if (!$("everyone").checked || (requiresCloud && !$("cloud").checked)) {
         $("permission-error").hidden = false;
@@ -985,7 +1019,7 @@ $("image-file").onchange = () => { clearImageResult($("image-file").files?.lengt
 $("ask-image").onclick = () => { if (state.imageResult) selectFrame(state.imageResult); };
 $("ask").onclick = ask; $("record").onclick = record;
 $("speak").onclick = () => readQuestion(state.answerId, state.answerLanguage);
-$("silence").onclick = () => { state.playback++; state.speechExpires = null; window.speechSynthesis?.cancel(); };
+$("silence").onclick = stopPlayback;
 $("read-permission").onclick = () => say($("permission-copy").textContent);
 $("use-memory").onclick = () => selectFrame(null);
 $("mode").onchange = () => { $("target-label").hidden = $("mode").value !== "find"; };
@@ -1007,7 +1041,7 @@ $("open-questions").onclick = () => { showMemory("questions"); showView("memory"
 $("memory-to-live").onclick = $("settings-to-live").onclick = () => showView("live");
 $("edit-connection").onclick = () => { $("connection-panel").open = true; $("connection-panel").scrollIntoView({block: "start"}); (state.authMode === "accounts" ? $("username") : $("token")).focus(); };
 $("large-text").onchange = () => document.documentElement.classList.toggle("large-text", $("large-text").checked);
-$("auto-speak").onchange = () => { if (!$("auto-speak").checked) { state.playback++; window.speechSynthesis?.cancel(); } };
+$("auto-speak").onchange = () => { if (!$("auto-speak").checked) stopPlayback(); };
 window.addEventListener("hashchange", () => { const view = location.hash.slice(1); if (["live", "memory", "settings"].includes(view)) showView(view); });
 showView(location.hash.slice(1), false); controls();
 void loadAuthMode();

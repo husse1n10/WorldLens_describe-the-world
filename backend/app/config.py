@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     arabic_text_enabled: bool = False
     azure_read_endpoint: str = ""
     azure_read_key: SecretStr = SecretStr("")
+    piper_sign_dir: Path | None = None
     azure_vision_endpoint: str = ""
     azure_vision_key: SecretStr = SecretStr("")
     object_detection_enabled: bool = True

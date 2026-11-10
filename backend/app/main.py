@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from functools import partial
 from pathlib import Path
+from typing import Literal
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
@@ -62,6 +63,7 @@ from .schemas import (
     WebRTCOffer,
     iso,
 )
+from .sign_voice import sign_audio
 from .streaming import StreamHub
 from .worker import run_cleanup, run_worker
 
@@ -538,7 +540,10 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             return image, path, mode, captured_at
 
     @app.post("/sessions/{identifier}/read-sign", dependencies=auth)
-    async def read_sign(identifier: UUID, image: UploadFile = File(), actor=Depends(authorize)):
+    async def read_sign(
+        identifier: UUID, image: UploadFile = File(),
+        voice_language: Literal["en", "fr"] | None = Form(None), actor=Depends(authorize),
+    ):
         if not azure_enabled:
             raise HTTPException(503, "Azure Read is not configured.")
         if interactive_lock.locked():
@@ -565,7 +570,14 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
                 raise HTTPException(503, "Azure could not read the snapshot. Try again.") from exc
             await asyncio.to_thread(check_read_permission)
             expires_at = utcnow() + timedelta(minutes=cfg.capture_retention_minutes)
-            return JSONResponse({"text": "\n".join(lines), "expires_at": iso(expires_at)}, headers={"Cache-Control": "no-store"})
+            text_value = "\n".join(lines)
+            result = {"text": text_value, "expires_at": iso(expires_at)}
+            if cfg.piper_sign_dir and voice_language and text_value:
+                audio = await sign_audio(cfg.piper_sign_dir, voice_language, text_value)
+                await asyncio.to_thread(check_read_permission)
+                if audio:
+                    result["audio_wav"] = audio
+            return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
     @app.post("/analyses/{identifier}/azure-read", dependencies=auth)
     async def azure_read(identifier: UUID, body: AzureImageRequest, actor=Depends(authorize)):

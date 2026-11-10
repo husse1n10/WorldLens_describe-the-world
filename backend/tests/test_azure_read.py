@@ -177,6 +177,35 @@ def test_live_read_sends_one_protected_photo_without_saving_it(azure_app, image_
     assert len(calls) == 1
 
 
+@pytest.mark.parametrize("outcome", ["audio", "unavailable", "revoked"])
+def test_live_read_uses_optional_sign_voice(azure_app, image_bytes, monkeypatch, tmp_path, outcome):
+    app, client = azure_app
+    app.state.settings.piper_sign_dir = tmp_path
+    identifier = session(client, version=AZURE_SIGN_CONSENT_VERSION)
+
+    async def mock_read(*_):
+        return ["Entrée"]
+
+    async def mock_audio(directory, language, reading):
+        assert (directory, language, reading) == (tmp_path, "fr", "Entrée")
+        if outcome == "revoked":
+            revoke(app.state.factory, app.state.settings, identifier)
+        return "UklGRg==" if outcome != "unavailable" else None
+
+    monkeypatch.setattr("app.main.read_frame", mock_read)
+    monkeypatch.setattr("app.main.sign_audio", mock_audio)
+    response = client.post(
+        f"/sessions/{identifier}/read-sign", data={"voice_language": "fr"},
+        files={"image": ("sign.jpg", image_bytes, "image/jpeg")},
+    )
+    if outcome == "revoked":
+        assert response.status_code == 403, response.text
+    else:
+        assert response.status_code == 200, response.text
+        assert response.json()["text"] == "Entrée"
+        assert response.json().get("audio_wav") == ("UklGRg==" if outcome == "audio" else None)
+
+
 @pytest.mark.parametrize("outcome", ["empty", "unavailable", "revoked"])
 def test_live_read_reports_failure_or_revocation_without_guessing(azure_app, image_bytes, monkeypatch, outcome):
     app, client = azure_app

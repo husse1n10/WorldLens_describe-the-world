@@ -106,6 +106,57 @@ test('missing text and network errors tell the user how to retry', async () => {
   assert.equal(app.get('read-sign')['aria-disabled'], 'false');
 });
 
+test('sign audio uses the selected language, replays without a request, and stops on expiry', async () => {
+  const {app, sent} = setup();
+  const players = [];
+  app.context.atob = atob;
+  app.context.Audio = class {
+    constructor() { players.push(this); }
+    addEventListener() {}
+    async play() { this.playing = true; }
+    pause() { this.playing = false; }
+  };
+  await openCamera(app);
+  app.get('language').value = 'fr';
+  app.context.fetch = async (url, options) => {
+    sent.push({url, options});
+    return ok({text: 'Entrée', audio_wav: 'UklGRg==', expires_at: new Date(Date.now() + 1000).toISOString()});
+  };
+  await app.get('read-sign').onclick();
+  assert.equal(sent[2].options.body.get('voice_language'), 'fr');
+  assert.equal(players[0].playing, true);
+  assert.equal(app.spoken.length, 0);
+
+  await app.get('repeat-sign').onclick();
+  assert.equal(players[0].playing, false);
+  assert.equal(players[1].playing, true);
+  assert.equal(sent.length, 3);
+
+  app.advance(2000);
+  app.expireMemory();
+  assert.equal(players[1].playing, false);
+  assert.equal(app.get('repeat-sign').hidden, true);
+  assert.deepEqual(app.revoked, players.map(player => player.src));
+});
+
+test('blocked sign audio uses the device voice and releases the audio URL', async () => {
+  const {app} = setup();
+  app.context.atob = atob;
+  app.context.Audio = class {
+    addEventListener() {}
+    async play() { throw new Error('Playback blocked'); }
+    pause() {}
+  };
+  await openCamera(app);
+  app.get('auto-speak').checked = false;
+  app.get('language').value = 'fr';
+  app.context.fetch = async () => ok({text: 'Entrée', audio_wav: 'UklGRg==', expires_at: '2099-01-01T00:00:00Z'});
+  await app.get('read-sign').onclick();
+  await app.get('repeat-sign').onclick();
+  assert.deepEqual(app.spoken.map(({text, lang}) => [text, lang]), [['Entrée', 'fr-FR']]);
+  assert.equal(app.revoked.length, 1);
+});
+
 test('stopping the camera aborts the request and discards a late result', async () => {
   const {app, stopped} = setup();
   await openCamera(app);
