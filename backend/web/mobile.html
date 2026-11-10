@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#ffffff">
+  <title>WorldLens · Home</title>
+  <link rel="icon" href="/static/worldlens.svg" type="image/svg+xml">
+  <link rel="manifest" href="/static/worldlens.webmanifest">
+  <link rel="stylesheet" href="/static/mobile.css?v=bright-1">
+  <script src="/static/mobile.js?v=bright-1" defer></script>
+  <script src="/static/app.js?v=bright-1" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-scan" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m8 0h3a2 2 0 0 0 2-2v-3M7 9h10M7 12h10m-10 3h6"/></symbol>
+  <symbol id="i-voice" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"/></symbol>
+  <symbol id="i-camera" viewBox="0 0 24 24"><path d="M15 8 21 5v14l-6-3M5 5h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z"/></symbol>
+  <symbol id="i-photo" viewBox="0 0 24 24"><path d="M3 7h4l2-3h6l2 3h4v13H3Z"/><circle cx="12" cy="13" r="3"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="m3 11 9-8 9 8v10h-6v-7H9v7H3Z"/></symbol>
+  <symbol id="i-memory" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2.4 7M3 4v7h7m2-4v5l3 2"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3" fill="white"/><circle cx="15" cy="17" r="3" fill="white"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="M19 12H5m7-7-7 7 7 7"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="m8 4 12 8-12 8Z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-sound" viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3Zm13-1a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="m12 2 8 3v6c0 5-8 11-8 11S4 16 4 11V5l8-3Z"/><path d="m8 11 3 3 5-6"/></symbol>
+</svg>
+
+<div class="app-shell">
+  <header class="phone-header">
+    <span class="wordmark"><span class="brand-icon"><svg aria-hidden="true"><use href="#i-eye"/></svg></span>WorldLens</span>
+    <span id="camera-indicator" class="camera-indicator"><span id="camera-indicator-text">Camera off</span></span>
+    <button id="nav-settings" class="settings-button" type="button" aria-controls="view-settings" hidden>
+      <svg aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span>
+    </button>
+    <span id="connection-badge" hidden><span id="connection-summary">Not connected</span></span>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <p id="error" role="alert" class="error-banner" hidden></p>
+
+    <section id="connection-panel" class="screen" aria-labelledby="setup-title">
+      <div class="heading-block">
+        <span class="section-kicker">YOUR CAMERA COMPANION</span>
+        <h1 id="setup-title" tabindex="-1">Sign in to WorldLens</h1>
+        <p>Read signs, ask questions, and revisit what your camera saw.</p>
+      </div>
+      <div class="card">
+        <form id="connect-form" class="stack">
+          <label id="token-label" for="token">App access token
+            <input id="token" type="password" autocomplete="off" spellcheck="false" required minlength="32">
+          </label>
+          <label id="username-label" for="username" hidden>Username
+            <input id="username" type="text" maxlength="32" autocomplete="username" autocapitalize="none" spellcheck="false" disabled>
+          </label>
+          <label id="password-label" for="password" hidden>Password
+            <input id="password" type="password" maxlength="128" autocomplete="current-password" disabled>
+          </label>
+          <label id="confirm-password-label" for="confirm-password" hidden>Confirm password
+            <input id="confirm-password" type="password" maxlength="128" autocomplete="new-password" disabled>
+          </label>
+          <button id="connect" class="button primary" type="submit"><span id="connect-copy">Connect</span></button>
+          <button id="signup-toggle" class="button secondary" type="button" hidden>Create account</button>
+        </form>
+        <p id="connection-status" class="support" role="status">Enter the access token for your WorldLens server.</p>
+      </div>
+    </section>
+
+    <section id="view-home" class="screen" aria-labelledby="home-heading" hidden>
+      <div class="heading-block">
+        <h1 id="home-heading" tabindex="-1">What would you like to do?</h1>
+      </div>
+      <div class="home-actions">
+        <button id="home-sign" class="task-card" type="button" aria-labelledby="home-sign-label" aria-describedby="home-sign-copy">
+          <span class="task-icon"><svg aria-hidden="true"><use href="#i-scan"/></svg></span>
+          <span><strong id="home-sign-label">Read a sign</strong><small id="home-sign-copy">Take a photo and hear the text.</small></span>
+          <svg class="chevron" aria-hidden="true"><use href="#i-right"/></svg>
+        </button>
+        <button id="home-question" class="task-card" type="button" aria-labelledby="home-question-label" aria-describedby="home-question-copy">
+          <span class="task-icon"><svg aria-hidden="true"><use href="#i-voice"/></svg></span>
+          <span><strong id="home-question-label">Ask a question</strong><small id="home-question-copy">Speak or type. Listen to the answer.</small></span>
+          <svg class="chevron" aria-hidden="true"><use href="#i-right"/></svg>
+        </button>
+        <button id="home-live" class="task-card" type="button" aria-labelledby="home-live-label" aria-describedby="home-live-copy">
+          <span class="task-icon"><svg aria-hidden="true"><use href="#i-camera"/></svg></span>
+          <span><strong id="home-live-label">Start live camera</strong><small id="home-live-copy">Use the camera to describe what’s around you.</small></span>
+          <svg class="chevron" aria-hidden="true"><use href="#i-right"/></svg>
+        </button>
+      </div>
+    </section>
+
+    <section id="view-sign" class="screen" aria-labelledby="sign-heading" hidden>
+      <button class="back-button" type="button" data-view="home"><svg aria-hidden="true"><use href="#i-left"/></svg>Home</button>
+      <h1 id="sign-heading" tabindex="-1">Read a sign</h1>
+      <div id="sign-state" class="status-card" data-tone="plain">
+        <strong id="sign-state-title">Camera off</strong>
+        <p id="sign-status" role="status" aria-atomic="true">Open the sign camera to get started.</p>
+      </div>
+      <div id="sign-reader" class="stack" hidden>
+        <div id="sign-preview"></div>
+        <section id="sign-result-card" class="result-card" aria-labelledby="sign-result-label" hidden>
+          <h2 id="sign-result-label" class="section-kicker">Sign says</h2>
+          <div id="sign-result" class="result-text" dir="auto" hidden></div>
+        </section>
+        <div class="stack task-controls">
+          <button id="open-sign-camera" class="button primary" type="button" disabled>Open sign camera</button>
+          <button id="repeat-sign" class="button primary" type="button" hidden><svg aria-hidden="true"><use href="#i-sound"/></svg><span id="play-sign-label">Play sign text</span></button>
+          <button id="read-sign" class="button primary" type="button" hidden aria-disabled="true"><svg aria-hidden="true"><use href="#i-photo"/></svg>Take photo and read</button>
+          <button id="stop-sign-camera" class="button danger-outline" type="button" hidden><svg aria-hidden="true"><use href="#i-stop"/></svg>Stop camera</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-live" class="screen" aria-labelledby="live-heading" hidden>
+      <button class="back-button" type="button" data-view="home"><svg aria-hidden="true"><use href="#i-left"/></svg>Home</button>
+      <h1 id="live-heading" tabindex="-1">Live camera</h1>
+      <div class="status-card" id="live-state" data-tone="plain">
+        <strong id="live-status" role="status" aria-atomic="true">Camera off</strong>
+        <p id="stream-detail">Start the camera to build temporary visual memory.</p>
+      </div>
+      <div id="live-preview">
+        <div id="camera-preview" class="camera-preview" aria-hidden="true">
+          <video id="video" autoplay muted playsinline></video>
+          <div id="camera-empty" class="camera-empty"><svg aria-hidden="true"><use href="#i-camera"/></svg><span id="camera-empty-title">Camera preview</span></div>
+          <span id="video-caption" class="video-caption" hidden>Local camera preview</span>
+        </div>
+      </div>
+      <button id="start" class="button primary" type="button" disabled><svg aria-hidden="true"><use href="#i-camera"/></svg>Start live camera</button>
+      <button id="live-question" class="button primary" type="button" hidden><svg aria-hidden="true"><use href="#i-voice"/></svg>Ask a question</button>
+      <div id="live-stop-slot"></div>
+      <p id="preview-label" class="support">Camera access begins after permission is confirmed.</p>
+      <details class="card disclosure" id="camera-options">
+        <summary>Camera options</summary>
+        <div class="stack">
+          <label for="mode">Camera task
+            <select id="mode"><option value="describe">Describe the scene</option><option value="read">Read text</option><option value="find">Find an object</option></select>
+          </label>
+          <label id="target-label" for="target" hidden>Object to find
+            <input id="target" maxlength="80" placeholder="For example, a red cup" dir="auto">
+          </label>
+          <p id="options-hint" class="support">Choose a task before starting the live camera.</p>
+        </div>
+      </details>
+      <details id="image-test" class="card disclosure">
+        <summary>Analyze a saved photo</summary>
+        <div class="stack">
+          <label for="image-file">Choose an image
+            <input id="image-file" type="file" accept="image/jpeg,image/png,image/webp" aria-describedby="image-file-hint" disabled>
+          </label>
+          <p id="image-file-hint" class="support">JPEG, PNG or WebP, up to 6 MB. The camera stays off.</p>
+          <button id="analyse-image" class="button secondary" type="button" disabled>Analyze image</button>
+          <button id="azure-image" class="button secondary" type="button" hidden disabled>Read image with Azure</button>
+          <button id="azure-describe-image" class="button secondary" type="button" hidden disabled>Describe image with Azure</button>
+          <p id="image-status" class="support" role="status" tabindex="-1">Choose an image, then select Analyze image.</p>
+          <div id="image-result" class="result-card" dir="auto" hidden></div>
+          <button id="ask-image" class="button secondary" type="button" hidden>Ask about this image</button>
+        </div>
+      </details>
+    </section>
+
+    <section id="view-question" class="screen" aria-labelledby="question-heading" hidden>
+      <button class="back-button" type="button" data-view="home"><svg aria-hidden="true"><use href="#i-left"/></svg>Home</button>
+      <h1 id="question-heading" tabindex="-1">Ask a question</h1>
+      <div id="question-gate" class="card stack">
+        <h2>Give WorldLens something to look at</h2>
+        <p id="question-gate-copy">Start a live camera session or choose a saved frame in Memory.</p>
+        <button id="question-camera" class="button primary" type="button">Start live camera</button>
+        <button id="question-memory" class="button secondary" type="button" data-view="memory">Open Memory</button>
+      </div>
+      <div id="question-workspace" class="stack" hidden>
+        <div id="question-state" class="status-card" data-tone="plain">
+          <div class="status-heading"><strong id="question-state-title" tabindex="-1">Ready for a question</strong><span id="record-elapsed" aria-hidden="true" hidden>0:00</span></div>
+          <p id="voice-hint" role="status" aria-atomic="true">Speak or type a question about what the camera saw.</p>
+        </div>
+        <div id="recording-visual" class="recording-visual" aria-hidden="true" hidden>
+          <svg viewBox="0 0 200 80"><path d="M8 35v10m10-18v26m10-21v16m10-31v46m10-52v58m10-47v36m10-52v68m10-61v54m10-46v38m10-57v76m10-58v40m10-54v68m10-58v48m10-33v18m10-35v52m10-44v36m10-30v24m10-20v16m10-26v36" /></svg>
+          <span>Recording</span>
+        </div>
+        <div id="question-draft" class="card">
+          <p id="question-source" class="support">Search recent session memory</p>
+          <button id="use-memory" class="button secondary compact" type="button" hidden>Use recent memory instead</button>
+          <label for="question"><span id="question-label">Type your question</span>
+            <textarea id="question" rows="3" maxlength="1000" placeholder="What did the last sign say?" dir="auto"></textarea>
+          </label>
+        </div>
+        <section id="answer-card" class="result-card" aria-labelledby="answer-card-title" hidden>
+          <h2 id="answer-card-title" class="section-kicker" tabindex="-1">WorldLens answer</h2>
+          <p id="answer-question" class="support" dir="auto"></p>
+          <div id="answer" class="result-text" dir="auto"></div>
+          <p id="evidence" class="support"></p>
+        </section>
+        <div id="candidate-frames" class="stack" aria-label="Possible matching frames" hidden></div>
+        <div class="stack task-controls">
+          <button id="record" class="button primary" type="button" disabled>Start recording</button>
+          <button id="ask" class="button secondary" type="button" disabled>Send question</button>
+          <button id="record-again" class="button secondary" type="button" hidden>Record again</button>
+          <button id="cancel-recording" class="button secondary" type="button" hidden>Cancel recording</button>
+          <button id="speak" class="button primary" type="button" hidden disabled><svg aria-hidden="true"><use href="#i-play"/></svg>Play answer</button>
+          <button id="new-question" class="button secondary" type="button" hidden>Ask another question</button>
+        </div>
+        <button id="open-questions" class="text-button" type="button">View past answers</button>
+        <p id="inference-status" class="support"></p>
+      </div>
+    </section>
+
+    <section id="view-memory" class="screen" aria-labelledby="memory-heading" hidden>
+      <h1 id="memory-heading" tabindex="-1">Memory</h1>
+      <p id="memory-overview" class="support">Your recent signs, frames, and answers.</p>
+      <div class="segmented" role="group" aria-label="Filter memory">
+        <button id="show-all" type="button" aria-pressed="true">All</button>
+        <button id="show-frames" type="button" aria-pressed="false" aria-controls="frames-content">Frames</button>
+        <button id="show-signs" type="button" aria-pressed="false" aria-controls="signs-content">Signs</button>
+        <button id="show-questions" type="button" aria-pressed="false" aria-controls="questions-content">Answers</button>
+      </div>
+      <section id="memory-latest" class="card latest-card" aria-labelledby="memory-latest-heading" hidden>
+        <h2 id="memory-latest-heading" class="section-kicker">Latest</h2>
+        <p id="memory-latest-detail" class="latest-detail" dir="auto"></p>
+        <p id="memory-latest-meta" class="support"></p>
+        <button id="memory-latest-action" class="button primary" type="button">Open latest item</button>
+      </section>
+      <div id="signs-content" class="stack">
+        <h2>Signs</h2>
+        <div id="sign-history" class="stack"></div>
+      </div>
+      <div id="frames-content" class="stack">
+        <h2>Captured frames</h2>
+        <div id="timeline" class="stack"><div class="empty-state"><h2>No frames yet</h2><p>Start a live session to build temporary visual memory.</p></div></div>
+      </div>
+      <div id="questions-content" class="stack">
+        <h2>Past answers</h2>
+        <div id="question-history" class="stack"><div class="empty-state"><h2>No answers yet</h2><p>Answers appear after you ask a question.</p></div></div>
+      </div>
+      <p id="memory-policy" class="support">Session memory is temporary.</p>
+      <span id="memory-count" hidden>0 frames</span><span id="question-count" hidden>0</span>
+    </section>
+
+    <section id="view-settings" class="screen" aria-labelledby="settings-heading" hidden>
+      <button class="back-button" type="button" data-view="home"><svg aria-hidden="true"><use href="#i-left"/></svg>Home</button>
+      <h1 id="settings-heading" tabindex="-1">Settings</h1>
+      <section class="card stack" aria-labelledby="voice-heading">
+        <h2 id="voice-heading">Voice and reading</h2>
+        <label for="language">Spoken answer language
+          <select id="language"><option value="en">English</option><option value="fr" lang="fr">Français</option></select>
+        </label>
+        <p class="support">Choose the language before opening the camera or recording.</p>
+        <label class="check"><input id="auto-speak" type="checkbox"><span>Play new results automatically<small id="speech-output">Uses the available voice.</small></span></label>
+        <label class="check"><input id="large-text" type="checkbox"><span>Larger text</span></label>
+      </section>
+      <section class="card stack" aria-labelledby="privacy-heading">
+        <h2 id="privacy-heading">Camera and privacy</h2>
+        <p>Ask everyone in view before you start. Stop the camera at any time. To remove saved frames and answers, use <strong>Stop and delete session</strong>.</p>
+        <p class="support">Face covering can miss people. Descriptions can be wrong. Use your usual mobility aid.</p>
+        <a class="button secondary" href="/dashboard">Open laptop dashboard</a>
+      </section>
+      <section class="card stack" aria-labelledby="account-heading">
+        <h2 id="account-heading">Account</h2>
+        <p id="mobile-account" class="support">Connected</p>
+        <button id="sign-out" class="button secondary" type="button" hidden>Sign out</button>
+        <button id="edit-connection" class="button secondary" type="button" hidden>Change access token</button>
+      </section>
+      <section id="admin-accounts" class="card stack" hidden>
+        <h2>Registered accounts</h2>
+        <button id="load-accounts" class="button secondary" type="button">List accounts</button>
+        <ul id="account-list" aria-live="polite"></ul>
+      </section>
+      <details class="card disclosure">
+        <summary>Server details</summary>
+        <p id="processing-badge" class="support">Connect to get started</p>
+        <p id="model-status" class="support"></p>
+        <dl class="readiness">
+          <div><dt>Face protection</dt><dd id="privacy-status">Not checked</dd></div>
+          <div><dt>Voice input</dt><dd id="voice-status">Not checked</dd></div>
+          <div><dt>Arabic text</dt><dd id="arabic-status">Not checked</dd></div>
+          <div><dt>Object detection</dt><dd id="objects-status">Not checked</dd></div>
+          <div><dt>Image enhancement</dt><dd id="enhancement-status">Not checked</dd></div>
+          <div><dt>Memory retention</dt><dd id="retention-status">Not checked</dd></div>
+        </dl>
+      </details>
+    </section>
+
+    <aside id="session-bar" class="session-controls" aria-label="Session controls" hidden>
+      <details id="session-privacy" class="disclosure">
+        <summary>Session and privacy</summary>
+        <p id="session-label" class="support">Session open</p>
+        <p id="session-detail" class="support">Memory is available until it expires.</p>
+        <button id="revoke" class="button danger-outline" type="button" disabled>Stop and delete session</button>
+      </details>
+    </aside>
+    <input id="role" type="hidden" value="publisher">
+  </main>
+
+  <div class="phone-dock" id="phone-dock" hidden>
+    <button id="stop" class="button danger-outline" type="button" hidden disabled><svg aria-hidden="true"><use href="#i-stop"/></svg>Stop camera</button>
+    <button id="resume-audio" class="button primary" type="button" hidden>Play prepared audio</button>
+    <button id="silence" class="button danger-outline" type="button" hidden><svg aria-hidden="true"><use href="#i-stop"/></svg>Stop audio</button>
+    <nav class="bottom-navigation" aria-label="Main navigation">
+      <button id="nav-home" type="button" aria-controls="view-home"><svg aria-hidden="true"><use href="#i-home"/></svg>Home</button>
+      <button id="nav-memory" type="button" aria-controls="view-memory"><svg aria-hidden="true"><use href="#i-memory"/></svg>Memory</button>
+    </nav>
+  </div>
+</div>
+
+<dialog id="permission-dialog" aria-labelledby="permission-title" aria-describedby="permission-copy">
+  <span class="permission-icon"><svg aria-hidden="true"><use href="#i-shield"/></svg></span>
+  <h2 id="permission-title" tabindex="-1">Allow camera access?</h2>
+  <p id="permission-copy"></p>
+  <button id="read-permission" class="button secondary" type="button">Read permission aloud</button>
+  <label class="check"><input id="everyone" type="checkbox"><span id="everyone-copy">Everyone present has agreed to this session.</span></label>
+  <label class="check" id="cloud-label" hidden><input id="cloud" type="checkbox"><span id="cloud-copy"></span></label>
+  <label class="check" id="admin-share-label" hidden><input id="admin-share" type="checkbox"><span id="admin-share-copy"></span></label>
+  <p id="permission-error" class="error-banner" role="alert" hidden>Confirm the required permissions to continue.</p>
+  <div class="stack dialog-actions">
+    <button id="allow" class="button primary" type="button">Agree and continue</button>
+    <button id="deny" class="button secondary" type="button">Cancel</button>
+  </div>
+</dialog>
+<dialog id="microphone-dialog" aria-labelledby="microphone-title" aria-describedby="microphone-copy">
+  <span class="permission-icon"><svg aria-hidden="true"><use href="#i-voice"/></svg></span>
+  <h2 id="microphone-title" tabindex="-1">Allow microphone access?</h2>
+  <p id="microphone-copy">WorldLens records up to 15 seconds. Your recording is sent for transcription so you can review the text before sending your question. Your browser may ask you to confirm.</p>
+  <div class="stack dialog-actions">
+    <button id="allow-microphone" class="button primary" type="button">Continue to microphone</button>
+    <button id="cancel-microphone" class="button secondary" type="button">Cancel</button>
+  </div>
+</dialog>
+</body>
+</html>

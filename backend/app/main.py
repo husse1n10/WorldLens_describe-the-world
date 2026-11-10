@@ -191,9 +191,9 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
     @app.get("/")
     @app.get("/app")
     @app.get("/dashboard")
-    def web_client():
+    def web_client(request: Request):
         return FileResponse(
-            web_root / "index.html",
+            web_root / ("index.html" if request.url.path == "/dashboard" else "mobile.html"),
             headers={
                 "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'",
                 "Permissions-Policy": "camera=(self), microphone=(self)",

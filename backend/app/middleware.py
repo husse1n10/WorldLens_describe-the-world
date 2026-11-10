@@ -14,7 +14,11 @@ from .accounts import LEGACY_ACTOR
 
 MAX_BODY = 7 * 1024 * 1024
 PUBLIC_PATHS = {"/health", "/docs", "/redoc", "/openapi.json", "/docs/oauth2-redirect"}
-PUBLIC_PATHS.update({"/", "/app", "/dashboard", "/static/app.js", "/static/styles.css"})
+PUBLIC_PATHS.update({
+    "/", "/app", "/dashboard", "/static/app.js", "/static/styles.css",
+    "/static/mobile.css", "/static/mobile.js", "/static/worldlens.svg",
+    "/static/worldlens.webmanifest",
+})
 
 
 class RequestMiddleware:

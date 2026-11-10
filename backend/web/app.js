@@ -1,10 +1,11 @@
 /* Local, same-origin client. Access tokens and camera frames are never put in storage. */
 "use strict";
 const $ = id => document.getElementById(id);
+const mobile = window.worldLensMobile;
 const state = {token: "", authMode: "legacy", signupEnabled: false, registering: false, account: null, canManage: true, caps: null, session: null, allowed: false, selected: null,
   pc: null, media: null, recorder: null, audio: null, generation: 0, busy: false,
   polling: false, frames: new Map(), questions: new Map(), signature: "", questionSignature: "", answer: "",
-  view: "live", deleting: false, deletePending: false, recordRequest: false, voiceFeedback: "",
+  view: "live", deleting: false, deletePending: false, recordRequest: false, recordJob: null, voiceFeedback: "",
   answerId: null, answerLanguage: "en", answerExpires: null, playback: 0, timer: null,
   clock: null, speechExpires: null, speechAudio: null, candidates: [], selectedFrame: null, statusPolling: false,
   signCamera: false, signRead: null, signResult: null,
@@ -58,11 +59,15 @@ function expireMemory() {
     state.imageJob = null; clearImageResult("This image expired before its result was available. Choose an image to test again.");
   }
   if (state.signResult && expired(state.signResult.expires_at)) {
-    clearSignResult(); signStatus("Sign text expired. Select Read sign to capture it again.");
+    clearSignResult(); signStatus("Sign text expired. Take another photo to read it again.", "retry");
   }
+  mobile?.expireSigns();
   controls();
 }
-function error(message = "") { $("error").textContent = message; $("error").hidden = !message; }
+function error(message = "") {
+  if ($("error").textContent !== message) $("error").textContent = message;
+  $("error").hidden = !message;
+}
 function controls() {
   const recording = state.recorder?.state === "recording";
   const locked = !!state.pc || !!state.media || state.busy || !!state.audio || state.recordRequest;
@@ -99,28 +104,34 @@ function controls() {
   $("sign-out").hidden = !state.account;
   $("sign-out").disabled = state.deleting;
   $("admin-accounts").hidden = state.account?.role !== "admin";
-  $("sessions").disabled = locked;
-  $("refresh-sessions").disabled = locked || !state.caps;
+  if (!mobile) {
+    $("sessions").disabled = locked;
+    $("refresh-sessions").disabled = locked || !state.caps;
+  }
   for (const name of ["role", "language", "mode", "target"]) $(name).disabled = locked || state.deletePending;
   $("session-bar").hidden = !state.session;
   $("session-label").textContent = state.deletePending ? "Deletion needs attention" : state.imageSession ? "Saved-image session" : signOpen ? "Sign camera open" : state.pc ? "Session open" : "Camera stopped";
   $("session-detail").textContent = state.deletePending ? "Keep this tab open and retry Stop & delete session."
     : state.signCamera ? "Stop & delete if anyone says no." : "Stop the stream to pause. Stop & delete if anyone says no.";
   $("options-hint").textContent = locked ? "Stop the stream or finish your question before changing these options." : viewer ? "The phone controls capture mode. Choose the language for your questions." : "Choose your mode and language before starting.";
-  const voiceHint = recording ? "Recording… Select Stop recording when you are done (15 seconds maximum)."
-    : state.recordRequest ? "Waiting for microphone permission…"
-    : !state.caps ? "Connect to check voice availability. You can also type a question."
-    : !state.caps.voice_input ? "Voice input is unavailable in this server mode. Type your question instead."
-    : state.voiceFeedback || "Record up to 15 seconds, then review the transcript.";
-  if ($("voice-hint").textContent !== voiceHint) $("voice-hint").textContent = voiceHint;
-  $("record").setAttribute("aria-pressed", String(recording));
+  if (!mobile) {
+    const voiceHint = recording ? "Recording… Select Stop recording when you are done (15 seconds maximum)."
+      : state.recordRequest ? "Waiting for microphone permission…"
+      : !state.caps ? "Connect to check voice availability. You can also type a question."
+      : !state.caps.voice_input ? "Voice input is unavailable in this server mode. Type your question instead."
+      : state.voiceFeedback || "Record up to 15 seconds, then review the transcript.";
+    if ($("voice-hint").textContent !== voiceHint) $("voice-hint").textContent = voiceHint;
+    $("record").setAttribute("aria-pressed", String(recording));
+  }
   $("camera-empty").hidden = !!$("video").srcObject;
   $("video").setAttribute("aria-hidden", String(!$("video").srcObject));
   $("video-caption").hidden = !$("video").srcObject;
   $("video-caption").textContent = viewer ? "Detected faces covered" : "Local camera preview";
   $("live-status").setAttribute("data-live", String(state.pc?.connectionState === "connected"));
+  mobile?.render();
 }
 function showView(view, focus = true) {
+  if (mobile) return mobile.showView(view, focus);
   if (!["live", "memory", "settings"].includes(view)) view = "live";
   state.view = view;
   for (const name of ["live", "memory", "settings"]) {
@@ -133,6 +144,7 @@ function showView(view, focus = true) {
   if (focus) { $(view + "-heading").focus({preventScroll: true}); window.scrollTo({top: 0}); }
 }
 function showMemory(kind) {
+  if (mobile) return mobile.showMemory(kind);
   const questions = kind === "questions";
   $("frames-content").hidden = questions; $("questions-content").hidden = !questions;
   $("show-frames").setAttribute("aria-pressed", String(!questions));
@@ -161,7 +173,11 @@ function selectFrame(frame) {
     record.node.classList.toggle("selected", id === state.selected);
     record.select.setAttribute("aria-pressed", String(id === state.selected));
   }
-  if (frame) { showView("live"); $("question").focus(); }
+  if (frame) {
+    mobile?.useSelectedFrame();
+    showView(mobile ? "question" : "live");
+    if (!mobile) $("question").focus();
+  }
 }
 async function api(path, options = {}) {
   const {body, blob, signal = requests.signal, ...rest} = options;
@@ -188,6 +204,7 @@ function stopPlayback() {
   state.speechExpires = null;
   releaseSpeechAudio();
   window.speechSynthesis?.cancel();
+  mobile?.setPlaying(false);
 }
 function say(text, language = $("language").value, expiresAt = null) {
   if (expiresAt && expired(expiresAt)) return;
@@ -198,6 +215,13 @@ function say(text, language = $("language").value, expiresAt = null) {
   utterance.lang = {en: "en-US", fr: "fr-FR", ar: "ar"}[language] || "en-US";
   const voice = speechSynthesis.getVoices().find(v => v.localService && v.lang.startsWith(language));
   if (voice) utterance.voice = voice;
+  if (mobile) {
+    const playback = state.playback;
+    utterance.onend = utterance.onerror = () => {
+      if (playback === state.playback) mobile.setPlaying(false);
+    };
+    mobile.setPlaying(true);
+  }
   speechSynthesis.speak(utterance);
 }
 function clearMemory() {
@@ -213,6 +237,7 @@ function clearMemory() {
   resetImageTest();
   state.signCamera = false;
   clearSignResult(); signStatus("Open the sign camera to get started.");
+  mobile?.clearMemory();
 }
 function clearImageResult(message = "Choose an image, then select Analyze image.") {
   state.imageResult = null; $("image-result").textContent = ""; $("image-result").hidden = true;
@@ -222,7 +247,8 @@ function resetImageTest() {
   $("image-file").value = ""; state.imageJob = null; state.imageSession = false; state.imageSequence = 0;
   clearImageResult(state.caps ? undefined : "Connect to your laptop, then choose an image.");
 }
-function signStatus(message) {
+function signStatus(message, stage = "off") {
+  if (mobile) return mobile.setSignStage(stage, message);
   if ($("sign-status").textContent !== message) $("sign-status").textContent = message;
 }
 function clearSignResult() {
@@ -243,34 +269,43 @@ async function playSpeech(result) {
     const url = URL.createObjectURL(new Blob([bytes], {type: "audio/wav"}));
     state.speechAudio = {audio, url};
     audio.addEventListener("ended", () => {
-      if (playback === state.playback) releaseSpeechAudio();
+      if (playback === state.playback) {
+        releaseSpeechAudio();
+        mobile?.setPlaying(false);
+      }
     }, {once: true});
     audio.src = url;
+    mobile?.setPlaying(true);
     await audio.play();
-  } catch (_) {
+  } catch (issue) {
+    if (playback === state.playback && mobile && state.speechAudio && issue.name === "NotAllowedError") {
+      mobile.prepareAudio(state.speechAudio.audio);
+      return;
+    }
     if (playback === state.playback) say(text, language, expiresAt);
   }
 }
 function repeatSign() {
   expireMemory();
-  const result = state.signResult;
+  const result = state.signResult || mobile?.retryHint();
   if (result) return playSpeech(result);
 }
 async function readSign() {
   if (!state.signCamera || !state.media || !state.allowed || state.signRead || document.hidden) return;
   const video = $("video");
   if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
-    signStatus("Camera is warming up. Hold steady and select Read sign again.");
+    signStatus("Camera is warming up. Hold the phone steady.", "connecting");
     return;
   }
   const request = new AbortController();
   const session = state.session, language = $("language").value;
   state.signRead = request; clearSignResult(); controls();
   stopPlayback();
-  signStatus("Taking one photo. Hold the camera steady.");
+  signStatus("Taking one photo. Hold the phone steady.", "reading");
   const timer = setTimeout(() => request.abort(), 25000);
   try {
     const canvas = document.createElement("canvas");
+    const capturedAt = retentionNow();
     const scale = Math.min(1, 1280 / Math.max(video.videoWidth, video.videoHeight));
     canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
     canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
@@ -278,47 +313,51 @@ async function readSign() {
     const image = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", 0.92));
     if (state.signRead !== request || document.hidden) return;
     if (!image) {
-      signStatus("Could not take a photo. Hold steady and select Read sign again.");
+      signStatus("Could not take a photo. Hold the phone steady and try again.", "retry");
       return;
     }
     const body = new FormData();
     body.append("image", image, image.type === "image/png" ? "sign.png" : "sign.jpg");
     if (language === "en" || language === "fr") body.append("voice_language", language);
-    signStatus("Azure is reading the sign…");
+    signStatus("Reading the photo…", "reading");
     const result = await api(`/sessions/${session}/read-sign`, {method: "POST", body, signal: request.signal});
     if (state.signRead !== request || document.hidden) return;
     if (!result.text) {
       if (result.retry_hint && !expired(result.expires_at)) {
-        $("sign-result").textContent = result.retry_hint;
-        $("sign-result").lang = language;
-        $("sign-result").hidden = false;
-        signStatus(language === "fr" ? "Texte illisible. Réessayez." : "No readable text. Try another photo.");
+        if (mobile) mobile.setRetryHint({...result, text: result.retry_hint, language});
+        else {
+          $("sign-result").textContent = result.retry_hint;
+          $("sign-result").lang = language;
+          $("sign-result").hidden = false;
+        }
+        signStatus(mobile ? result.retry_hint : language === "fr" ? "Texte illisible. Réessayez." : "No readable text. Try another photo.", "no-text");
         if ($("auto-speak").checked) void playSpeech({...result, text: result.retry_hint, language});
       } else {
-        signStatus("No clear text detected. Center the sign in the camera and try another photo.");
+        signStatus("No clear text detected. Center the sign in the camera and try another photo.", "no-text");
       }
       return;
     }
     if (expired(result.expires_at)) {
-      signStatus("This reading expired. Select Read sign to take another photo.");
+      signStatus("This reading expired. Take another photo to read it again.", "retry");
       return;
     }
     state.signResult = {...result, language};
     $("sign-result").textContent = result.text;
     $("sign-result").lang = language;
     $("sign-result").hidden = false;
-    signStatus("Sign text ready. Swipe to read it or select Repeat sign text.");
+    mobile?.saveSign(state.signResult, capturedAt);
+    signStatus(mobile ? "Sign text ready. Read it below or play it aloud." : "Sign text ready. Swipe to read it or select Repeat sign text.", "result");
     if ($("auto-speak").checked) void playSpeech(state.signResult);
   } catch (e) {
     if (state.signRead !== request || document.hidden) return;
     if (e.status === 401 && state.account) { clearAccount("Your sign-in expired. Sign in again."); return; }
     if ([403, 404, 409].includes(e.status)) {
       void stopStream();
-      signStatus("This sign session ended. Open the sign camera again to retry.");
+      signStatus("This sign session ended. Open the sign camera again to retry.", "retry");
     } else if (request.signal.aborted || e.name === "TypeError") {
-      signStatus("Could not get the reading. Check your internet connection, then select Read sign again.");
+      signStatus(mobile ? "Check your connection, then take another photo." : "Could not get the reading. Check your internet connection, then select Read sign again.", "connection");
     } else {
-      signStatus("The photo could not be read. Wait a moment, then select Read sign again.");
+      signStatus(mobile ? "The photo could not be read. Wait a moment, then take another photo." : "The photo could not be read. Wait a moment, then select Read sign again.", "retry");
     }
   } finally {
     clearTimeout(timer);
@@ -329,6 +368,7 @@ function clearAnswer(message = "A little context starts with a question.") {
   state.answer = ""; state.answerId = null; state.answerExpires = null;
   renderCandidates([]);
   $("answer").textContent = message; $("evidence").textContent = "";
+  if (mobile) $("answer-question").textContent = "";
 }
 function renderCandidates(items) {
   state.candidates = items.filter(frame => !expired(frame.expires_at));
@@ -416,6 +456,7 @@ function renderQuestions(items) {
       record = {node, meta, question, answer, read}; state.questions.set(q.id, record);
     }
     record.expiresAt = q.expires_at;
+    record.createdAt = q.created_at;
     record.meta.textContent = `${new Date(q.created_at).toLocaleTimeString()} · ${q.outcome === "needs_selection" ? "Frame choice needed" : q.sources?.length ? "Recorded image" : "No matching image"} · Expires ${new Date(q.expires_at).toLocaleTimeString()}`;
     record.question.textContent = q.question; record.answer.textContent = q.answer;
     record.answer.lang = q.language || "en";
@@ -466,6 +507,7 @@ async function renderFrames(items, generation) {
         record = {node, img, time, title, description, text, objects, processing, status, select}; state.frames.set(frame.id, record);
       }
       record.url = url; record.attempts = attempts; record.expiresAt = frame.expires_at;
+      record.capturedAt = frame.captured_at;
       if (url && record.img.src !== url) record.img.src = url;
       record.img.hidden = !url;
       record.time.textContent = `${new Date(frame.captured_at).toLocaleTimeString()} · Expires ${new Date(frame.expires_at).toLocaleTimeString()}`;
@@ -493,13 +535,22 @@ async function renderFrames(items, generation) {
     // Keep the explicit selection until its own deadline; the API revalidates it.
   } finally { freshURLs.forEach(URL.revokeObjectURL); }
 }
-function stopMedia() {
-  stopPlayback();
+function cancelRecording() {
+  const job = state.recordJob;
+  state.recordJob = null;
+  job?.controller.abort();
   clearTimeout(state.timer);
   if (state.recorder?.state === "recording") state.recorder.stop();
   state.recorder = null;
+  state.recordRequest = false;
+  if (job?.transcribing) state.busy = false;
   state.voiceFeedback = "";
   state.audio?.getTracks().forEach(t => t.stop()); state.audio = null;
+  $("record").textContent = mobile ? "Start recording" : "Record question";
+}
+function stopMedia() {
+  stopPlayback();
+  cancelRecording();
   state.media?.getTracks().forEach(t => t.stop()); state.media = null;
   state.signRead?.abort(); state.signRead = null;
   if (state.signCamera) {
@@ -508,7 +559,6 @@ function stopMedia() {
   const pc = state.pc; state.pc = null; if (pc) pc.close();
   $("video").srcObject = null;
   if ($("live-status").textContent !== "Camera off") $("live-status").textContent = "Camera off";
-  $("record").textContent = "Record question";
   controls();
 }
 async function stopStream() {
@@ -551,15 +601,21 @@ function permission(kind = "camera") {
     : "Everyone agrees that WorldLens administrators may view this session’s protected video and memory.";
   $("permission-error").hidden = true;
   $("cloud-label").hidden = !requiresCloud;
-  $("cloud-copy").textContent = signCamera ? "I agree to sending one face-covered photo to Microsoft Azure each time I select Read sign."
+  const readLabel = mobile ? "Take photo and read" : "Read sign";
+  $("cloud-copy").textContent = signCamera ? "I agree to sending one face-covered photo to Microsoft Azure each time I select " + readLabel + "."
     : azure ? `I agree to sending this one face-covered image to Microsoft Azure for ${azureRead ? "reading" : "scene description"}.` : "They also agree to sending selected covered images to the configured cloud AI provider.";
-  $("permission-copy").textContent = signCamera ? "The camera preview stays on this device. Each time you select Read sign, WorldLens covers detected faces and sends one photo to Microsoft Azure. Face detection can miss people. Azure may keep the image and result for up to 24 hours."
+  $("permission-copy").textContent = signCamera ? "The camera preview stays on this device. Each time you select " + readLabel + ", WorldLens covers detected faces and sends one photo to Microsoft Azure. Face detection can miss people. Azure may keep the image and result for up to 24 hours." + (mobile ? " Recognized text stays in temporary Memory in this tab." : "")
     : image ? "Analyze a saved image without using your camera. Only use an image you have permission to upload, and confirm anyone pictured agrees. Detected faces are covered before AI, sharing and temporary storage; detection can miss people. Images and answers expire with session memory. Stop & delete session removes them." + (azureRead ? " WorldLens sends one protected image to Microsoft Azure, which may retain the image and result for up to 24 hours."
     : azureDescribe ? " WorldLens sends one protected image to Azure Vision for a caption and object detection. Local deletion cannot guarantee deletion by the cloud provider."
     : state.caps.cloud_processing ? " This server uses cloud AI: selected covered images will be sent to the configured cloud provider. Local deletion cannot guarantee deletion by that provider." : " Processing runs on your laptop.") : state.caps.consent_text;
   $("everyone-copy").textContent = image ? "I have permission to use this image, and anyone pictured has agreed." : "Everyone present has explicitly agreed to this session.";
   $("allow").textContent = signCamera ? "Agree — open sign camera" : azureRead ? "Agree — read with Azure" : azureDescribe ? "Agree — describe with Azure" : image ? "Agree — analyze image" : "They agree — start";
   const dialog = $("permission-dialog"); dialog.showModal();
+  if (mobile) {
+    $("permission-title").textContent = image ? "Use this photo?" : "Allow camera access?";
+    $("allow").textContent = image ? "Agree and use photo" : "Agree and open camera";
+    $("permission-title").focus();
+  }
   return new Promise(resolve => {
     const finish = value => { stopPlayback(); dialog.close(); dialog.oncancel = null; resolve(value); };
     $("allow").onclick = () => {
@@ -739,6 +795,7 @@ async function start(signCamera = false) {
       if (generation !== state.generation || document.hidden) return;
       state.allowed = true;
       $("live-status").textContent = "Waiting for camera permission…";
+      if (signCamera && mobile) signStatus("Your browser may ask for camera access.", "connecting");
       const media = await navigator.mediaDevices.getUserMedia({audio: false, video: {facingMode: {ideal: "environment"},
         width: {ideal: signCamera ? 1920 : 640}, height: {ideal: signCamera ? 1080 : 480}}});
       if (generation !== state.generation || document.hidden) { media.getTracks().forEach(t => t.stop()); return; }
@@ -752,8 +809,8 @@ async function start(signCamera = false) {
         $("live-status").textContent = "Sign camera on";
         $("preview-label").textContent = "This preview stays on this device. Select Read sign to send one protected photo to Azure.";
         $("stream-detail").textContent = "";
-        signStatus("Sign camera open. Aim at the sign and select Read sign.");
-        if (state.view === "live") $("read-sign").focus({preventScroll: true});
+        signStatus(mobile ? "Camera live. Point at a sign, then take a photo." : "Sign camera open. Aim at the sign and select Read sign.", "live");
+        if (!mobile && state.view === "live") $("read-sign").focus({preventScroll: true});
         return;
       }
       $("preview-label").textContent = "This phone preview is local. The server covers detected faces before sharing or saving frames.";
@@ -800,9 +857,13 @@ async function start(signCamera = false) {
     stopMedia();
     if (signCamera) {
       signStatus(e.name === "NotAllowedError"
-        ? "Camera permission was denied. Allow camera access in your browser, then open the sign camera again."
-        : "The sign camera could not open. Check your camera and connection, then try again.");
-    } else error(e.message);
+        ? mobile ? "Allow WorldLens to use the camera in your browser’s site settings, then choose Try again."
+          : "Camera permission was denied. Allow camera access in your browser, then open the sign camera again."
+        : "The sign camera could not open. Check your camera and connection, then try again.",
+        e.name === "NotAllowedError" ? "blocked" : "retry");
+    } else error(mobile && e.name === "NotAllowedError"
+      ? "Camera access blocked. Allow it in your browser’s site settings, then select Start live camera."
+      : e.message);
     if (publisher && state.allowed && state.session) await api(`/sessions/${state.session}/stop`, {method: "POST"}).catch(() => {});
   } finally { state.busy = false; controls(); void poll(); }
 }
@@ -812,7 +873,7 @@ function element(tag, text, className) {
 }
 async function poll() {
   expireMemory();
-  if (!state.session || !state.allowed || state.polling || (state.signCamera && !state.media)) return;
+  if (!state.session || !state.allowed || state.polling || (state.signCamera && !state.media && !mobile)) return;
   state.polling = true; const generation = state.generation; const session = state.session;
   const connection = state.pc, opening = state.busy;
   try {
@@ -841,34 +902,62 @@ async function ask() {
   expireMemory();
   if ($("ask").disabled) return;
   const restoreFocus = document.activeElement === $("ask");
+  const question = $("question").value.trim();
+  if (mobile && !question) {
+    mobile.setQuestionStage("empty-question");
+    $("question").focus();
+    return;
+  }
+  mobile?.setQuestionStage("sending");
   state.busy = true; controls(); error(); const generation = state.generation;
   try {
     clearAnswer("Looking at the evidence…");
-    const question = $("question").value.trim(); if (!question) throw new Error("Enter or record a question first.");
+    if (!question) throw new Error("Enter or record a question first.");
     const answer = await api("/questions", {method: "POST", body: {question, language: $("language").value, ...(state.selected ? {analysis_id: state.selected} : {session_id: state.session, recent_seconds: 300})}});
     if (generation !== state.generation) return;
-    if (expired(answer.expires_at)) { clearAnswer("This answer expired before it arrived. Ask about a newer frame."); return; }
+    if (expired(answer.expires_at)) {
+      const message = "This answer expired before it arrived. Ask about a newer frame.";
+      clearAnswer(message);
+      mobile?.questionError("send", new Error(message));
+      return;
+    }
     state.answer = answer.answer; state.answerId = answer.id;
     state.answerLanguage = answer.language; state.answerExpires = answer.expires_at;
     $("answer").textContent = answer.answer; $("answer").lang = answer.language;
     renderCandidates(answer.candidates || []);
     $("evidence").textContent = answer.outcome === "needs_selection" ? "Choose a recorded frame before asking again." : answer.sources?.length ? "Evidence: " + answer.sources.map(s => new Date(s.captured_at).toLocaleTimeString()).join(", ") : "No relevant stored image found.";
+    mobile?.showAnswer(question, restoreFocus);
     if ($("auto-speak").checked) void speakAnswer(answer);
-  } catch (e) { if (generation === state.generation) { if (e.status === 404 && state.selected) selectFrame(null); error(e.message); $("answer").textContent = "Unable to answer. Try again when a frame is ready."; } }
+  } catch (e) {
+    if (generation === state.generation) {
+      if (e.status === 404 && state.selected) selectFrame(null);
+      if (mobile) mobile.questionError("send", e);
+      else error(e.message);
+      $("answer").textContent = "Unable to answer. Try again when a frame is ready.";
+    }
+  }
   finally {
     state.busy = false; controls();
     if (restoreFocus && generation === state.generation && state.view === "live" && document.activeElement === document.body) $("ask").focus({preventScroll: true});
+    mobile?.finishQuestion(restoreFocus);
     void poll();
   }
 }
 async function record() {
   if ($("record").disabled) return;
   if (state.recorder?.state === "recording") { state.recorder.stop(); return; }
-  const generation = state.generation; let requestedAudio; error(); state.voiceFeedback = ""; state.recordRequest = true; controls();
+  if (state.recordJob) return;
+  const generation = state.generation;
+  const job = {controller: new AbortController(), transcribing: false};
+  const current = () => state.recordJob === job && generation === state.generation;
+  const language = $("language").value;
+  let requestedAudio;
+  state.recordJob = job;
+  error(); state.voiceFeedback = ""; state.recordRequest = true; controls();
   try {
     if (!window.MediaRecorder || !navigator.mediaDevices) throw new Error("Voice recording is unavailable. Type your question instead.");
     const audio = await navigator.mediaDevices.getUserMedia({audio: true}); requestedAudio = audio;
-    if (generation !== state.generation || document.hidden) { audio.getTracks().forEach(t => t.stop()); return; }
+    if (!current() || document.hidden) { audio.getTracks().forEach(t => t.stop()); return; }
     state.audio = audio; state.recordRequest = false;
     const mimeType = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm"].find(t => MediaRecorder.isTypeSupported(t));
     const recorder = new MediaRecorder(audio, mimeType ? {mimeType} : {}); const chunks = [];
@@ -876,28 +965,55 @@ async function record() {
     recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
     recorder.onstop = async () => {
       clearTimeout(timer); audio.getTracks().forEach(t => t.stop()); if (state.audio === audio) state.audio = null;
-      if (state.recorder === recorder) { $("record").textContent = "Record question"; state.recorder = null; }
-      if (generation !== state.generation) { controls(); return; }
+      if (!current()) return;
+      $("record").textContent = mobile ? "Start recording" : "Record question"; state.recorder = null;
+      job.transcribing = true;
       state.busy = true; state.voiceFeedback = "Transcribing your question…"; controls();
       try {
         const body = new FormData(); body.append("audio", new Blob(chunks, {type: recorder.mimeType}), "question.audio");
-        body.append("language", $("language").value); body.append("session_id", state.session);
-        const result = await api("/transcriptions", {method: "POST", body});
-        if (generation === state.generation) {
+        body.append("language", language); body.append("session_id", state.session);
+        const result = await api("/transcriptions", {method: "POST", body, signal: job.controller.signal});
+        if (current()) {
+          if (mobile && !result.text?.trim()) { mobile.questionError("empty"); return; }
           state.voiceFeedback = "Transcript ready. Review it, then select Ask assistant.";
-          $("question").value = result.text; $("question").focus();
+          $("question").value = result.text;
+          if (mobile) mobile.reviewTranscript(language);
+          else $("question").focus();
         }
-      } catch (e) { if (generation === state.generation) { state.voiceFeedback = ""; error(e.message); } }
-      finally { state.busy = false; controls(); }
+      } catch (e) {
+        if (current()) {
+          state.voiceFeedback = "";
+          if (mobile) mobile.questionError("transcribe", e);
+          else error(e.message);
+        }
+      } finally {
+        if (state.recordJob === job) {
+          state.recordJob = null; state.busy = false; controls();
+          mobile?.finishRecording();
+        }
+      }
     };
     recorder.start(); $("record").textContent = "Stop recording"; controls();
+    mobile?.recordingStarted();
     timer = state.timer = setTimeout(() => { if (recorder.state === "recording") recorder.stop(); }, 15000);
   } catch (e) {
     requestedAudio?.getTracks().forEach(t => t.stop());
     if (state.audio === requestedAudio) state.audio = null;
-    if (generation === state.generation) { state.recorder = null; error(e.message); }
+    if (current()) {
+      state.recorder = null;
+      if (mobile) mobile.questionError("microphone", e);
+      else error(e.message);
+    }
   }
-  finally { state.recordRequest = false; controls(); }
+  finally {
+    if (state.recordJob === job) {
+      state.recordRequest = false;
+      const finished = !state.recorder && !job.transcribing;
+      if (finished) state.recordJob = null;
+      controls();
+      if (finished) mobile?.finishRecording();
+    }
+  }
 }
 function clearAccount(message) {
   state.generation++; state.token = ""; state.account = null; state.caps = null;
@@ -912,6 +1028,7 @@ function clearAccount(message) {
   $("processing-badge").textContent = "Connect to get started";
   $("connection-status").textContent = message;
   controls();
+  mobile?.signedOut();
 }
 function showAccountForm(registering) {
   state.registering = registering;
@@ -1001,6 +1118,7 @@ $("connect-form").onsubmit = async event => {
     $("password").value = ""; $("confirm-password").value = "";
     state.busy = false; controls();
     if (created) $("password").focus();
+    else if (state.caps && mobile) mobile.connected();
   }
 };
 $("sign-out").onclick = async () => {
@@ -1045,29 +1163,32 @@ $("silence").onclick = stopPlayback;
 $("read-permission").onclick = () => say($("permission-copy").textContent);
 $("use-memory").onclick = () => selectFrame(null);
 $("mode").onchange = () => { $("target-label").hidden = $("mode").value !== "find"; };
-$("refresh-sessions").onclick = () => refreshSessions().catch(e => error(e.message));
-$("role").onchange = () => {
-  state.generation++; state.allowed = false; state.session = null; clearMemory();
-  const viewer = $("role").value === "viewer"; $("viewer-controls").hidden = !viewer;
-  $("device-label").textContent = viewer ? "YOUR LAPTOP DASHBOARD" : "YOUR CAMERA COMPANION";
-  $("camera-empty-title").textContent = viewer ? "A window into your session" : "Your camera is off";
-  $("camera-empty-copy").textContent = viewer ? "Choose a phone session to view its live feed or recent memory." : "Start when everyone is ready. Permission comes first.";
-  $("mode").parentElement.hidden = viewer; $("target-label").hidden = viewer || $("mode").value !== "find";
-  $("start").textContent = viewer ? "Open selected session" : "Start with permission";
-  if (viewer && state.caps) void refreshSessions().catch(e => error(e.message)); controls();
-};
-for (const name of ["live", "memory", "settings"]) $("nav-" + name).onclick = () => showView(name);
+if (!mobile) {
+  $("refresh-sessions").onclick = () => refreshSessions().catch(e => error(e.message));
+  $("role").onchange = () => {
+    state.generation++; state.allowed = false; state.session = null; clearMemory();
+    const viewer = $("role").value === "viewer"; $("viewer-controls").hidden = !viewer;
+    $("device-label").textContent = viewer ? "YOUR LAPTOP DASHBOARD" : "YOUR CAMERA COMPANION";
+    $("camera-empty-title").textContent = viewer ? "A window into your session" : "Your camera is off";
+    $("camera-empty-copy").textContent = viewer ? "Choose a phone session to view its live feed or recent memory." : "Start when everyone is ready. Permission comes first.";
+    $("mode").parentElement.hidden = viewer; $("target-label").hidden = viewer || $("mode").value !== "find";
+    $("start").textContent = viewer ? "Open selected session" : "Start with permission";
+    if (viewer && state.caps) void refreshSessions().catch(e => error(e.message)); controls();
+  };
+  for (const name of ["live", "memory", "settings"]) $("nav-" + name).onclick = () => showView(name);
+  $("memory-to-live").onclick = $("settings-to-live").onclick = () => showView("live");
+  $("edit-connection").onclick = () => { $("connection-panel").open = true; $("connection-panel").scrollIntoView({block: "start"}); (state.authMode === "accounts" ? $("username") : $("token")).focus(); };
+}
 $("show-frames").onclick = () => showMemory("frames");
 $("show-questions").onclick = () => showMemory("questions");
 $("open-questions").onclick = () => { showMemory("questions"); showView("memory"); };
-$("memory-to-live").onclick = $("settings-to-live").onclick = () => showView("live");
-$("edit-connection").onclick = () => { $("connection-panel").open = true; $("connection-panel").scrollIntoView({block: "start"}); (state.authMode === "accounts" ? $("username") : $("token")).focus(); };
 $("large-text").onchange = () => document.documentElement.classList.toggle("large-text", $("large-text").checked);
 $("auto-speak").onchange = () => { if (!$("auto-speak").checked) stopPlayback(); };
-window.addEventListener("hashchange", () => { const view = location.hash.slice(1); if (["live", "memory", "settings"].includes(view)) showView(view); });
+window.addEventListener("hashchange", () => { const view = location.hash.slice(1); if (mobile || ["live", "memory", "settings"].includes(view)) showView(view); });
+mobile?.init();
 showView(location.hash.slice(1), false); controls();
 void loadAuthMode();
-if (location.pathname === "/dashboard") { $("role").value = "viewer"; $("role").onchange(); }
+if (!mobile && location.pathname === "/dashboard") { $("role").value = "viewer"; $("role").onchange(); }
 document.addEventListener("visibilitychange", () => {
   expireMemory();
   if (document.hidden) stopPlayback();
