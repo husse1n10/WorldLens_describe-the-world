@@ -1,12 +1,15 @@
 import asyncio
+import base64
 import contextlib
 import hashlib
+import hmac
 import io
 import wave
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from functools import partial
 from pathlib import Path
+from time import time
 from typing import Literal
 from uuid import UUID
 
@@ -274,6 +277,7 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             "languages": ["en", "fr"] if cfg.ai_mode in ("local", "hf_space") else ["en", "ar", "fr"],
             "scan_modes": ["describe", "read", "find"],
             "webrtc": True,
+            "webrtc_turn": bool(cfg.webrtc_turn_host),
             "consent_required": True,
             "cloud_processing": cfg.ai_mode in ("hf_space", "remote"),
             "consent_text": consent_text,
@@ -391,6 +395,22 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
     async def webrtc(identifier: UUID, body: WebRTCOffer, actor=Depends(authorize)):
         await asyncio.to_thread(check_session, factory, identifier, actor, shared=body.role == "viewer")
         return await hub.offer(identifier, body, actor=actor)
+
+    @app.get("/sessions/{identifier}/ice", dependencies=auth)
+    def stream_ice(identifier: UUID, actor=Depends(authorize), db=Depends(get_db)):
+        session_access(db, identifier, actor, shared=True)
+        require_allowed(db, identifier, capture=True)
+        if not cfg.webrtc_turn_host:
+            return {"iceServers": []}
+        # coturn's REST authentication requires an expiry and an HMAC-SHA1 credential.
+        username = f"{int(time()) + 3600}:{actor.user_id or 'legacy'}"
+        secret = cfg.webrtc_turn_secret.get_secret_value().encode("ascii")
+        credential = base64.b64encode(hmac.digest(secret, username.encode("ascii"), "sha1")).decode("ascii")
+        return {"iceServers": [{
+            "urls": f"turn:{cfg.webrtc_turn_host}:3478?transport=tcp",
+            "username": username,
+            "credential": credential,
+        }], "iceTransportPolicy": "relay"}
 
     @app.post("/analyses", status_code=202, dependencies=auth)
     async def submit(

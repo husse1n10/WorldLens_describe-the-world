@@ -139,15 +139,19 @@ test('capture stays disabled with a missing face model but stopped dashboard mem
   app.get('role').value='viewer'; app.controls(); assert.equal(app.get('start').disabled,false);
 });
 
-test('camera status distinguishes permission, connecting, live, and stopped', async () => {
+for (const useRelay of [false, true]) test(`camera status distinguishes permission, connecting, live, and stopped (${useRelay ? 'TURN' : 'LAN'})`, async () => {
   const app = client();
-  app.state.caps = {privacy_ready:true, cloud_processing:false};
+  app.state.caps = {privacy_ready:true, cloud_processing:false, webrtc_turn:useRelay};
   app.state.polling = true;
   app.controls();
+  const turnConfig = {iceServers:[{urls:'turn:example.com:3478?transport=tcp', username:'test', credential:'test'}], iceTransportPolicy:'relay'};
   let grantCamera, answerOffer, stopped = 0;
   const track = {addEventListener(){}, stop(){stopped++;}};
   app.context.navigator.mediaDevices = {getUserMedia:() => new Promise(resolve => grantCamera = resolve)};
   app.context.RTCPeerConnection = class {
+    constructor(ice) {
+      assert.deepEqual(JSON.parse(JSON.stringify(ice)), useRelay ? turnConfig : {iceServers:[]});
+    }
     connectionState = 'new';
     iceGatheringState = 'complete';
     addTrack() {}
@@ -158,6 +162,7 @@ test('camera status distinguishes permission, connecting, live, and stopped', as
   };
   app.context.fetch = async url => {
     if (url === '/sessions') return ok({id:'camera-session'});
+    if (url.endsWith('/ice')) { assert.equal(useRelay, true); return ok(turnConfig); }
     if (url.endsWith('/webrtc')) return new Promise(resolve => answerOffer = resolve);
     return ok({});
   };

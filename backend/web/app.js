@@ -765,7 +765,11 @@ async function start(signCamera = false) {
     }
     if (generation !== state.generation) return;
     $("live-status").textContent = publisher ? "Camera on. Connecting stream…" : "Connecting to the live view…";
-    const pc = new RTCPeerConnection({iceServers: []}); state.pc = pc;
+    const ice = state.caps?.webrtc_turn
+      ? await api(`/sessions/${state.session}/ice`)
+      : {iceServers: []};
+    if (generation !== state.generation) return;
+    const pc = new RTCPeerConnection(ice); state.pc = pc;
     if (publisher) state.media.getVideoTracks().forEach(track => pc.addTrack(track, state.media));
     else { pc.addTransceiver("video", {direction: "recvonly"}); pc.ontrack = event => { if (state.pc === pc) { $("video").srcObject = event.streams[0] || new MediaStream([event.track]); controls(); } }; }
     pc.onconnectionstatechange = () => {

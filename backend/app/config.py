@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
@@ -31,6 +32,8 @@ class Settings(BaseSettings):
     azure_read_endpoint: str = ""
     azure_read_key: SecretStr = SecretStr("")
     piper_sign_dir: Path | None = None
+    webrtc_turn_host: str = ""
+    webrtc_turn_secret: SecretStr = SecretStr("")
     azure_vision_endpoint: str = ""
     azure_vision_key: SecretStr = SecretStr("")
     object_detection_enabled: bool = True
@@ -64,6 +67,12 @@ class Settings(BaseSettings):
             raise ValueError("Generate an APP_TOKEN with python scripts/setup_env.py")
         if self.ai_mode not in ("demo", "remote", "local", "hf_space"):
             raise ValueError("AI_MODE must be demo, local, hf_space or remote")
+        turn_secret = self.webrtc_turn_secret.get_secret_value()
+        if (self.webrtc_turn_host or turn_secret) and not (
+            re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9.-]{0,251}[a-zA-Z0-9])?", self.webrtc_turn_host)
+            and re.fullmatch(r"[a-f0-9]{64}", turn_secret)
+        ):
+            raise ValueError("Set a TURN hostname and a 64-character hex shared secret together.")
         for name, endpoint, secret in (
             ("Azure Read", self.azure_read_endpoint, self.azure_read_key),
             ("Azure Vision", self.azure_vision_endpoint, self.azure_vision_key),
