@@ -1,4 +1,4 @@
-"""Synthesize short sign readings with the optional local Piper installation."""
+"""Synthesize short readings with the optional local Piper installation."""
 
 import asyncio
 import base64
@@ -11,7 +11,7 @@ MAX_TEXT = 400
 MAX_WAV = 2 * 1024 * 1024
 
 
-async def sign_audio(directory: Path, language: str, text: str) -> str | None:
+async def piper_audio(directory: Path, language: str, text: str) -> str | None:
     if language not in VOICES or not 0 < len(text) <= MAX_TEXT:
         return None
 
@@ -19,7 +19,7 @@ async def sign_audio(directory: Path, language: str, text: str) -> str | None:
     model = directory / f"{VOICES[language]}.onnx"
     try:
         with TemporaryDirectory(prefix="worldlens-voice-") as temporary:
-            output = Path(temporary) / "sign.wav"
+            output = Path(temporary) / "speech.wav"
             process = await asyncio.create_subprocess_exec(
                 str(directory / ".venv/bin/python"), "-m", "piper",
                 "-m", str(model), "-f", str(output), cwd=directory,

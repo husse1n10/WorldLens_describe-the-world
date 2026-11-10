@@ -193,7 +193,7 @@ def test_live_read_uses_optional_sign_voice(azure_app, image_bytes, monkeypatch,
         return "UklGRg==" if outcome != "unavailable" else None
 
     monkeypatch.setattr("app.main.read_frame", mock_read)
-    monkeypatch.setattr("app.main.sign_audio", mock_audio)
+    monkeypatch.setattr("app.main.piper_audio", mock_audio)
     response = client.post(
         f"/sessions/{identifier}/read-sign", data={"voice_language": "fr"},
         files={"image": ("sign.jpg", image_bytes, "image/jpeg")},

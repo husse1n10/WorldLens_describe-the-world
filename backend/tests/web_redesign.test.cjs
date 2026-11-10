@@ -65,6 +65,48 @@ test('turning off automatic speech retains the answer and its replay metadata', 
   assert.equal(app.get('speak').disabled,false);
 });
 
+test('Piper plays a new answer and replays it from Memory', async () => {
+  const app = client();
+  app.state.polling = true;
+  app.state.caps = {piper_answers: true};
+  app.get('question').value = question.question;
+  const calls = [], players = [];
+  app.context.atob = atob;
+  app.context.Audio = class {
+    addEventListener() {}
+    async play() { players.push(this.src); }
+    pause() {}
+  };
+  app.context.fetch = async (url, options) => {
+    calls.push([url, JSON.parse(options.body)]);
+    return url === '/questions' ? ok(question) : ok({
+      text: 'Une réponse.', language: 'fr', expires_at: question.expires_at, audio_wav: 'UklGRg==',
+    });
+  };
+  await app.ask();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(players.length, 1);
+  app.renderQuestions([question]);
+  await app.state.questions.get(question.id).read.onclick();
+  assert.equal(players.length, 2);
+  assert.equal(app.spoken.length, 0);
+  assert.deepEqual(calls.slice(1), Array.from({length: 2}, () => [
+    '/speech-text?piper=true', {question_id: question.id, language: 'fr'},
+  ]));
+});
+
+test('a pending answer voice stays stopped when its response arrives late', async () => {
+  const app = client();
+  app.state.caps = {piper_answers: true};
+  let finish;
+  app.context.fetch = () => new Promise(resolve => { finish = resolve; });
+  const pending = app.readQuestion(question.id, question.language);
+  app.get('silence').onclick();
+  finish(ok({text: 'Late answer', expires_at: question.expires_at}));
+  await pending;
+  assert.equal(app.spoken.length, 0);
+});
+
 test('asking about a selected frame sends its identifier instead of session retrieval', async () => {
   const app=client(); app.state.polling=true; app.state.selected=frame.id; app.get('question').value='Read it';
   let body; app.context.fetch=async(_url,opts)=>{body=JSON.parse(opts.body);return ok({id:'q',answer:'OPEN',language:'en',expires_at:'2099-01-01T00:00:00Z',sources:[]});};

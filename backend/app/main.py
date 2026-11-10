@@ -63,7 +63,7 @@ from .schemas import (
     WebRTCOffer,
     iso,
 )
-from .sign_voice import sign_audio
+from .sign_voice import piper_audio
 from .streaming import StreamHub
 from .worker import run_cleanup, run_worker
 
@@ -267,6 +267,7 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             "voice_input": cfg.ai_mode in ("local", "hf_space") or bool(cfg.stt_base_url and cfg.stt_model),
             "voice_output": True,
             "speech_output": "device",
+            "piper_answers": bool(cfg.piper_sign_dir),
             "temporary_retention_hours": cfg.temp_retention_hours,
             "semantic_search": cfg.ai_mode in ("local", "hf_space"),
             "schema_version": 5,
@@ -573,7 +574,7 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             text_value = "\n".join(lines)
             result = {"text": text_value, "expires_at": iso(expires_at)}
             if cfg.piper_sign_dir and voice_language and text_value:
-                audio = await sign_audio(cfg.piper_sign_dir, voice_language, text_value)
+                audio = await piper_audio(cfg.piper_sign_dir, voice_language, text_value)
                 await asyncio.to_thread(check_read_permission)
                 if audio:
                     result["audio_wav"] = audio
@@ -710,10 +711,18 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             return {"items": [serialize_question(question, source) for question, source in rows]}
 
     @app.post("/speech-text", dependencies=auth)
-    async def spoken_text(body: SpeechRequest, actor=Depends(authorize)):
+    async def spoken_text(body: SpeechRequest, piper: bool = False, actor=Depends(authorize)):
         if bool(body.analysis_id) == bool(body.question_id):
             raise HTTPException(422, "Supply one analysis_id or question_id.")
-        return await asyncio.to_thread(speech_payload, factory, body, actor)
+        result = await asyncio.to_thread(speech_payload, factory, body, actor)
+        if piper and cfg.piper_sign_dir and not interactive_lock.locked():
+            async with interactive_lock:
+                audio = await piper_audio(cfg.piper_sign_dir, result["language"], result["text"])
+                refreshed = await asyncio.to_thread(speech_payload, factory, body, actor)
+                if audio and refreshed["text"] == result["text"] and refreshed["language"] == result["language"]:
+                    refreshed["audio_wav"] = audio
+                return refreshed
+        return result
 
     @app.post("/transcriptions", dependencies=auth)
     async def transcribe(

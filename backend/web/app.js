@@ -6,8 +6,8 @@ const state = {token: "", authMode: "legacy", signupEnabled: false, registering:
   polling: false, frames: new Map(), questions: new Map(), signature: "", questionSignature: "", answer: "",
   view: "live", deleting: false, deletePending: false, recordRequest: false, voiceFeedback: "",
   answerId: null, answerLanguage: "en", answerExpires: null, playback: 0, timer: null,
-  clock: null, speechExpires: null, candidates: [], selectedFrame: null, statusPolling: false,
-  signCamera: false, signRead: null, signResult: null, signAudio: null,
+  clock: null, speechExpires: null, speechAudio: null, candidates: [], selectedFrame: null, statusPolling: false,
+  signCamera: false, signRead: null, signResult: null,
   imageSession: false, imageAzure: null, imageAdminShare: false, imageSequence: 0, imageJob: null, imageResult: null};
 let requests = new AbortController();
 // Server time handles phone/laptop clock differences. Elapsed monotonic time
@@ -176,17 +176,17 @@ async function api(path, options = {}) {
   }
   return response.status === 204 ? null : blob ? response.blob() : response.json();
 }
-function releaseSignAudio() {
-  const playing = state.signAudio;
+function releaseSpeechAudio() {
+  const playing = state.speechAudio;
   if (!playing) return;
-  state.signAudio = null;
+  state.speechAudio = null;
   playing.audio.pause();
   URL.revokeObjectURL(playing.url);
 }
 function stopPlayback() {
   state.playback++;
   state.speechExpires = null;
-  releaseSignAudio();
+  releaseSpeechAudio();
   window.speechSynthesis?.cancel();
 }
 function say(text, language = $("language").value, expiresAt = null) {
@@ -229,7 +229,7 @@ function clearSignResult() {
   state.signResult = null;
   $("sign-result").textContent = ""; $("sign-result").hidden = true;
 }
-async function playSign(result) {
+async function playSpeech(result) {
   const {text, language, expires_at: expiresAt, audio_wav: wav} = result;
   if (expired(expiresAt)) return;
   if (!wav || typeof Audio === "undefined") return say(text, language, expiresAt);
@@ -241,9 +241,9 @@ async function playSign(result) {
     const audio = new Audio();
     const bytes = Uint8Array.from(atob(wav), character => character.charCodeAt(0));
     const url = URL.createObjectURL(new Blob([bytes], {type: "audio/wav"}));
-    state.signAudio = {audio, url};
+    state.speechAudio = {audio, url};
     audio.addEventListener("ended", () => {
-      if (playback === state.playback) releaseSignAudio();
+      if (playback === state.playback) releaseSpeechAudio();
     }, {once: true});
     audio.src = url;
     await audio.play();
@@ -254,7 +254,7 @@ async function playSign(result) {
 function repeatSign() {
   expireMemory();
   const result = state.signResult;
-  if (result) return playSign(result);
+  if (result) return playSpeech(result);
 }
 async function readSign() {
   if (!state.signCamera || !state.media || !state.allowed || state.signRead || document.hidden) return;
@@ -300,7 +300,7 @@ async function readSign() {
     $("sign-result").lang = language;
     $("sign-result").hidden = false;
     signStatus("Sign text ready. Swipe to read it or select Repeat sign text.");
-    if ($("auto-speak").checked) void playSign(state.signResult);
+    if ($("auto-speak").checked) void playSpeech(state.signResult);
   } catch (e) {
     if (state.signRead !== request || document.hidden) return;
     if (e.status === 401 && state.account) { clearAccount("Your sign-in expired. Sign in again."); return; }
@@ -365,13 +365,16 @@ async function pollStatus() {
 async function readQuestion(id, language) {
   if (!state.allowed || !id) return;
   expireMemory();
-  const generation = state.generation, session = state.session, playback = ++state.playback;
+  if (!state.allowed || document.hidden) return;
+  stopPlayback();
+  const generation = state.generation, session = state.session, playback = state.playback;
+  const path = state.caps?.piper_answers ? "/speech-text?piper=true" : "/speech-text";
   try {
     // Validate retention and consent at playback time, including after refresh.
-    const result = await api("/speech-text", {method: "POST", body: {question_id: id, language}});
-    if (generation === state.generation && session === state.session && state.allowed && playback === state.playback) {
+    const result = await api(path, {method: "POST", body: {question_id: id, language}});
+    if (generation === state.generation && session === state.session && state.allowed && playback === state.playback && !document.hidden) {
       if (expired(result.expires_at)) { expireMemory(); return; }
-      say(result.text, result.language || language, result.expires_at);
+      await playSpeech({...result, language: result.language || language});
     }
   } catch (e) {
     if (generation !== state.generation) return;
@@ -382,6 +385,10 @@ async function readQuestion(id, language) {
     }
     error(e.message); controls();
   }
+}
+function speakAnswer(answer) {
+  if (state.caps?.piper_answers && answer.id) return readQuestion(answer.id, answer.language);
+  say(answer.answer, answer.language, answer.expires_at);
 }
 function renderQuestions(items) {
   items = items.filter(q => !expired(q.expires_at));
@@ -662,7 +669,7 @@ async function analyzeWithAzure(pending) {
     $("image-status").textContent = describe ? "Described with Azure" : answer.read_provider === "azure" ? "Read with Azure" : "Read on laptop · Azure was unavailable or unsure";
     $("image-result").textContent = answer.answer;
     $("image-result").lang = answer.language;
-    if ($("auto-speak").checked) say(answer.answer, answer.language, answer.expires_at);
+    if ($("auto-speak").checked) void speakAnswer(answer);
   } catch (e) {
     if (generation === state.generation && state.imageResult && e.name !== "AbortError") {
       if ([403, 404].includes(e.status)) { state.allowed = false; clearMemory(); }
@@ -834,7 +841,7 @@ async function ask() {
     $("answer").textContent = answer.answer; $("answer").lang = answer.language;
     renderCandidates(answer.candidates || []);
     $("evidence").textContent = answer.outcome === "needs_selection" ? "Choose a recorded frame before asking again." : answer.sources?.length ? "Evidence: " + answer.sources.map(s => new Date(s.captured_at).toLocaleTimeString()).join(", ") : "No relevant stored image found.";
-    if ($("auto-speak").checked) say(answer.answer, answer.language, answer.expires_at);
+    if ($("auto-speak").checked) void speakAnswer(answer);
   } catch (e) { if (generation === state.generation) { if (e.status === 404 && state.selected) selectFrame(null); error(e.message); $("answer").textContent = "Unable to answer. Try again when a frame is ready."; } }
   finally {
     state.busy = false; controls();
@@ -963,6 +970,9 @@ $("connect-form").onsubmit = async event => {
     $("memory-policy").textContent = `Frames expire after ${caps.retention_minutes} minutes, including saved frames.`;
     $("privacy-status").textContent = caps.privacy_ready ? "Model available" : "Model missing";
     $("voice-status").textContent = caps.voice_input ? "Available" : "Unavailable in this mode";
+    $("speech-output").textContent = caps.piper_answers
+      ? "Uses Piper for English and French, with your device voice as a fallback."
+      : "Uses your device’s available voice.";
     $("arabic-status").textContent = caps.arabic_text_enabled ? "Enabled · models load when needed" : "Off in server settings";
     $("objects-status").textContent = !caps.object_detection_enabled ? "Off in this mode" : caps.object_model_available ? "Available · common objects" : "Model missing · reading remains available";
     $("enhancement-status").textContent = caps.image_enhancement_enabled ? "On for visual analysis" : "Off in this mode";
@@ -1048,6 +1058,7 @@ void loadAuthMode();
 if (location.pathname === "/dashboard") { $("role").value = "viewer"; $("role").onchange(); }
 document.addEventListener("visibilitychange", () => {
   expireMemory();
+  if (document.hidden) stopPlayback();
   if (document.hidden && (state.pc || state.media || state.audio || state.busy || state.recordRequest)) void stopStream();
   if (!document.hidden) void poll();
 });
