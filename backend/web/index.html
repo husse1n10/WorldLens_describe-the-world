@@ -8,8 +8,8 @@
   <link rel="icon" href="/static/worldlens.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/dashboard.css?v=laptop-1">
   <script src="/static/dashboard.js?v=laptop-1" defer></script>
-  <script src="/static/mobile.js?v=laptop-1" defer></script>
-  <script src="/static/app.js?v=laptop-1" defer></script>
+  <script src="/static/mobile.js?v=voice-photo-1" defer></script>
+  <script src="/static/app.js?v=voice-photo-1" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to main content</a>
@@ -216,6 +216,11 @@
           </section>
           <section id="photo-picker" class="stack" aria-labelledby="question-state-title" hidden>
             <p id="photo-question" class="support" dir="auto"></p>
+            <div id="photo-choice-controls" class="button-row">
+              <button id="hear-choices" class="button secondary" type="button">Hear choices</button>
+              <button id="choose-by-voice" class="button primary" type="button" aria-describedby="photo-choice-status">Choose by voice</button>
+            </div>
+            <p id="photo-choice-status" class="support" role="status" aria-atomic="true" hidden></p>
             <div id="candidate-frames" class="stack"></div>
             <p id="photo-picker-empty" class="support" role="status" hidden>These photos are no longer available.</p>
             <button id="retry-photo-question" class="button primary" type="button" hidden>Try again</button>

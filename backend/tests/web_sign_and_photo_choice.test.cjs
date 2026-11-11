@@ -1,0 +1,88 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const {client} = require('./support/web_client.cjs');
+
+const context = vm.createContext({window: {}});
+vm.runInContext(fs.readFileSync(path.join(__dirname, '../web/mobile.js'), 'utf8'), context);
+
+test('spoken photo choices accept common English and French ordinals and numbers', () => {
+  const index = context.spokenPhotoIndex;
+  assert.equal(index('The second one.', 'en'), 1);
+  assert.equal(index('Photo 3', 'en'), 2);
+  assert.equal(index('La deuxième !', 'fr'), 1);
+  assert.equal(index('Numéro un', 'fr'), 0);
+  assert.equal(index('Troisième photo', 'fr'), 2);
+});
+
+test('ambiguous, negated and empty transcripts leave the photo unselected', () => {
+  const index = context.spokenPhotoIndex;
+  assert.equal(index('first or second', 'en'), -1);
+  assert.equal(index('not the second one', 'en'), -1);
+  assert.equal(index('la première ou la deuxième', 'fr'), -1);
+  assert.equal(index('', 'fr'), -1);
+  assert.equal(index('photo 4', 'en'), -1);
+});
+
+function sample(values) {
+  const data = new Uint8ClampedArray(9 * 9 * 4);
+  for (let index = 0; index < 81; index++) {
+    const value = values[index % values.length];
+    data.set([value, value, value, 255], index * 4);
+  }
+  return {width: 9, height: 9, data};
+}
+
+function cameraBurst(onWait) {
+  const app = client();
+  const frames = [sample([98, 120, 141, 120]), sample([25, 215]), sample([3, 24])];
+  const encoded = [];
+  let captures = 0;
+  app.document.createElement = tag => {
+    assert.equal(tag, 'canvas');
+    let frame;
+    const canvas = {toBlob(callback, type) {
+      encoded.push(frame);
+      callback(new Blob([String(frame)], {type}));
+    }};
+    canvas.getContext = () => ({
+      drawImage(source) {
+        if (source === video) { frame = ++captures; canvas.frame = frame; }
+        else frame = source.frame;
+      },
+      getImageData() { return frames[frame - 1]; },
+    });
+    return canvas;
+  };
+  app.context.setTimeout = (callback, delay) => {
+    assert.equal(delay, 160);
+    app.advance(delay);
+    onWait?.();
+    callback();
+  };
+  const video = {readyState: 2, videoWidth: 720, videoHeight: 480};
+  return {capture: signal => app.context.captureSignBurst(video, signal), encoded,
+    captures: () => captures, now: () => app.retentionNow()};
+}
+
+test('the sign burst encodes only the sharp, well-lit frame and keeps its capture time', async () => {
+  const camera = cameraBurst();
+  const start = camera.now();
+  const photo = await camera.capture(new AbortController().signal);
+  assert.equal(camera.captures(), 3);
+  assert.deepEqual(camera.encoded, [2]);
+  assert.equal(photo.index, 2);
+  assert.equal(photo.count, 3);
+  assert.equal(photo.capturedAt, start + 160);
+  assert.equal(await photo.image.text(), '2');
+});
+
+test('cancelling during the sign burst stops capture before encoding', async () => {
+  const controller = new AbortController();
+  const camera = cameraBurst(() => controller.abort());
+  assert.equal(await camera.capture(controller.signal), null);
+  assert.equal(camera.captures(), 1);
+  assert.deepEqual(camera.encoded, []);
+});

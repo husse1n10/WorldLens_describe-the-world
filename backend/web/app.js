@@ -325,6 +325,69 @@ function repeatSign() {
   const result = state.signResult || mobile?.retryHint();
   if (result) return playSpeech(result);
 }
+
+function signFrameScore({data, width, height}) {
+  if (width < 3 || height < 3) return 0;
+  const gray = new Float32Array(width * height);
+  let total = 0;
+  for (let index = 0; index < gray.length; index++) {
+    const pixel = index * 4;
+    const value = 0.299 * data[pixel] + 0.587 * data[pixel + 1] + 0.114 * data[pixel + 2];
+    gray[index] = value;
+    total += value;
+  }
+  let sum = 0, squared = 0;
+  for (let row = 1; row < height - 1; row++) {
+    for (let col = 1; col < width - 1; col++) {
+      const index = row * width + col;
+      const laplacian = 4 * gray[index] - gray[index - 1] - gray[index + 1] - gray[index - width] - gray[index + width];
+      sum += laplacian;
+      squared += laplacian * laplacian;
+    }
+  }
+  const count = (width - 2) * (height - 2);
+  const variance = Math.max(0, squared / count - (sum / count) ** 2);
+  const brightness = total / gray.length;
+  const exposure = Math.min(1, brightness / 65, (255 - brightness) / 20);
+  return Math.log1p(variance) * exposure;
+}
+
+async function captureSignBurst(video, signal) {
+  const sample = document.createElement("canvas");
+  const sampleContext = sample.getContext("2d", {willReadFrequently: true});
+  let candidate = document.createElement("canvas"), best = null, count = 0;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt) await new Promise(resolve => setTimeout(resolve, 160));
+    if (signal.aborted || document.hidden) return null;
+    if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) continue;
+    const capturedAt = retentionNow();
+    const scale = Math.min(1, 1280 / Math.max(video.videoWidth, video.videoHeight));
+    candidate.width = Math.max(1, Math.round(video.videoWidth * scale));
+    candidate.height = Math.max(1, Math.round(video.videoHeight * scale));
+    candidate.getContext("2d").drawImage(video, 0, 0, candidate.width, candidate.height);
+    let score = 0;
+    if (sampleContext) {
+      // Give the sign in the aiming guide more weight than the edges of the scene.
+      const insetX = Math.floor(candidate.width * 0.1), insetY = Math.floor(candidate.height * 0.1);
+      const width = candidate.width - 2 * insetX, height = candidate.height - 2 * insetY;
+      const sampleScale = Math.min(1, 160 / Math.max(width, height));
+      sample.width = Math.max(1, Math.round(width * sampleScale));
+      sample.height = Math.max(1, Math.round(height * sampleScale));
+      sampleContext.drawImage(candidate, insetX, insetY, width, height, 0, 0, sample.width, sample.height);
+      score = signFrameScore(sampleContext.getImageData(0, 0, sample.width, sample.height));
+    }
+    count++;
+    if (!best || score > best.score) {
+      const spare = best?.canvas;
+      best = {canvas: candidate, score, capturedAt, index: count};
+      candidate = spare || document.createElement("canvas");
+    }
+  }
+  if (!best) return null;
+  const image = await new Promise(resolve => best.canvas.toBlob(resolve, "image/jpeg", 0.92));
+  return image ? {image, capturedAt: best.capturedAt, index: best.index, count} : null;
+}
+
 async function readSign() {
   if (!state.signCamera || !state.media || !state.allowed || state.signRead || document.hidden) return;
   const video = $("video");
@@ -337,21 +400,16 @@ async function readSign() {
   const session = state.session, language = $("language").value;
   state.signRead = request; clearSignResult(); controls();
   stopPlayback();
-  signStatus(`Taking one photo. Hold the ${subject} steady.`, "reading");
+  signStatus(`Checking three frames. Hold the ${subject} steady.`, "reading");
   const timer = setTimeout(() => request.abort(), 35000);
   try {
-    const canvas = document.createElement("canvas");
-    const capturedAt = retentionNow();
-    const scale = Math.min(1, 1280 / Math.max(video.videoWidth, video.videoHeight));
-    canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
-    canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
-    canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
-    const image = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", 0.92));
+    const photo = await captureSignBurst(video, request.signal);
     if (state.signRead !== request || document.hidden) return;
-    if (!image) {
+    if (!photo || request.signal.aborted) {
       signStatus(`Could not take a photo. Hold the ${subject} steady and try again.`, "retry");
       return;
     }
+    const {image, capturedAt} = photo;
     const body = new FormData();
     body.append("image", image, image.type === "image/png" ? "sign.png" : "sign.jpg");
     if (language === "en" || language === "fr") body.append("voice_language", language);
@@ -384,7 +442,8 @@ async function readSign() {
     $("sign-result").hidden = false;
     mobile?.saveSign(state.signResult, capturedAt);
     const provider = readingProviderLabel(result.read_provider || "azure");
-    if ($("sign-provider")) $("sign-provider").textContent = provider;
+    const selection = photo.count > 1 ? `Selected frame ${photo.index} of ${photo.count}` : "";
+    if ($("sign-provider")) $("sign-provider").textContent = [provider, selection].filter(Boolean).join(" · ");
     signStatus(mobile ? "Sign text ready." : `Sign text ready. ${provider}. Select Repeat sign text to hear it again.`, "result");
     if ($("auto-speak").checked) void playSpeech(state.signResult);
   } catch (e) {
@@ -577,7 +636,7 @@ async function renderFrames(items, generation) {
       record.description.lang = frame.request_options?.language || "en";
       record.text.textContent = frame.result?.readable_text?.length ? "Detected text (may contain errors): " + frame.result.readable_text.join(" · ") : "";
       record.text.hidden = !record.text.textContent;
-      if (dashboard) record.readableText = frame.result?.readable_text?.join("\n") || "";
+      record.readableText = frame.result?.readable_text?.join("\n") || "";
       record.objects.textContent = objectSummary(frame.result); record.objects.hidden = !record.objects.textContent;
       record.processing.textContent = processingSummary(frame.result); record.processing.hidden = !record.processing.textContent;
       record.status.textContent = frame.status === "completed" ? "Ready to ask" : frame.status === "failed" ? "Analysis failed" : "Analysis pending";
@@ -671,7 +730,7 @@ function permission(kind = "camera") {
   const azureRetention = " Azure may keep the image and result for up to 24 hours.";
   let description;
   if (signCamera) {
-    description = `The camera preview stays on this device. Each time you select ${readLabel}, WorldLens covers detected faces and reads one photo. Face detection can miss people.`;
+    description = `The camera preview stays on this device. Each time you select ${readLabel}, WorldLens picks one photo from three frames on this device, then covers detected faces before reading it. Face detection can miss people.`;
     if (state.caps.azure_sign_consent_version) {
       description += (signLocal ? " If you allow Azure text reading, WorldLens" : " WorldLens") + " sends that protected photo to Microsoft Azure." + azureRetention;
     }
@@ -1042,14 +1101,17 @@ async function ask(origin = $("ask")) {
     void poll();
   }
 }
-async function record() {
-  if ($("record").disabled) return;
-  if (state.recorder?.state === "recording") { state.recorder.stop(); return; }
+async function record(choice = null) {
+  if ($(choice ? "choose-by-voice" : "record").disabled) return;
+  if (state.recorder?.state === "recording") {
+    if ((state.recordJob?.choice ?? null) === choice) state.recorder.stop();
+    return;
+  }
   if (state.recordJob) return;
   const generation = state.generation;
-  const job = {controller: new AbortController(), transcribing: false};
+  const job = {controller: new AbortController(), transcribing: false, choice};
   const current = () => state.recordJob === job && generation === state.generation;
-  const language = $("language").value;
+  const language = choice?.language || $("language").value;
   let requestedAudio;
   state.recordJob = job;
   error(); state.voiceFeedback = ""; state.recordRequest = true; controls();
@@ -1065,42 +1127,54 @@ async function record() {
     recorder.onstop = async () => {
       clearTimeout(timer); audio.getTracks().forEach(t => t.stop()); if (state.audio === audio) state.audio = null;
       if (!current()) return;
-      $("record").textContent = mobile ? "Start recording" : "Record question"; state.recorder = null;
+      if (!choice) $("record").textContent = mobile ? "Start recording" : "Record question";
+      state.recorder = null;
       job.transcribing = true;
-      state.busy = true; state.voiceFeedback = "Transcribing your question…"; controls();
+      state.busy = true;
+      if (!choice) state.voiceFeedback = "Transcribing your question…";
+      controls();
+      let selectedPhoto;
       try {
         const body = new FormData(); body.append("audio", new Blob(chunks, {type: recorder.mimeType}), "question.audio");
         body.append("language", language); body.append("session_id", state.session);
         const result = await api("/transcriptions", {method: "POST", body, signal: job.controller.signal});
         if (current()) {
-          if (mobile && !result.text?.trim()) { mobile.questionError("empty"); return; }
-          state.voiceFeedback = "Transcript ready. Review it, then select Ask assistant.";
-          $("question").value = result.text;
-          if (mobile) mobile.reviewTranscript(language);
-          else $("question").focus();
+          if (choice) selectedPhoto = mobile.matchPhotoChoice(choice, result.text);
+          else {
+            if (mobile && !result.text?.trim()) { mobile.questionError("empty"); return; }
+            state.voiceFeedback = "Transcript ready. Review it, then select Ask assistant.";
+            $("question").value = result.text;
+            if (mobile) mobile.reviewTranscript(language);
+            else $("question").focus();
+          }
         }
       } catch (e) {
         if (current()) {
           state.voiceFeedback = "";
-          if (mobile) mobile.questionError("transcribe", e);
+          if (choice) mobile.photoChoiceError("transcribe", choice);
+          else if (mobile) mobile.questionError("transcribe", e);
           else error(e.message);
         }
       } finally {
         if (state.recordJob === job) {
           state.recordJob = null; state.busy = false; controls();
           mobile?.finishRecording();
+          if (selectedPhoto) mobile.choosePhoto(selectedPhoto);
         }
       }
     };
-    recorder.start(); $("record").textContent = "Stop recording"; controls();
+    recorder.start();
+    if (!choice) $("record").textContent = "Stop recording";
+    controls();
     mobile?.recordingStarted();
-    timer = state.timer = setTimeout(() => { if (recorder.state === "recording") recorder.stop(); }, 15000);
+    timer = state.timer = setTimeout(() => { if (recorder.state === "recording") recorder.stop(); }, choice ? 6000 : 15000);
   } catch (e) {
     requestedAudio?.getTracks().forEach(t => t.stop());
     if (state.audio === requestedAudio) state.audio = null;
     if (current()) {
       state.recorder = null;
-      if (mobile) mobile.questionError("microphone", e);
+      if (choice) mobile.photoChoiceError("microphone", choice);
+      else if (mobile) mobile.questionError("microphone", e);
       else error(e.message);
     }
   }
@@ -1263,7 +1337,7 @@ $("image-file").onchange = () => {
   controls();
 };
 $("ask-image").onclick = () => { if (state.imageResult) selectFrame(state.imageResult); };
-$("ask").onclick = () => ask(); $("record").onclick = record;
+$("ask").onclick = () => ask(); $("record").onclick = () => record();
 $("speak").onclick = () => readQuestion(state.answerId, state.answerLanguage);
 $("silence").onclick = stopPlayback;
 $("read-permission").onclick = () => say($("permission-copy").textContent);

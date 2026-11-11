@@ -1,6 +1,24 @@
 /* The task screens use app.js for session, media, and server operations. */
 "use strict";
 
+function spokenPhotoIndex(text, language) {
+  if (typeof text !== "string" || !["en", "fr"].includes(language)) return -1;
+  const phrase = text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const french = language === "fr";
+  const ordinal = french
+    ? /^(?:(?:la|le) )?(premier|premiere|deuxieme|second|seconde|troisieme)(?: photo)?$/
+    : /^(?:the )?(first|second|third)(?: one| photo)?$/;
+  const number = french
+    ? /^(?:(?:photo|numero|choix) )?(un|une|deux|trois|[123])$/
+    : /^(?:(?:photo|number|choice) )?(one|two|three|[123])$/;
+  const word = (phrase.match(ordinal) || phrase.match(number))?.[1];
+  const aliases = french
+    ? [["1", "un", "une", "premier", "premiere"], ["2", "deux", "deuxieme", "second", "seconde"], ["3", "trois", "troisieme"]]
+    : [["1", "one", "first"], ["2", "two", "second"], ["3", "three", "third"]];
+  return aliases.findIndex(options => options.includes(word));
+}
+
 window.worldLensMobile = (() => {
   const views = ["home", "sign", "live", "photo", "question", "memory", "settings"];
   const titles = {home: "Home", sign: "Read a sign", live: "Describe surroundings", photo: "Analyze a photo",
@@ -50,9 +68,12 @@ window.worldLensMobile = (() => {
   let opening = null;
   let questionStage = "ready";
   let questionIssue = "";
+  let choiceNotice = "";
   let typing = false;
   let micExplained = false;
   let micOrigin = null;
+  let pendingChoice = null;
+  let questionMicrophoneCopy = "";
   let recordingSince = 0;
   let permissionPlaying = false;
   let preparedAudio = null;
@@ -314,6 +335,7 @@ window.worldLensMobile = (() => {
   function setQuestionStage(stage) {
     questionStage = stage;
     questionIssue = "";
+    choiceNotice = "";
     if (state.view === "question") renderQuestion();
   }
 
@@ -355,9 +377,10 @@ window.worldLensMobile = (() => {
       return;
     }
     const recording = state.recorder?.state === "recording";
+    const choiceJob = state.recordJob?.choice;
     const hasAnswer = Boolean(state.answerId);
-    const stage = state.recordRequest ? "microphone" : recording ? "recording" : state.recordJob?.transcribing ? "transcribing"
-      : questionStage === "answer" && !hasAnswer ? "ready" : questionStage;
+    const stage = choiceJob ? "choose-photo" : state.recordRequest ? "microphone" : recording ? "recording"
+      : state.recordJob?.transcribing ? "transcribing" : questionStage === "answer" && !hasAnswer ? "ready" : questionStage;
     const [title, tone] = questionStates[stage];
     const inProgress = ["microphone", "recording", "transcribing"].includes(stage);
     const pickingPhoto = stage === "choose-photo";
@@ -366,16 +389,16 @@ window.worldLensMobile = (() => {
     const sending = stage === "sending";
     const voice = Boolean(state.caps?.voice_input);
     const showDraft = !pickingPhoto && !inProgress && !hasAnswer && (typing || !voice || review || sending);
-    $("question-state").dataset.tone = tone;
+    $("question-state").dataset.tone = choiceJob && recording ? "recording" : tone;
     write("question-state-title", stage === "ready" && state.pc?.connectionState === "connected" ? "Camera ready" : title);
     write("voice-hint", questionIssue);
     $("voice-hint").hidden = !questionIssue;
     $("question-preview").hidden = !state.media || !!state.selectedFrame || stage !== "ready" || typing;
-    $("recording-visual").hidden = !recording;
+    $("recording-visual").hidden = !recording || Boolean(choiceJob);
     $("record-elapsed").hidden = !recording;
     if (recording) {
       const elapsed = Math.floor(Math.max(0, performance.now() - recordingSince) / 1000);
-      write("record-elapsed", "0:" + String(Math.min(elapsed, 15)).padStart(2, "0"));
+      write("record-elapsed", "0:" + String(Math.min(elapsed, choiceJob ? 6 : 15)).padStart(2, "0"));
     }
     $("question-draft").hidden = !showDraft;
     $("question-draft").dataset.review = String(review);
@@ -392,7 +415,7 @@ window.worldLensMobile = (() => {
     write("type-question", typing ? "Record instead" : "Type instead");
     $("ask").hidden = !showDraft;
     write("ask", sending ? "Sending…" : stage === "send-error" ? "Try again" : "Send question");
-    $("cancel-recording").hidden = !inProgress;
+    $("cancel-recording").hidden = !inProgress && !choiceJob;
     $("answer-card").hidden = !hasAnswer;
     $("speak").hidden = $("new-question").hidden = !hasAnswer;
     $("retake-reading").hidden = !hasAnswer || !canRetakeReading || !state.pc;
@@ -400,6 +423,42 @@ window.worldLensMobile = (() => {
     $("photo-picker").hidden = !pickingPhoto;
     write("photo-question", pickingPhoto ? $("question").value.trim() : "");
     $("photo-picker-empty").hidden = $("retry-photo-question").hidden = !!state.candidates.length;
+    if (pickingPhoto) renderChoiceControls(voice, choiceJob, recording);
+  }
+
+  function photoChoiceFrames() {
+    return state.candidates.map(frame => ({...frame, number: photoChoices.get(frame.id).number}));
+  }
+
+  function choiceWords(language, frames) {
+    const french = language === "fr";
+    const words = french ? ["première", "deuxième", "troisième"] : ["first", "second", "third"];
+    return frames.map(frame => words[frame.number - 1]).join(french ? " ou " : " or ");
+  }
+
+  function renderChoiceControls(voice, job, recording) {
+    const count = state.candidates.length;
+    const busy = Boolean(state.recordJob) || state.busy;
+    const listening = Boolean(job && recording);
+    const language = job?.language || $("language").value;
+    const french = language === "fr";
+    $("photo-choice-controls").hidden = !count && !job;
+    $("hear-choices").hidden = !("speechSynthesis" in window);
+    $("hear-choices").disabled = !count || busy;
+    $("choose-by-voice").hidden = !voice;
+    $("choose-by-voice").disabled = !listening && (!count || busy);
+    $("retry-photo-question").disabled = busy;
+    $("edit-photo-question").disabled = busy;
+    $("photo-choice-controls").lang = $("photo-choice-status").lang = language;
+    write("hear-choices", french ? "Écouter les choix" : "Hear choices");
+    write("choose-by-voice", french ? (listening ? "Arrêter l’écoute" : "Choisir par la voix")
+      : (listening ? "Stop listening" : "Choose by voice"));
+    const status = listening ? (french ? "Dites " : "Say ") + choiceWords(language, job.frames) + "."
+      : state.recordRequest ? (french ? "Autorisez l’accès au microphone." : "Allow microphone access.")
+      : job ? (french ? "Vérification de votre choix…" : "Checking your choice…") : choiceNotice;
+    write("photo-choice-status", status);
+    $("photo-choice-status").hidden = !status;
+    for (const {button} of photoChoices.values()) button.disabled = busy;
   }
 
   function releasePhotoPreview(card) {
@@ -432,6 +491,19 @@ window.worldLensMobile = (() => {
     }
   }
 
+  function photoChoiceDescription(frame) {
+    return (state.frames.get(frame.id)?.readableText || frame.description || "").trim().slice(0, 240);
+  }
+
+  function choosePhoto(frame) {
+    if (state.view !== "question" || questionStage !== "choose-photo" || $("ask").disabled) return;
+    const current = state.candidates.find(candidate => candidate.id === frame.id);
+    if (!current || expired(current.expires_at)) { expireMemory(); return; }
+    stopPlayback();
+    selectFrame(current);
+    if (state.selected === current.id) void ask($("question-heading"));
+  }
+
   function createPhotoChoice(frame, number) {
     const button = element("button", "", "photo-choice");
     button.type = "button";
@@ -444,9 +516,9 @@ window.worldLensMobile = (() => {
     preview.append(image, placeholder);
     const copy = element("span", "", "photo-choice-copy");
     const title = element("strong", "Use photo " + number);
-    const description = element("span", frame.description || "No description available", "support photo-choice-description");
+    const description = element("span", photoChoiceDescription(frame) || "No description available", "support photo-choice-description");
     description.dir = "auto";
-    const time = element("small", new Date(frame.captured_at).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"}), "support");
+    const time = element("small", new Date(frame.captured_at).toLocaleTimeString([], {hour: "numeric", minute: "2-digit", second: "2-digit"}), "support");
     title.id = "photo-title-" + frame.id;
     description.id = "photo-description-" + frame.id;
     time.id = "photo-time-" + frame.id;
@@ -454,15 +526,11 @@ window.worldLensMobile = (() => {
     button.setAttribute("aria-describedby", description.id + " " + time.id);
     copy.append(title, description, time);
     button.append(preview, copy);
-    const card = {button, image, placeholder, request: new AbortController(), url: null};
+    const card = {button, number, image, placeholder, request: new AbortController(), url: null};
     image.addEventListener("error", () => {
       if (!card.request.signal.aborted && card.url) missingPhotoPreview(card);
     });
-    button.onclick = () => {
-      if (state.view !== "question" || questionStage !== "choose-photo" || card.request.signal.aborted || $("ask").disabled) return;
-      selectFrame(frame);
-      if (state.selected === frame.id) void ask($("question-heading"));
-    };
+    button.onclick = () => choosePhoto(frame);
     void loadPhotoPreview(frame, card);
     return card;
   }
@@ -483,26 +551,88 @@ window.worldLensMobile = (() => {
     $("candidate-frames").hidden = !buttons.length;
   }
 
+  function hearPhotoChoices() {
+    if (state.view !== "question" || questionStage !== "choose-photo" || state.recordJob) return;
+    const frames = photoChoiceFrames().filter(frame => !expired(frame.expires_at));
+    if (!frames.length) return;
+    const language = $("language").value;
+    const french = language === "fr";
+    const names = french ? ["Première photo", "Deuxième photo", "Troisième photo"] : ["First photo", "Second photo", "Third photo"];
+    const options = frames.map(frame => {
+      const description = photoChoiceDescription(frame);
+      const time = new Date(frame.captured_at).toLocaleTimeString(french ? "fr-FR" : "en-US", {hour: "numeric", minute: "2-digit", second: "2-digit"});
+      return [names[frame.number - 1], description, (french ? "Prise à " : "Captured at ") + time].filter(Boolean).join(". ");
+    });
+    const guide = state.caps?.voice_input
+      ? (french ? "Sélectionnez Choisir par la voix, puis dites " : "Select Choose by voice, then say ") + choiceWords(language, frames) + "."
+      : "";
+    const expiresAt = frames.reduce((first, frame) => Date.parse(frame.expires_at) < Date.parse(first) ? frame.expires_at : first, frames[0].expires_at);
+    say(options.join(". ") + ". " + guide, language, expiresAt);
+  }
+
   function showPhotoChoices(origin) {
     setQuestionStage("choose-photo");
     if (origin && state.view === "question") {
       focusAfterAction("question-state-title", origin);
       if (document.activeElement === $("question-state-title")) $("question-state-title").scrollIntoView({block: "nearest"});
     }
+    if ($("auto-speak").checked && "speechSynthesis" in window) hearPhotoChoices();
   }
 
-  function startRecording() {
-    if ($("record").disabled) return;
+  function photoChoiceIsCurrent(choice) {
+    return state.view === "question" && questionStage === "choose-photo" && state.allowed
+      && choice.language === $("language").value
+      && choice.question === $("question").value.trim()
+      && choice.frames.length === state.candidates.length
+      && choice.frames.every((frame, index) => frame.id === state.candidates[index].id && !expired(frame.expires_at));
+  }
+
+  function photoChoiceError(kind, choice) {
+    const french = choice.language === "fr";
+    const messages = french ? {
+      changed: "Les photos ont changé. Choisissez de nouveau.",
+      invalid: "Je n’ai pas compris le choix. Dites " + choiceWords(choice.language, choice.frames) + ".",
+      microphone: "Le microphone est indisponible. Vous pouvez choisir une photo à l’écran.",
+      transcribe: "Impossible de transcrire votre choix. Réessayez ou choisissez à l’écran.",
+      cancelled: "Écoute annulée.",
+    } : {
+      changed: "The photos changed. Choose again.",
+      invalid: "I couldn’t match your choice. Say " + choiceWords(choice.language, choice.frames) + ".",
+      microphone: "The microphone is unavailable. You can choose a photo on screen.",
+      transcribe: "Your choice could not be transcribed. Try again or choose on screen.",
+      cancelled: "Listening cancelled.",
+    };
+    choiceNotice = messages[kind];
+    if (state.view === "question" && questionStage === "choose-photo") renderQuestion();
+  }
+
+  function matchPhotoChoice(choice, text) {
+    if (!photoChoiceIsCurrent(choice)) { photoChoiceError("changed", choice); return null; }
+    const number = spokenPhotoIndex(text, choice.language) + 1;
+    const frame = choice.frames.find(candidate => candidate.number === number);
+    if (!frame) { photoChoiceError("invalid", choice); return null; }
+    return frame;
+  }
+
+  function startRecording(choice = null) {
+    if ($(choice ? "choose-by-voice" : "record").disabled) return;
     if (state.recorder?.state === "recording") {
-      void record();
+      void record(choice);
       return;
     }
+    if (choice && !photoChoiceIsCurrent(choice)) { photoChoiceError("changed", choice); return; }
+    if (choice) { choiceNotice = ""; stopPlayback(); }
     typing = false;
     micOrigin = document.activeElement;
     if (micExplained) {
-      void record();
+      void record(choice);
       return;
     }
+    pendingChoice = choice;
+    $("microphone-copy").lang = choice?.language || "en";
+    write("microphone-copy", !choice ? questionMicrophoneCopy : choice.language === "fr"
+      ? "WorldLens écoute votre choix de photo pendant six secondes au maximum et envoie l’enregistrement pour transcription."
+      : "WorldLens listens for a photo choice for up to six seconds and sends the recording for transcription.");
     $("microphone-dialog").showModal();
     $("microphone-title").focus();
   }
@@ -511,7 +641,8 @@ window.worldLensMobile = (() => {
     if (state.view === "question" && micOrigin && !document.hidden) {
       const active = document.activeElement;
       if (active === micOrigin || active === $("record") || active === document.body) {
-        const destination = questionStage === "review" ? (dashboard ? "question" : "question-state-title")
+        const destination = questionStage === "choose-photo" ? ($("choose-by-voice").disabled ? "question-state-title" : "choose-by-voice")
+          : questionStage === "review" ? (dashboard ? "question" : "question-state-title")
           : $("record-again").hidden ? "record" : "record-again";
         $(destination).focus({preventScroll: true});
       }
@@ -664,6 +795,7 @@ window.worldLensMobile = (() => {
   }
 
   function playButtonForView() {
+    if (state.view === "question" && questionStage === "choose-photo") return $("hear-choices");
     return $({sign: "repeat-sign", question: "speak", live: "listen-live"}[state.view] || "memory-latest-action");
   }
 
@@ -730,6 +862,7 @@ window.worldLensMobile = (() => {
   }
 
   function init() {
+    questionMicrophoneCopy = $("microphone-copy").textContent;
     emptySigns = emptyState("No signs yet", "Use Read a sign to keep its text in this session’s temporary memory.");
     for (const button of document.querySelectorAll("[data-view]")) button.onclick = () => showView(button.dataset.view, true);
     for (const name of ["home", "memory", "settings"]) $("nav-" + name).onclick = () => showView(name, true);
@@ -790,7 +923,13 @@ window.worldLensMobile = (() => {
         if (preparedAudio === audio) error("Your browser could not play the audio. You can still read the result.");
       }
     };
-    $("record").onclick = $("record-again").onclick = startRecording;
+    $("record").onclick = $("record-again").onclick = () => startRecording();
+    $("hear-choices").onclick = hearPhotoChoices;
+    $("choose-by-voice").onclick = () => {
+      if (state.recordJob?.choice) return startRecording(state.recordJob.choice);
+      expireMemory();
+      if (state.candidates.length) startRecording({frames: photoChoiceFrames(), language: $("language").value, question: $("question").value.trim()});
+    };
     $("type-question").onclick = () => {
       typing = !typing;
       setQuestionStage("ready");
@@ -799,19 +938,32 @@ window.worldLensMobile = (() => {
     $("retry-photo-question").onclick = () => ask($("retry-photo-question"));
     $("retake-reading").onclick = () => ask($("retake-reading"));
     $("edit-photo-question").onclick = () => {
+      stopPlayback();
       clearAnswer();
       setQuestionStage("review");
       $("question").focus();
     };
     $("allow-microphone").onclick = () => {
+      const choice = pendingChoice;
+      pendingChoice = null;
       $("microphone-dialog").close();
       micExplained = true;
       stopPlayback();
-      void record();
+      if (choice && !photoChoiceIsCurrent(choice)) { photoChoiceError("changed", choice); finishRecording(); return; }
+      void record(choice);
     };
-    $("cancel-microphone").onclick = () => $("microphone-dialog").close();
+    $("cancel-microphone").onclick = () => { pendingChoice = null; $("microphone-dialog").close(); finishRecording(); };
+    $("microphone-dialog").addEventListener("cancel", () => { pendingChoice = null; });
     $("cancel-recording").onclick = () => {
+      const choice = state.recordJob?.choice;
       cancelRecording();
+      if (choice) {
+        photoChoiceError("cancelled", choice);
+        controls();
+        finishRecording();
+        ($("choose-by-voice").disabled ? $("question-state-title") : $("choose-by-voice")).focus();
+        return;
+      }
       setQuestionStage($("question").value.trim() ? "review" : "ready");
       controls();
       finishRecording();
@@ -832,13 +984,14 @@ window.worldLensMobile = (() => {
   return {
     init, render, showView, showMemory, openCamera, setPlaying, setSignStage, saveSign, retryHint, setQuestionStage,
     questionError, renderPhotoChoices, showPhotoChoices, showAnswer, clearAnswerPhoto, finishRecording,
+    matchPhotoChoice, photoChoiceError, choosePhoto,
     prepareAudio(audio) {
       preparedAudio = audio;
       $("resume-audio").hidden = false;
     },
     recordingStarted() {
       recordingSince = performance.now();
-      if (state.view === "question" && micOrigin) focusAfterAction("record", micOrigin);
+      if (state.view === "question" && micOrigin) focusAfterAction(state.recordJob?.choice ? "choose-by-voice" : "record", micOrigin);
     },
     useSelectedFrame() {
       clearAnswer();
@@ -860,6 +1013,7 @@ window.worldLensMobile = (() => {
       signs.length = 0;
       retry = null;
       typing = false;
+      pendingChoice = null;
       setQuestionStage("ready");
       if (dashboard) dashboard.clearMemory();
       else renderMemory();

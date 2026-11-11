@@ -88,7 +88,7 @@ cd backend
 .venv\Scripts\python -m pip install -r requirements-dev.txt
 .venv\Scripts\python -m pytest -q
 .venv\Scripts\python -m ruff check .
-node --test tests/web_question_history.test.cjs tests/web_redesign.test.cjs tests/web_retention.test.cjs tests/web_retrieval.test.cjs tests/web_image_upload.test.cjs
+node --test tests/web_question_history.test.cjs tests/web_redesign.test.cjs tests/web_retention.test.cjs tests/web_retrieval.test.cjs tests/web_image_upload.test.cjs tests/web_sign_and_photo_choice.test.cjs
 cd ..\mobile
 flutter pub get
 flutter analyze
