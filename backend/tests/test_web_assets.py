@@ -1,4 +1,4 @@
-def test_mobile_web_client_loads_before_sign_in(env):
+def test_web_clients_load_before_sign_in(env):
     _, client, _ = env
     client.headers.pop("Authorization", None)
 
@@ -15,4 +15,8 @@ def test_mobile_web_client_loads_before_sign_in(env):
     dashboard = client.get("/dashboard")
     assert dashboard.status_code == 200
     assert 'id="viewer-controls"' in dashboard.text
+    for file in ("dashboard.css", "dashboard.js"):
+        assert client.get(f"/static/{file}").status_code == 200
+
+    assert client.get("/static/unlisted/index.html").status_code == 401
     assert client.get("/status").status_code == 401
