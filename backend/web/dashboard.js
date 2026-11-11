@@ -1,0 +1,357 @@
+/* Laptop presentation and input controls. The shared task client owns sessions and media. */
+"use strict";
+
+window.worldLensDashboard = (() => {
+  const preferencesKey = "worldlens.dashboard.preferences.v1";
+  const speeds = [{label: "Slow", rate: 0.8}, {label: "Normal", rate: 1}, {label: "Fast", rate: 1.25}];
+  const rows = new Map();
+  let memoryItems = [];
+  let selected = null;
+  let currentFilter = null;
+  let detailKey = "";
+  let photoRequest = null;
+  let photoURL = null;
+  let refreshing = false;
+  let signStage = "off";
+  let speakingAnswer = false;
+
+  function write(id, value) {
+    if ($(id).textContent !== value) $(id).textContent = value;
+  }
+
+  function when(value) {
+    return new Date(value).toLocaleString([], {month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit"});
+  }
+
+  function symbol(name) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    const use = document.createElementNS(svg.namespaceURI, "use");
+    svg.setAttribute("aria-hidden", "true");
+    use.setAttribute("href", `#i-${name}`);
+    svg.append(use);
+    return svg;
+  }
+
+  function releasePhoto() {
+    photoRequest?.abort();
+    photoRequest = null;
+    if (photoURL) URL.revokeObjectURL(photoURL);
+    photoURL = null;
+    const image = $("memory-detail-image");
+    image.removeAttribute("src");
+    image.hidden = true;
+    $("memory-detail-photo").hidden = true;
+    $("memory-detail-photo-status").hidden = true;
+    $("memory-detail-capture").hidden = true;
+    write("memory-detail-photo-status", "");
+    write("memory-detail-capture", "");
+  }
+
+  async function showPhoto(source, item) {
+    const request = photoRequest = new AbortController();
+    const generation = state.generation;
+    const status = $("memory-detail-photo-status");
+    $("memory-detail-photo").hidden = false;
+    $("memory-detail-capture").hidden = false;
+    write("memory-detail-capture", (item.kind === "question" ? "Photo used · " : "Captured · ") + when(source.captured_at));
+    status.hidden = false;
+    write("memory-detail-photo-status", "Loading protected photo…");
+    const current = () => photoRequest === request && generation === state.generation && state.allowed && !expired(item.expiresAt);
+    try {
+      const blob = await api(`/analyses/${encodeURIComponent(source.id)}/image`, {blob: true, signal: request.signal});
+      if (!current()) return;
+      const image = $("memory-detail-image");
+      image.alt = item.kind === "question" ? "Protected photo used for this answer" : "Protected session photo";
+      image.src = photoURL = URL.createObjectURL(blob);
+      image.hidden = false;
+      status.hidden = true;
+    } catch (issue) {
+      if (!current()) return;
+      write("memory-detail-photo-status", "The photo is unavailable.");
+      if ([401, 403].includes(issue.status)) void poll();
+    }
+  }
+
+  function showDetail(item) {
+    const key = item ? JSON.stringify([item.id, item.title, item.text, item.stamp, item.source, item.expiresAt, Boolean(item.play), Boolean(item.ask)]) : "";
+    if (key === detailKey) return;
+    detailKey = key;
+    releasePhoto();
+    $("memory-detail").hidden = !item;
+    $("memory-detail-actions").hidden = !item || !(item.play || item.ask);
+    write("memory-detail-title", item?.title || "");
+    $("memory-detail-title").lang = item?.language || "en";
+    write("memory-detail-meta", item?.stamp || "");
+    write("memory-detail-text", item?.text || "");
+    $("memory-detail-text").hidden = !item?.text;
+    $("memory-detail-text").lang = item?.language || "en";
+    const play = $("memory-latest-action"), askPhoto = $("memory-ask-photo");
+    play.hidden = !item?.play;
+    play.textContent = item?.kind === "question" ? "Replay answer" : "Read aloud";
+    play.onclick = item?.play ? () => { if (!expired(item.expiresAt)) item.play(); } : null;
+    askPhoto.hidden = !item?.ask;
+    askPhoto.onclick = item?.ask ? () => { if (!expired(item.expiresAt)) item.ask(); } : null;
+    if (item?.source) void showPhoto(item.source, item);
+  }
+
+  function selectItem(id) {
+    const item = memoryItems.find(entry => entry.id === id);
+    if (!item || expired(item.expiresAt)) return;
+    if (selected !== id) stopPlayback();
+    selected = id;
+    for (const [key, row] of rows) {
+      const active = key === selected;
+      if (row.button.tabIndex !== (active ? 0 : -1)) row.button.tabIndex = active ? 0 : -1;
+      if (row.button.getAttribute("aria-pressed") !== String(active)) row.button.setAttribute("aria-pressed", String(active));
+    }
+    showDetail(item);
+  }
+
+  function renderMemory(filter, signs, replaySign) {
+    if (state.view !== "memory" || !state.caps) return;
+    for (const button of $("memory-filters").querySelectorAll("button")) button.tabIndex = button.getAttribute("aria-pressed") === "true" ? 0 : -1;
+    const items = [];
+    if (filter === "all" || filter === "signs") for (const note of signs) items.push({
+      id: `sign:${note.at}`, kind: "sign", at: note.at, stamp: `Sign · ${when(note.at)}`, title: note.text,
+      language: note.language, expiresAt: note.expires_at, play: () => replaySign(note),
+    });
+    if (filter !== "questions") for (const [id, frame] of state.frames) {
+      const sign = Boolean(frame.readableText);
+      if (filter === "signs" && !sign) continue;
+      const kind = sign ? "sign" : "photo";
+      items.push({id: `photo:${id}`, kind, at: Date.parse(frame.capturedAt),
+        stamp: `${sign ? "Sign" : "Photo"} · ${when(frame.capturedAt)}`,
+        title: frame.readableText || frame.description.textContent, language: frame.description.lang || "en",
+        expiresAt: frame.expiresAt, source: {id, captured_at: frame.capturedAt},
+        play: frame.select.disabled ? null : () => readStoredSpeech({analysis_id: id}, frame.description.lang || "en"),
+        ask: !frame.select.disabled && state.canManage ? () => frame.select.click() : null});
+    }
+    if (filter === "all" || filter === "questions") for (const [id, answer] of state.questions) items.push({
+      id: `answer:${id}`, kind: "question", at: Date.parse(answer.createdAt),
+      stamp: `${answer.outcome === "needs_selection" ? "Photo choice" : "Answer"} · ${when(answer.createdAt)}`,
+      title: answer.question.textContent, text: answer.answer.textContent, language: answer.answer.lang,
+      expiresAt: answer.expiresAt, source: answer.source, play: () => readQuestion(id, answer.answer.lang || "en"),
+    });
+    memoryItems = items.filter(item => !expired(item.expiresAt)).sort((a, b) => b.at - a.at);
+    if (currentFilter !== filter) { selected = null; currentFilter = filter; }
+    const container = $("memory-items");
+    const hadFocus = container.contains(document.activeElement);
+    const wanted = new Set(memoryItems.map(item => item.id));
+    for (const key of rows.keys()) if (!wanted.has(key)) rows.delete(key);
+    const buttons = memoryItems.map(item => {
+      let row = rows.get(item.id);
+      if (!row) {
+        const button = element("button", "", "memory-row");
+        button.type = "button";
+        const icon = element("span", "", "memory-icon");
+        icon.append(symbol({sign: "scan", photo: "photo", question: "voice"}[item.kind]));
+        const copy = element("span", "", "memory-row-copy");
+        const title = element("strong", "", "memory-row-title");
+        title.dir = "auto";
+        const stamp = element("small", "", "support");
+        copy.append(title, stamp);
+        button.append(icon, copy);
+        button.onclick = () => selectItem(item.id);
+        row = {button, title, stamp}; rows.set(item.id, row);
+      }
+      if (row.title.textContent !== item.title) row.title.textContent = item.title;
+      row.title.lang = item.language || "en";
+      if (row.stamp.textContent !== item.stamp) row.stamp.textContent = item.stamp;
+      return row.button;
+    });
+    reconcile(container, buttons);
+    const count = memoryItems.length;
+    write("memory-overview", count ? `${count} ${count === 1 ? "item" : "items"}, newest first.`
+      : state.session ? "No recent items match this filter." : "Open a phone session or use the camera to build memory.");
+    if (count) selectItem(wanted.has(selected) ? selected : memoryItems[0].id);
+    else { selected = null; showDetail(null); }
+    if (hadFocus && !container.contains(document.activeElement)) (rows.get(selected)?.button || $("memory-heading")).focus();
+  }
+
+  function clearMemoryView() {
+    showDetail(null);
+    rows.clear(); memoryItems = []; selected = null; currentFilter = null;
+    $("memory-items").replaceChildren();
+  }
+
+  function keyboardGroup(container, previous, next) {
+    container.addEventListener("keydown", event => {
+      if (![previous, next, "Home", "End"].includes(event.key)) return;
+      const buttons = [...container.querySelectorAll("button")];
+      const index = buttons.indexOf(document.activeElement);
+      if (index < 0) return;
+      event.preventDefault();
+      const move = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
+        : (index + (event.key === next ? 1 : buttons.length - 1)) % buttons.length;
+      buttons[move].click(); buttons[move].focus();
+    });
+  }
+
+  function changeRole(role) {
+    if ($("role").value === role) return;
+    if (state.media || state.pc || state.recordJob) void stopStream();
+    state.generation++; state.session = null; state.allowed = false;
+    $("role").value = role;
+    clearMemory();
+    controls();
+  }
+
+  function available() {
+    return Boolean(state.caps && !state.busy && !state.recordRequest && !state.deleting && !state.deletePending);
+  }
+
+  async function reloadSessions() {
+    if (refreshing || !state.caps) return;
+    const generation = state.generation;
+    refreshing = true; controls();
+    try { await refreshSessions(); }
+    catch (issue) { if (generation === state.generation) error(issue.message); }
+    finally { refreshing = false; controls(); }
+  }
+
+  function openPhone() {
+    if (!available()) return;
+    changeRole("viewer");
+    showView("live");
+    if (!state.pc) void reloadSessions();
+  }
+
+  function openLocal(view, kind) {
+    if (!available()) return;
+    changeRole("publisher");
+    if ((kind === "sign" && !state.signCamera) || (kind === "live" && state.signCamera)) {
+      if (state.media || state.pc) void stopStream();
+    }
+    showView(view);
+    if (kind && !state.media && !state.pc) void mobile.openCamera(kind);
+  }
+
+  function speechRate() { return speeds[Number($("voice-speed").value)]?.rate || 1; }
+
+  function mediaConstraint(id) {
+    const deviceId = $(id).value;
+    return deviceId ? {deviceId: {exact: deviceId}} : {};
+  }
+
+  async function updateDevices() {
+    if (!navigator.mediaDevices?.enumerateDevices) return;
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      for (const [kind, label] of [["videoinput", "Camera"], ["audioinput", "Microphone"]]) {
+        const select = $(label.toLowerCase() + "-device"), previous = select.value;
+        const options = devices.filter(device => device.kind === kind && device.deviceId && device.deviceId !== "default");
+        select.replaceChildren(new Option(`Default ${label.toLowerCase()}`, ""), ...options.map((device, index) => new Option(device.label || `${label} ${index + 1}`, device.deviceId)));
+        if (options.some(device => device.deviceId === previous)) select.value = previous;
+      }
+    } catch (_) { /* The browser's default camera and microphone remain available. */ }
+  }
+
+  function preferences(announce) {
+    const speed = speeds[Number($("voice-speed").value)]?.label || "Normal";
+    $("voice-speed").setAttribute("aria-valuetext", speed);
+    document.documentElement.classList.toggle("large-text", $("large-text").checked);
+    if (!announce) return;
+    const values = {language: $("language").value, speed: $("voice-speed").value, shortcuts: $("keyboard-shortcuts").checked,
+      autoplay: $("auto-speak").checked, larger: $("large-text").checked};
+    try { window.localStorage.setItem(preferencesKey, JSON.stringify(values)); } catch (_) { /* Current tab still uses the preferences. */ }
+    write("settings-status", announce === "voice-speed" ? `Voice speed ${speed.toLowerCase()}.` : "Setting saved.");
+  }
+
+  function showSignStage(stage) {
+    $("camera-blocked-help").hidden = stage !== "blocked";
+    if (stage === signStage) return;
+    signStage = stage;
+    const active = document.activeElement;
+    if (![document.body, $("sign-heading"), $("open-sign-camera"), $("read-sign"), $("sign-status")].includes(active)) return;
+    if (stage === "live") $("read-sign").focus({preventScroll: true});
+    if (["blocked", "retry", "no-text", "connection"].includes(stage)) $("sign-status").focus({preventScroll: true});
+  }
+
+  function playbackChanged(active) {
+    const reading = Boolean(active && state.view === "question" && state.answerId && !$("silence").hidden);
+    if (reading === speakingAnswer) return;
+    speakingAnswer = reading;
+    write("answer-playback-status", reading ? "Reading aloud." : "Playback ended.");
+    if (reading && [$("answer-card-title"), $("speak")].includes(document.activeElement)) $("silence").focus({preventScroll: true});
+  }
+
+  function render() {
+    $("dashboard-nav").hidden = !state.caps;
+    if (!state.caps) return;
+    const viewer = $("role").value === "viewer";
+    const live = state.pc?.connectionState === "connected";
+    $("camera-indicator").hidden = !state.media && !live;
+    $("viewer-controls").hidden = !viewer;
+    $("camera-options").hidden = viewer;
+    $("live-memory").hidden = !state.allowed;
+    $("live-memory").classList.toggle("primary", viewer);
+    $("refresh-sessions").hidden = Boolean(state.pc);
+    $("stream-detail").hidden = viewer && live;
+    $("memory-phone").hidden = Boolean(state.session);
+    for (const id of ["home-sign", "home-question", "home-phone", "home-live", "home-photo", "question-phone"]) $(id).disabled = !available();
+    $("refresh-sessions").disabled ||= refreshing;
+    $("start").disabled ||= viewer && (refreshing || !$("sessions").value);
+    $("camera-device").disabled = Boolean(state.media || state.busy);
+    $("microphone-device").disabled = Boolean(state.audio || state.recordRequest || state.busy);
+    if (state.view !== "memory") showDetail(null);
+    if (!state.answerId || state.view !== "question") write("answer-playback-status", "");
+    write("live-heading", viewer ? "Phone session" : "Describe surroundings");
+    write("start", viewer ? "Open selected session" : "Start live camera");
+    write("stop", viewer ? "Disconnect phone view" : "Stop camera");
+    write("silence", state.view === "question" && state.answerId ? "Stop answer" : "Stop audio");
+    write("camera-empty-title", viewer ? "Phone preview" : "Camera preview");
+    if (viewer && !state.pc && !state.busy) {
+      write("live-status", state.allowed ? "Session memory open" : "Choose a phone session");
+      write("stream-detail", state.allowed ? "Open session memory to review photos and answers." : "Start the camera on your phone, then refresh the list here.");
+      write("preview-label", "The laptop shows the protected phone stream.");
+    }
+  }
+
+  function init() {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(preferencesKey) || "{}");
+      if (["en", "fr"].includes(saved.language)) $("language").value = saved.language;
+      if (["0", "1", "2"].includes(saved.speed)) $("voice-speed").value = saved.speed;
+      $("keyboard-shortcuts").checked = saved.shortcuts === true;
+      $("large-text").checked = saved.larger === true;
+      $("auto-speak").checked = saved.autoplay !== false;
+    } catch (_) { /* The default preferences are usable without browser storage. */ }
+    preferences();
+    for (const id of ["language", "voice-speed", "keyboard-shortcuts", "large-text", "auto-speak"]) $(id).addEventListener("change", () => preferences(id));
+    $("nav-settings").addEventListener("click", () => { void updateDevices(); });
+    navigator.mediaDevices?.addEventListener("devicechange", updateDevices);
+    $("home-phone").onclick = $("question-phone").onclick = $("memory-phone").onclick = openPhone;
+    $("home-sign").onclick = $("question-read-sign").onclick = () => openLocal("sign", "sign");
+    $("home-live").onclick = () => openLocal("live", "live");
+    $("home-photo").onclick = () => openLocal("photo");
+    $("home-question").onclick = () => showView("question");
+    $("question-camera").onclick = () => openLocal("question", "live");
+    $("refresh-sessions").onclick = reloadSessions;
+    $("sessions").onchange = controls;
+    $("read-camera-help").onclick = () => say($("camera-blocked-help").querySelector("ol").innerText, "en");
+    $("memory-detail-image").addEventListener("error", () => {
+      if (!photoURL) return;
+      URL.revokeObjectURL(photoURL); photoURL = null;
+      $("memory-detail-image").removeAttribute("src"); $("memory-detail-image").hidden = true;
+      $("memory-detail-photo-status").hidden = false;
+      write("memory-detail-photo-status", "The photo is unavailable.");
+    });
+    keyboardGroup($("memory-filters"), "ArrowLeft", "ArrowRight");
+    keyboardGroup($("memory-items"), "ArrowUp", "ArrowDown");
+    document.addEventListener("keydown", event => {
+      if (!state.caps || event.defaultPrevented || document.querySelector("dialog[open]")) return;
+      if (event.key === "Escape") {
+        const stop = state.view === "sign" ? $("stop-sign-camera") : state.view === "question" ? $("cancel-recording") : null;
+        if (stop && !stop.hidden) { event.preventDefault(); stop.click(); }
+        return;
+      }
+      if (!$("keyboard-shortcuts").checked || event.repeat || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+      if (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable]")) return;
+      const button = {r: $("home-sign"), a: $("home-question")}[event.key];
+      if (button && !button.disabled) { event.preventDefault(); button.click(); }
+    });
+  }
+
+  return {init, render, showSignStage, renderMemory, clearMemory: clearMemoryView, playbackChanged, speechRate,
+    cameraConstraints: () => mediaConstraint("camera-device"), microphoneConstraints: () => mediaConstraint("microphone-device")};
+})();

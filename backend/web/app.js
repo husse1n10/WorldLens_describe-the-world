@@ -2,6 +2,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const mobile = window.worldLensMobile;
+const dashboard = window.worldLensDashboard;
 const state = {token: "", authMode: "legacy", signupEnabled: false, registering: false, account: null, canManage: true, caps: null, session: null, allowed: false, selected: null,
   pc: null, media: null, recorder: null, audio: null, generation: 0, busy: false,
   polling: false, frames: new Map(), questions: new Map(), signature: "", questionSignature: "", answer: "",
@@ -128,7 +129,7 @@ function controls() {
   $("sign-out").hidden = !state.account;
   $("sign-out").disabled = state.deleting;
   $("admin-accounts").hidden = state.account?.role !== "admin";
-  if (!mobile) {
+  if (!mobile || dashboard) {
     $("sessions").disabled = locked;
     $("refresh-sessions").disabled = locked || !state.caps;
   }
@@ -243,6 +244,7 @@ function say(text, language = $("language").value, expiresAt = null) {
   if (!("speechSynthesis" in window)) return error("Speech is unavailable in this browser. You can read the answer on screen.");
   const utterance = new SpeechSynthesisUtterance(text);
   utterance.lang = {en: "en-US", fr: "fr-FR", ar: "ar"}[language] || "en-US";
+  if (dashboard) utterance.rate = dashboard.speechRate();
   const voice = speechSynthesis.getVoices().find(v => v.localService && v.lang.startsWith(language));
   if (voice) utterance.voice = voice;
   if (mobile) {
@@ -306,8 +308,10 @@ async function playSpeech(result) {
       }
     }, {once: true});
     audio.src = url;
-    mobile?.setPlaying(true);
+    if (dashboard) audio.defaultPlaybackRate = audio.playbackRate = dashboard.speechRate();
+    if (!dashboard) mobile?.setPlaying(true);
     await audio.play();
+    if (dashboard && playback === state.playback) mobile.setPlaying(true);
   } catch (issue) {
     if (playback === state.playback && mobile && state.speechAudio && issue.name === "NotAllowedError") {
       mobile.prepareAudio(state.speechAudio.audio);
@@ -324,15 +328,16 @@ function repeatSign() {
 async function readSign() {
   if (!state.signCamera || !state.media || !state.allowed || state.signRead || document.hidden) return;
   const video = $("video");
+  const subject = dashboard ? "sign" : "phone";
   if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
-    signStatus("Camera is warming up. Hold the phone steady.", "connecting");
+    signStatus(`Camera is warming up. Hold the ${subject} steady.`, "connecting");
     return;
   }
   const request = new AbortController();
   const session = state.session, language = $("language").value;
   state.signRead = request; clearSignResult(); controls();
   stopPlayback();
-  signStatus("Taking one photo. Hold the phone steady.", "reading");
+  signStatus(`Taking one photo. Hold the ${subject} steady.`, "reading");
   const timer = setTimeout(() => request.abort(), 35000);
   try {
     const canvas = document.createElement("canvas");
@@ -344,7 +349,7 @@ async function readSign() {
     const image = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", 0.92));
     if (state.signRead !== request || document.hidden) return;
     if (!image) {
-      signStatus("Could not take a photo. Hold the phone steady and try again.", "retry");
+      signStatus(`Could not take a photo. Hold the ${subject} steady and try again.`, "retry");
       return;
     }
     const body = new FormData();
@@ -489,7 +494,7 @@ function speakAnswer(answer) {
   say(answer.answer, answer.language, answer.expires_at);
 }
 function renderQuestions(items) {
-  items = items.filter(q => !expired(q.expires_at) && (!mobile || q.outcome !== "needs_selection"));
+  items = items.filter(q => !expired(q.expires_at) && (!mobile || dashboard || q.outcome !== "needs_selection"));
   const signature = JSON.stringify(items);
   if (signature === state.questionSignature) return;
   state.questionSignature = signature;
@@ -507,6 +512,10 @@ function renderQuestions(items) {
     }
     record.expiresAt = q.expires_at;
     record.createdAt = q.created_at;
+    if (dashboard) {
+      record.source = q.sources?.[0];
+      record.outcome = q.outcome;
+    }
     record.meta.textContent = `${new Date(q.created_at).toLocaleTimeString()} · ${q.outcome === "needs_selection" ? "Frame choice needed" : q.sources?.length ? "Recorded image" : "No matching image"} · Expires ${new Date(q.expires_at).toLocaleTimeString()}`;
     record.question.textContent = q.question; record.answer.textContent = q.answer;
     record.answer.lang = q.language || "en";
@@ -568,6 +577,7 @@ async function renderFrames(items, generation) {
       record.description.lang = frame.request_options?.language || "en";
       record.text.textContent = frame.result?.readable_text?.length ? "Detected text (may contain errors): " + frame.result.readable_text.join(" · ") : "";
       record.text.hidden = !record.text.textContent;
+      if (dashboard) record.readableText = frame.result?.readable_text?.join("\n") || "";
       record.objects.textContent = objectSummary(frame.result); record.objects.hidden = !record.objects.textContent;
       record.processing.textContent = processingSummary(frame.result); record.processing.hidden = !record.processing.textContent;
       record.status.textContent = frame.status === "completed" ? "Ready to ask" : frame.status === "failed" ? "Analysis failed" : "Analysis pending";
@@ -680,8 +690,8 @@ function permission(kind = "camera") {
   $("allow").textContent = signCamera ? "Agree — open sign camera" : azureRead ? "Agree — read with Azure" : azureDescribe ? "Agree — describe with Azure" : image ? "Agree — analyze image" : "They agree — start";
   const dialog = $("permission-dialog"); dialog.showModal();
   if (mobile) {
-    $("permission-title").textContent = image ? "Use this photo?" : "Allow camera access?";
-    $("allow").textContent = image ? "Agree and use photo" : "Agree and open camera";
+    $("permission-title").textContent = image ? "Use this photo?" : dashboard ? "Allow your camera" : "Allow camera access?";
+    $("allow").textContent = image ? "Agree and use photo" : dashboard ? "Allow camera" : "Agree and open camera";
     $("permission-title").focus();
   }
   return new Promise(resolve => {
@@ -842,7 +852,7 @@ async function start(signCamera = false, options = captureOptions()) {
       if (generation !== state.generation || document.hidden) return;
       if (!agreed) {
         if (signCamera) signStatus(mobile ? "Camera cancelled." : "Sign camera cancelled. Open it when ready.");
-        return;
+        return false;
       }
     }
     clearMemory(); state.allowed = false;
@@ -870,7 +880,8 @@ async function start(signCamera = false, options = captureOptions()) {
       state.allowed = true;
       $("live-status").textContent = "Waiting for camera permission…";
       if (signCamera && mobile) signStatus("Your browser may ask for camera access.", "connecting");
-      const media = await navigator.mediaDevices.getUserMedia({audio: false, video: {facingMode: {ideal: "environment"},
+      const device = dashboard ? dashboard.cameraConstraints() : {facingMode: {ideal: "environment"}};
+      const media = await navigator.mediaDevices.getUserMedia({audio: false, video: {...device,
         width: {ideal: signCamera ? 1920 : 640}, height: {ideal: signCamera ? 1080 : 480}}});
       if (generation !== state.generation || document.hidden) { media.getTracks().forEach(t => t.stop()); return; }
       state.media = media; $("video").srcObject = media; controls();
@@ -883,11 +894,12 @@ async function start(signCamera = false, options = captureOptions()) {
         $("live-status").textContent = "Sign camera on";
         $("preview-label").textContent = "This preview stays on this device. Select Read sign to read one protected photo.";
         $("stream-detail").textContent = "";
-        signStatus(mobile ? "Camera ready. Point at the sign." : "Sign camera open. Aim at the sign and select Read sign.", "live");
+        signStatus(dashboard ? "Camera ready. Hold the sign up to the camera."
+          : mobile ? "Camera ready. Point at the sign." : "Sign camera open. Aim at the sign and select Read sign.", "live");
         if (!mobile && state.view === "live") $("read-sign").focus({preventScroll: true});
         return;
       }
-      $("preview-label").textContent = "This phone preview is local. The server covers detected faces before sharing or saving frames.";
+      $("preview-label").textContent = `This ${dashboard ? "camera" : "phone"} preview is local. The server covers detected faces before sharing or saving frames.`;
     } else {
       state.session = $("sessions").value;
       if (!state.session) throw new Error("Start a phone session, then refresh the session list.");
@@ -1043,7 +1055,7 @@ async function record() {
   error(); state.voiceFeedback = ""; state.recordRequest = true; controls();
   try {
     if (!window.MediaRecorder || !navigator.mediaDevices) throw new Error("Voice recording is unavailable. Type your question instead.");
-    const audio = await navigator.mediaDevices.getUserMedia({audio: true}); requestedAudio = audio;
+    const audio = await navigator.mediaDevices.getUserMedia({audio: dashboard?.microphoneConstraints() || true}); requestedAudio = audio;
     if (!current() || document.hidden) { audio.getTracks().forEach(t => t.stop()); return; }
     state.audio = audio; state.recordRequest = false;
     const mimeType = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm"].find(t => MediaRecorder.isTypeSupported(t));
@@ -1288,6 +1300,7 @@ if (mobile) {
 }
 window.addEventListener("hashchange", () => { const view = location.hash.slice(1); if (mobile || ["live", "memory", "settings"].includes(view)) showView(view); });
 mobile?.init();
+dashboard?.init();
 showView(location.hash.slice(1), false); controls();
 void loadAuthMode();
 if (!mobile && location.pathname === "/dashboard") { $("role").value = "viewer"; $("role").onchange(); }

@@ -1,4 +1,4 @@
-/* The phone layout uses app.js for all session, media, and server operations. */
+/* The task screens use app.js for session, media, and server operations. */
 "use strict";
 
 window.worldLensMobile = (() => {
@@ -192,7 +192,7 @@ window.worldLensMobile = (() => {
       if (name === next) button.setAttribute("aria-current", "page");
       else button.removeAttribute("aria-current");
     }
-    document.title = connected ? "WorldLens · " + titles[next] : "WorldLens · Sign in";
+    document.title = connected ? "WorldLens · " + (next === "live" && $("role").value === "viewer" ? "Phone session" : titles[next]) : "WorldLens · Sign in";
     if (connected && location.hash !== "#" + next) history.replaceState(null, "", "#" + next);
     render();
     if (focus) {
@@ -214,7 +214,7 @@ window.worldLensMobile = (() => {
     const button = $(sign ? "open-sign-camera" : "start");
     if (opening || button.disabled || (sign && state.media)) return;
     const options = captureOptions();
-    if (forQuestion) {
+    if (forQuestion || $("role").value === "viewer") {
       options.mode = "describe";
       options.target = "";
     }
@@ -225,14 +225,17 @@ window.worldLensMobile = (() => {
     }
     const origin = document.activeElement;
     opening = kind;
+    let started;
     try {
-      await start(sign, options);
+      started = await start(sign, options);
     } finally {
       const cancelled = opening !== kind;
       opening = null;
       render();
       if (!cancelled && state.view === view) {
-        if (forQuestion && !$("question-workspace").hidden) {
+        if (dashboard && sign && started === false) {
+          showView("home", true);
+        } else if (forQuestion && !$("question-workspace").hidden) {
           focusAfterAction($("record").hidden ? "question" : "record", origin);
         } else {
           // Browser permission can return focus to the body after hiding its trigger.
@@ -305,6 +308,7 @@ window.worldLensMobile = (() => {
     replay.classList.toggle("primary", result);
     replay.classList.toggle("secondary", !result);
     write("play-sign-label", result ? "Read aloud" : "Hear hint");
+    dashboard?.showSignStage(stage);
   }
 
   function setQuestionStage(stage) {
@@ -334,7 +338,8 @@ window.worldLensMobile = (() => {
   function renderQuestion() {
     const connecting = opening === "live";
     const questionInProgress = ["choose-photo", "review", "sending", "send-error"].includes(questionStage);
-    const hasContext = state.pc || state.frames.size || state.selectedFrame || state.imageSession || state.answerId || questionInProgress;
+    const phoneContext = dashboard && $("role").value === "viewer" && state.session;
+    const hasContext = state.pc || state.frames.size || state.selectedFrame || state.imageSession || state.answerId || questionInProgress || phoneContext;
     const available = state.allowed && !state.signCamera && state.canManage && !connecting && Boolean(hasContext);
     $("question-read-sign").hidden = !signConsentVersion() || !state.caps.privacy_ready
       || !state.canManage || state.signCamera || connecting || state.busy || Boolean(state.recordRequest || state.recordJob)
@@ -346,7 +351,7 @@ window.worldLensMobile = (() => {
       write("question-gate-copy", connecting ? "Opening camera…"
         : !state.caps?.privacy_ready ? "Camera unavailable. Check Settings."
         : state.signCamera && state.media ? "Stop the sign camera first."
-        : "Let WorldLens see what you’re asking about.");
+        : dashboard ? "Use a camera or open a phone session for context." : "Let WorldLens see what you’re asking about.");
       return;
     }
     const recording = state.recorder?.state === "recording";
@@ -506,7 +511,7 @@ window.worldLensMobile = (() => {
     if (state.view === "question" && micOrigin && !document.hidden) {
       const active = document.activeElement;
       if (active === micOrigin || active === $("record") || active === document.body) {
-        const destination = questionStage === "review" ? "question-state-title"
+        const destination = questionStage === "review" ? (dashboard ? "question" : "question-state-title")
           : $("record-again").hidden ? "record" : "record-again";
         $(destination).focus({preventScroll: true});
       }
@@ -594,6 +599,10 @@ window.worldLensMobile = (() => {
     pruneSigns();
     const allowed = kind => memoryFilter === "all" || memoryFilter === kind;
     for (const kind of Object.keys(memoryFilters)) $("show-" + kind).setAttribute("aria-pressed", String(kind === memoryFilter));
+    if (dashboard) {
+      dashboard.renderMemory(memoryFilter, signs, replaySign);
+      return;
+    }
     const items = [];
     if (allowed("signs")) for (const note of signs) items.push({
       at: note.at, stamp: "Sign · " + note.stamp, text: note.text, language: note.language, label: "Play sign text", action: () => replaySign(note),
@@ -672,6 +681,7 @@ window.worldLensMobile = (() => {
       if (play.getClientRects().length && !play.disabled) play.focus({preventScroll: true});
       else $(state.view + "-heading").focus({preventScroll: true});
     }
+    dashboard?.playbackChanged(active);
   }
 
   function render() {
@@ -682,9 +692,9 @@ window.worldLensMobile = (() => {
     const cameraOn = Boolean(state.media || state.pc);
     const live = state.pc?.connectionState === "connected";
     $("camera-indicator").dataset.active = String(cameraOn);
-    write("camera-indicator-text", cameraOn ? "Camera on" : opening ? "Connecting" : "Camera off");
+    write("camera-indicator-text", live && $("role").value === "viewer" ? "Phone live" : cameraOn ? "Camera on" : opening ? "Connecting" : "Camera off");
     if (!connected || !sign) $("app-shell").dataset.aiming = "false";
-    if (!connected) return;
+    if (!connected) { dashboard?.render(); return; }
     write("mobile-account", state.account ? "Signed in as " + state.account.username : "Connected with an access token.");
     $("edit-connection").hidden = Boolean(state.account);
     $("live-state").dataset.tone = live ? "live" : cameraOn || opening === "live" ? "busy" : "plain";
@@ -709,10 +719,14 @@ window.worldLensMobile = (() => {
     const playButton = playButtonForView();
     const canPlaceNear = playButton.getClientRects().length > 0;
     const parent = canPlaceNear ? playButton.parentElement : $("phone-dock");
-    if (stopAudio.parentElement !== parent) parent.insertBefore(stopAudio, canPlaceNear ? playButton.nextSibling : parent.firstChild);
+    if (stopAudio.parentElement !== parent) {
+      const anchor = dashboard && state.view === "question" ? playButton : playButton.nextSibling;
+      parent.insertBefore(stopAudio, canPlaceNear ? anchor : parent.firstChild);
+    }
     const resume = $("resume-audio");
     if (resume.parentElement !== parent) parent.insertBefore(resume, stopAudio);
-    positionTutorial();
+    if (dashboard) dashboard.render();
+    else positionTutorial();
   }
 
   function init() {
@@ -720,18 +734,20 @@ window.worldLensMobile = (() => {
     for (const button of document.querySelectorAll("[data-view]")) button.onclick = () => showView(button.dataset.view, true);
     for (const name of ["home", "memory", "settings"]) $("nav-" + name).onclick = () => showView(name, true);
     for (const kind of ["all", "signs"]) $("show-" + kind).onclick = () => showMemory(kind);
-    $("tutorial-open").onclick = () => openTutorial($("tutorial-open"));
-    $("tutorial-back").onclick = () => { if (tutorialStep > 0) showTutorialStep(tutorialStep - 1); };
-    $("tutorial-next").onclick = () => {
-      if (tutorialStep === tutorialSteps.length - 1) dismissTutorial();
-      else showTutorialStep(tutorialStep + 1);
-    };
-    $("tutorial-skip").onclick = dismissTutorial;
-    $("tutorial-dialog").addEventListener("cancel", event => { event.preventDefault(); dismissTutorial(); });
-    window.addEventListener("resize", positionTutorial);
-    window.addEventListener("scroll", positionTutorial, {passive: true});
-    window.visualViewport?.addEventListener("resize", positionTutorial);
-    window.visualViewport?.addEventListener("scroll", positionTutorial);
+    if (!dashboard) {
+      $("tutorial-open").onclick = () => openTutorial($("tutorial-open"));
+      $("tutorial-back").onclick = () => { if (tutorialStep > 0) showTutorialStep(tutorialStep - 1); };
+      $("tutorial-next").onclick = () => {
+        if (tutorialStep === tutorialSteps.length - 1) dismissTutorial();
+        else showTutorialStep(tutorialStep + 1);
+      };
+      $("tutorial-skip").onclick = dismissTutorial;
+      $("tutorial-dialog").addEventListener("cancel", event => { event.preventDefault(); dismissTutorial(); });
+      window.addEventListener("resize", positionTutorial);
+      window.addEventListener("scroll", positionTutorial);
+      window.visualViewport?.addEventListener("resize", positionTutorial);
+      window.visualViewport?.addEventListener("scroll", positionTutorial);
+    }
     $("home-sign").onclick = () => { showView("sign", true); void openCamera("sign"); };
     $("home-question").onclick = () => {
       showView("question", true);
@@ -765,6 +781,7 @@ window.worldLensMobile = (() => {
       try {
         await audio.play();
         if (preparedAudio === audio) {
+          if (dashboard) setPlaying(true);
           preparedAudio = null;
           $("resume-audio").hidden = true;
           $("silence").focus();
@@ -813,7 +830,7 @@ window.worldLensMobile = (() => {
   }
 
   return {
-    init, render, showView, showMemory, setPlaying, setSignStage, saveSign, retryHint, setQuestionStage,
+    init, render, showView, showMemory, openCamera, setPlaying, setSignStage, saveSign, retryHint, setQuestionStage,
     questionError, renderPhotoChoices, showPhotoChoices, showAnswer, clearAnswerPhoto, finishRecording,
     prepareAudio(audio) {
       preparedAudio = audio;
@@ -844,15 +861,16 @@ window.worldLensMobile = (() => {
       retry = null;
       typing = false;
       setQuestionStage("ready");
-      renderMemory();
+      if (dashboard) dashboard.clearMemory();
+      else renderMemory();
     },
     connected() {
       showView(location.hash.slice(1), true);
-      if (!hasSeenTutorial()) openTutorial($(state.view + "-heading"));
+      if (!dashboard && !hasSeenTutorial()) openTutorial($(state.view + "-heading"));
     },
     signedOut() {
       micExplained = false;
-      closeTutorial();
+      if (!dashboard) closeTutorial();
       showView("home", true);
       history.replaceState(null, "", location.pathname);
     },

@@ -7,8 +7,9 @@
 Open [WorldLens on your phone](https://worldlens-demo.francecentral.cloudapp.azure.com/app) and the [dashboard on your laptop](https://worldlens-demo.francecentral.cloudapp.azure.com/dashboard). Sign in with the same WorldLens account on both devices to view your own session.
 
 1. On the phone, choose **English** or **Français**, then select **Start with permission**. Once the camera is live, point it at a clear sign until a frame appears in **Memory**.
-2. On the laptop, select **Refresh** under **Phone session**, choose the active **Live** session, and select **Open selected session** to see the protected stream and recent frames.
+2. On the laptop, open **Phone session** from Home. Select **Refresh sessions**, choose the active **Live** session, and select **Open selected session** to see the protected stream.
 3. Turn the phone camera away from the sign. Select **Record question**, ask what the sign said, review the transcript, and select **Ask assistant**. Use **Memory → Past questions → Read answer aloud** to replay the answer.
+4. On the laptop, open **Memory → Answers** and select the question. Its detail pane shows the answer, the protected source photo and its capture time when available.
 
 For a single photo, select **Open sign camera → Read sign**. With separate consent, WorldLens covers detected faces and sends that snapshot to Azure Document Intelligence Read. The text is read as printed. Choose the matching language before opening the camera. **Repeat sign text** replays the reading.
 
