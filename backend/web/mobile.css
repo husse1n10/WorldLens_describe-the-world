@@ -87,6 +87,8 @@ main { flex: 1; min-inline-size: 0; padding: 1.1rem max(1rem, env(safe-area-inse
 .support { font-size: .9rem; }
 .section-kicker { font-size: .83rem; letter-spacing: .09em; font-weight: 800; color: var(--navy); text-transform: uppercase; }
 .home-actions { display: grid; gap: .85rem; }
+.home-tools { display: grid; gap: .55rem; }
+.home-tools .button { justify-content: flex-start; padding-inline: .9rem; }
 
 .task-card, .button, .back-button, .text-button {
   min-block-size: 3rem;

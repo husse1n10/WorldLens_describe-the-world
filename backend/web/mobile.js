@@ -2,8 +2,9 @@
 "use strict";
 
 window.worldLensMobile = (() => {
-  const views = ["home", "sign", "live", "question", "memory", "settings"];
-  const titles = {home: "Home", sign: "Read a sign", live: "Live camera", question: "Ask a question", memory: "Memory", settings: "Settings"};
+  const views = ["home", "sign", "live", "photo", "question", "memory", "settings"];
+  const titles = {home: "Home", sign: "Read a sign", live: "Describe surroundings", photo: "Analyze a photo",
+    question: "Ask a question", memory: "Memory", settings: "Settings"};
   const signTones = {
     off: "plain", connecting: "busy", live: "live", reading: "busy", result: "result",
     "no-text": "problem", connection: "problem", retry: "problem", blocked: "problem",
@@ -27,12 +28,16 @@ window.worldLensMobile = (() => {
       copy: "Open the camera and aim at a sign. Tap Take photo, then Read aloud to hear the words. Tap Stop camera when you’re done."},
     {button: "home-question", title: "Ask a question",
       copy: "Tap Start recording, speak, then tap Stop recording. You can choose Type instead. Tap Send question, then Play answer."},
+    {button: "home-live", title: "Describe surroundings",
+      copy: "Allow the live camera and point it at a scene. When the latest observation appears, tap Listen to observation to hear it."},
+    {button: "home-photo", title: "Analyze a photo",
+      copy: "Choose a saved photo. Select Describe the photo or Read its text, then tap Analyze photo."},
     {button: "nav-memory", title: "Memory",
       copy: "Find recent photos, signs and answers. If WorldLens asks which photo, choose the one you meant."},
     {button: "nav-settings", title: "Settings",
       copy: "Choose English or French, make text larger, or open Quick tutorial to see this guide again."},
     {button: "nav-home", title: "Home",
-      copy: "Return to the main buttons whenever you want to read a sign or ask a question."},
+      copy: "Return to the main buttons to start another task."},
   ];
   const tutorialKey = "worldlens.mobile.tutorial.v1";
   const signs = [];
@@ -167,8 +172,8 @@ window.worldLensMobile = (() => {
     const next = views.includes(view) ? view : "home";
     if (state.view !== next && state.caps) {
       const leavingSign = state.view === "sign" && ((state.signCamera && state.media) || opening === "sign");
-      const leavingQuestionSetup = state.view === "question" && opening === "live";
-      if (leavingSign || leavingQuestionSetup) {
+      const leavingLiveSetup = ["live", "question"].includes(state.view) && opening === "live";
+      if (leavingSign || leavingLiveSetup) {
         opening = null;
         void stopStream();
       }
@@ -624,6 +629,35 @@ window.worldLensMobile = (() => {
     }
   }
 
+  function renderLiveResult() {
+    let latest = null;
+    if (state.pc && state.allowed) {
+      for (const [id, frame] of state.frames) {
+        // On-demand question photos use sequence 0, separate from stream samples.
+        if (frame.sequence === 0 || frame.select.disabled || expired(frame.expiresAt)) continue;
+        if (!latest || Date.parse(frame.capturedAt) > Date.parse(latest.frame.capturedAt)) latest = {id, frame};
+      }
+    }
+    $("live-result").hidden = !latest;
+    const listen = $("listen-live");
+    if (!latest) {
+      write("live-result-text", "");
+      write("live-result-time", "");
+      listen.onclick = null;
+      return;
+    }
+    const {id, frame} = latest;
+    write("live-result-time", "Photo from " + new Date(frame.capturedAt).toLocaleTimeString());
+    write("live-result-text", [frame.description.textContent, frame.text.textContent].filter(Boolean).join(" "));
+    const language = frame.description.lang || "en";
+    $("live-result-text").lang = language;
+    listen.onclick = () => readStoredSpeech({analysis_id: id}, language);
+  }
+
+  function playButtonForView() {
+    return $({sign: "repeat-sign", question: "speak", live: "listen-live"}[state.view] || "memory-latest-action");
+  }
+
   function setPlaying(active) {
     const returnFocus = !active && document.activeElement === $("silence");
     if (!active) {
@@ -634,7 +668,7 @@ window.worldLensMobile = (() => {
     $("silence").hidden = !active || permissionPlaying;
     write("read-permission", permissionPlaying ? "Stop reading permission" : "Read permission aloud");
     if (returnFocus && state.caps) {
-      const play = state.view === "sign" ? $("repeat-sign") : state.view === "question" ? $("speak") : $("memory-latest-action");
+      const play = playButtonForView();
       if (play.getClientRects().length && !play.disabled) play.focus({preventScroll: true});
       else $(state.view + "-heading").focus({preventScroll: true});
     }
@@ -667,11 +701,13 @@ window.worldLensMobile = (() => {
     const slot = $(sign ? "sign-preview" : state.view === "question" ? "question-preview" : "live-preview");
     if ($("camera-preview").parentElement !== slot) slot.append($("camera-preview"));
     if (sign) renderSign();
+    if (state.view === "live") renderLiveResult();
+    $("photo-camera-hint").hidden = !cameraOn && !opening;
     if (state.view === "question") renderQuestion();
     if (state.view === "memory") renderMemory();
     const stopAudio = $("silence");
-    const playButton = sign ? $("repeat-sign") : state.view === "question" ? $("speak") : $("memory-latest-action");
-    const canPlaceNear = !playButton.hidden && (sign || state.view === "question" || (state.view === "memory" && !$("memory-latest").hidden));
+    const playButton = playButtonForView();
+    const canPlaceNear = playButton.getClientRects().length > 0;
     const parent = canPlaceNear ? playButton.parentElement : $("phone-dock");
     if (stopAudio.parentElement !== parent) parent.insertBefore(stopAudio, canPlaceNear ? playButton.nextSibling : parent.firstChild);
     const resume = $("resume-audio");
@@ -700,6 +736,14 @@ window.worldLensMobile = (() => {
     $("home-question").onclick = () => {
       showView("question", true);
       if (!$("question-gate").hidden) void openCamera("live");
+    };
+    $("home-live").onclick = () => {
+      showView("live", true);
+      if (state.media || state.pc) return;
+      $("mode").value = "describe";
+      $("mode").onchange();
+      $("camera-options").open = false;
+      void openCamera("live");
     };
     $("question-camera").onclick = () => openCamera("live");
     $("question-read-sign").onclick = () => {

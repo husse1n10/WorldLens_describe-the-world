@@ -7,9 +7,9 @@
   <title>WorldLens · Home</title>
   <link rel="icon" href="/static/worldlens.svg" type="image/svg+xml">
   <link rel="manifest" href="/static/worldlens.webmanifest">
-  <link rel="stylesheet" href="/static/mobile.css?v=button-guide-1">
-  <script src="/static/mobile.js?v=button-guide-1" defer></script>
-  <script src="/static/app.js?v=azure-text-1" defer></script>
+  <link rel="stylesheet" href="/static/mobile.css?v=home-tools-1">
+  <script src="/static/mobile.js?v=home-tools-1" defer></script>
+  <script src="/static/app.js?v=home-tools-1" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
@@ -86,6 +86,10 @@
           <svg class="chevron" aria-hidden="true"><use href="#i-right"/></svg>
         </button>
       </div>
+      <div class="home-tools">
+        <button id="home-live" class="button secondary" type="button"><svg aria-hidden="true"><use href="#i-camera"/></svg>Describe surroundings</button>
+        <button id="home-photo" class="button secondary" type="button" data-view="photo"><svg aria-hidden="true"><use href="#i-photo"/></svg>Analyze a photo</button>
+      </div>
     </section>
 
     <section id="view-sign" class="screen" aria-labelledby="sign-heading" hidden>
@@ -115,10 +119,10 @@
 
     <section id="view-live" class="screen" aria-labelledby="live-heading" hidden>
       <button class="back-button" type="button" data-view="home"><svg aria-hidden="true"><use href="#i-left"/></svg>Home</button>
-      <h1 id="live-heading" tabindex="-1">Live camera</h1>
+      <h1 id="live-heading" tabindex="-1">Describe surroundings</h1>
       <div class="status-card" id="live-state" data-tone="plain">
         <strong id="live-status" role="status" aria-atomic="true">Camera off</strong>
-        <p id="stream-detail">Start the camera to build temporary visual memory.</p>
+        <p id="stream-detail">Start the camera to get a description of what it sees.</p>
       </div>
       <div id="live-preview">
         <div id="camera-preview" class="camera-preview" aria-hidden="true">
@@ -127,6 +131,12 @@
           <span id="video-caption" class="video-caption" hidden>Local camera preview</span>
         </div>
       </div>
+      <section id="live-result" class="result-card stack" aria-labelledby="live-result-heading" hidden>
+        <h2 id="live-result-heading">Latest observation</h2>
+        <p id="live-result-time" class="support"></p>
+        <p id="live-result-text" class="result-text" dir="auto"></p>
+        <button id="listen-live" class="button secondary" type="button"><svg aria-hidden="true"><use href="#i-sound"/></svg>Listen to observation</button>
+      </section>
       <button id="start" class="button primary" type="button" disabled><svg aria-hidden="true"><use href="#i-camera"/></svg>Start live camera</button>
       <button id="live-question" class="button primary" type="button" hidden><svg aria-hidden="true"><use href="#i-voice"/></svg>Ask a question</button>
       <div id="live-stop-slot"></div>
@@ -143,21 +153,30 @@
           <p id="options-hint" class="support">Choose a task before starting the live camera.</p>
         </div>
       </details>
-      <details id="image-test" class="card disclosure">
-        <summary>Analyze a saved photo</summary>
-        <div class="stack">
-          <label for="image-file">Choose an image
-            <input id="image-file" type="file" accept="image/jpeg,image/png,image/webp" aria-describedby="image-file-hint" disabled>
-          </label>
-          <p id="image-file-hint" class="support">JPEG, PNG or WebP, up to 6 MB. The camera stays off.</p>
-          <button id="analyse-image" class="button secondary" type="button" disabled>Analyze image</button>
-          <button id="azure-image" class="button secondary" type="button" hidden disabled>Read image with Azure</button>
-          <button id="azure-describe-image" class="button secondary" type="button" hidden disabled>Describe image with Azure</button>
-          <p id="image-status" class="support" role="status" tabindex="-1">Choose an image, then select Analyze image.</p>
-          <div id="image-result" class="result-card" dir="auto" hidden></div>
-          <button id="ask-image" class="button secondary" type="button" hidden>Ask about this image</button>
-        </div>
-      </details>
+    </section>
+
+    <section id="view-photo" class="screen" aria-labelledby="photo-heading" hidden>
+      <button class="back-button" type="button" data-view="home"><svg aria-hidden="true"><use href="#i-left"/></svg>Home</button>
+      <h1 id="photo-heading" tabindex="-1">Analyze a photo</h1>
+      <p id="photo-camera-hint" class="status-card" role="status" hidden>Stop the live camera to choose a photo.</p>
+      <div id="image-test" class="card stack">
+        <label for="image-file">Choose a photo
+          <input id="image-file" type="file" accept="image/jpeg,image/png,image/webp" aria-describedby="image-file-hint" disabled>
+        </label>
+        <p id="image-file-hint" class="support">JPEG, PNG or WebP, up to 6 MB.</p>
+        <label for="photo-mode">What should WorldLens do?
+          <select id="photo-mode"><option value="describe">Describe the photo</option><option value="read">Read its text</option></select>
+        </label>
+        <button id="analyse-image" class="button primary" type="button" disabled>Analyze photo</button>
+        <p id="image-status" class="support" role="status" tabindex="-1">Choose a photo, then tap Analyze photo.</p>
+        <div id="image-result" class="result-card" dir="auto" hidden></div>
+        <button id="ask-image" class="button secondary" type="button" hidden>Ask about this photo</button>
+        <details id="photo-azure-tools" class="disclosure" hidden>
+          <summary>Analyze with Azure</summary>
+          <button id="azure-image" class="button secondary" type="button" hidden disabled>Read text with Azure</button>
+          <button id="azure-describe-image" class="button secondary" type="button" hidden disabled>Describe photo with Azure</button>
+        </details>
+      </div>
     </section>
 
     <section id="view-question" class="screen" aria-labelledby="question-heading" hidden>

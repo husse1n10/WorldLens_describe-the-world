@@ -89,6 +89,10 @@ function controls() {
   $("azure-image").disabled = $("azure-image").hidden || $("analyse-image").disabled;
   $("azure-describe-image").hidden = !state.caps?.azure_vision_consent_version;
   $("azure-describe-image").disabled = $("azure-describe-image").hidden || $("analyse-image").disabled;
+  if (mobile) {
+    $("photo-mode").disabled = $("image-file").disabled;
+    $("photo-azure-tools").hidden = $("azure-image").hidden && $("azure-describe-image").hidden;
+  }
   $("ask-image").disabled = !state.allowed || !state.imageResult || locked;
   $("image-test").hidden = viewer;
   $("sign-reader").hidden = viewer || !signConsentVersion();
@@ -254,7 +258,7 @@ function clearMemory() {
   clearSignResult(); signStatus("Open the sign camera to get started.");
   mobile?.clearMemory();
 }
-function clearImageResult(message = "Choose an image, then select Analyze image.") {
+function clearImageResult(message = mobile ? "Choose a photo, then tap Analyze photo." : "Choose an image, then select Analyze image.") {
   state.imageResult = null; $("image-result").textContent = ""; $("image-result").hidden = true;
   $("ask-image").hidden = true; $("image-status").textContent = message;
 }
@@ -432,8 +436,11 @@ async function pollStatus() {
   }
   finally { state.statusPolling = false; }
 }
-async function readQuestion(id, language) {
-  if (!state.allowed || !id) return;
+function readQuestion(id, language) {
+  if (id) return readStoredSpeech({question_id: id}, language);
+}
+async function readStoredSpeech(source, language) {
+  if (!state.allowed) return;
   expireMemory();
   if (!state.allowed || document.hidden) return;
   stopPlayback();
@@ -441,7 +448,7 @@ async function readQuestion(id, language) {
   const path = state.caps?.piper_answers ? "/speech-text?piper=true" : "/speech-text";
   try {
     // Validate retention and consent at playback time, including after refresh.
-    const result = await api(path, {method: "POST", body: {question_id: id, language}});
+    const result = await api(path, {method: "POST", body: {...source, language}});
     if (generation === state.generation && session === state.session && state.allowed && playback === state.playback && !document.hidden) {
       if (expired(result.expires_at)) { expireMemory(); return; }
       await playSpeech({...result, language: result.language || language});
@@ -450,7 +457,7 @@ async function readQuestion(id, language) {
     if (generation !== state.generation) return;
     if (e.status === 403) { state.generation++; state.allowed = false; stopMedia(); clearMemory(); }
     if (e.status === 404) {
-      if (state.answerId === id) clearAnswer("This answer has expired or was deleted.");
+      if (source.question_id && state.answerId === source.question_id) clearAnswer("This answer has expired or was deleted.");
       state.questionSignature = ""; void poll();
     }
     error(e.message); controls();
@@ -530,6 +537,7 @@ async function renderFrames(items, generation) {
       }
       record.url = url; record.attempts = attempts; record.expiresAt = frame.expires_at;
       record.capturedAt = frame.captured_at;
+      record.sequence = frame.sequence;
       if (url && record.img.src !== url) record.img.src = url;
       record.img.hidden = !url;
       record.time.textContent = `${new Date(frame.captured_at).toLocaleTimeString()} · Expires ${new Date(frame.expires_at).toLocaleTimeString()}`;
@@ -668,8 +676,7 @@ function permission(kind = "camera") {
     dialog.oncancel = event => { event.preventDefault(); finish(false); };
   });
 }
-function captureOptions() {
-  const mode = $("mode").value;
+function captureOptions(mode = $("mode").value) {
   return {language: $("language").value, mode, target: mode === "find" ? $("target").value.trim() : ""};
 }
 async function uploadImage(azureMode = null) {
@@ -679,7 +686,8 @@ async function uploadImage(azureMode = null) {
   if (!file) return;
   if (!file.size || file.size > 6 * 1024 * 1024) { error("Choose an image between 1 byte and 6 MB."); return; }
   if (!/\.(jpe?g|png|webp)$/i.test(file.name)) { error("Use a JPEG, PNG or WebP image."); return; }
-  const options = azureMode ? {mode: azureMode, language: $("language").value, target: ""} : captureOptions();
+  const options = azureMode ? {mode: azureMode, language: $("language").value, target: ""}
+    : captureOptions(mobile ? $("photo-mode").value : undefined);
   if (options.mode === "find" && !options.target) { error("Enter the object to find."); return; }
   const restoreFocus = document.activeElement === button;
   state.busy = true; error(); controls();
@@ -721,7 +729,7 @@ async function uploadImage(azureMode = null) {
     if (expired(job.expires_at)) { clearImageResult("The uploaded image expired. Choose an image to try again."); return; }
     state.imageJob = {id: job.id, session: state.session, expires_at: job.expires_at, azureMode, language: options.language};
     $("image-status").textContent = "Image uploaded. Analysis is pending; first model loading can take longer.";
-    $("stream-detail").textContent = "Saved-image testing. Your camera is off. Results appear below and in Memory.";
+    if (!mobile) $("stream-detail").textContent = "Saved-image testing. Your camera is off. Results appear below and in Memory.";
   } catch (e) {
     if (generation === state.generation && e.name !== "AbortError") {
       if (e.status === 409) state.imageSession = false;
@@ -731,7 +739,7 @@ async function uploadImage(azureMode = null) {
   } finally {
     if (pendingSession) await api(`/sessions/${pendingSession}`, {method: "DELETE"}).catch(() => {});
     $("image-file").value = ""; state.busy = false; controls();
-    if (restoreFocus && generation === state.generation && state.view === "live" && document.activeElement === document.body) $("image-status").focus({preventScroll: true});
+    if (restoreFocus && generation === state.generation && state.view === (mobile ? "photo" : "live") && document.activeElement === document.body) $("image-status").focus({preventScroll: true});
     void poll();
   }
 }
@@ -895,7 +903,8 @@ async function start(signCamera = false, options = captureOptions()) {
     const answer = await api(`/sessions/${state.session}/webrtc`, {method: "POST", body: {sdp: pc.localDescription.sdp, type: "offer", role: publisher ? "publisher" : "viewer", options}});
     if (generation !== state.generation) return;
     await pc.setRemoteDescription(answer);
-    $("stream-detail").textContent = "Useful covered frames are remembered automatically. The first AI result may take a few minutes on a laptop.";
+    $("stream-detail").textContent = mobile ? "Hold the camera steady. The latest observation will appear here."
+      : "Useful covered frames are remembered automatically. The first AI result may take a few minutes on a laptop.";
   } catch (e) {
     if (generation !== state.generation) return;
     stopMedia();
@@ -1211,7 +1220,14 @@ $("stop-sign-camera").onclick = () => {
 $("analyse-image").onclick = () => uploadImage();
 $("azure-image").onclick = () => uploadImage("read");
 $("azure-describe-image").onclick = () => uploadImage("describe");
-$("image-file").onchange = () => { clearImageResult($("image-file").files?.length ? "Image selected. Choose a reading or analysis button to review permission and send it." : undefined); error(); controls(); };
+$("image-file").onchange = () => {
+  if ($("image-file").files?.length) {
+    clearImageResult(mobile ? "Photo selected. Choose a task and tap Analyze photo."
+      : "Image selected. Choose a reading or analysis button to review permission and send it.");
+  } else clearImageResult();
+  error();
+  controls();
+};
 $("ask-image").onclick = () => { if (state.imageResult) selectFrame(state.imageResult); };
 $("ask").onclick = () => ask(); $("record").onclick = record;
 $("speak").onclick = () => readQuestion(state.answerId, state.answerLanguage);
