@@ -16,7 +16,7 @@ from .assistance import scene_speech
 from .consent import LIFECYCLE_LOCK, require_allowed
 from .models import Analysis, CaptureSession, Question, QueueControl, new_id, utcnow
 from .privacy import RedactedFrame
-from .schemas import ScanOptions, iso
+from .schemas import ScanOptions, SceneResult, iso
 
 
 def serialize(row):
@@ -162,17 +162,57 @@ def save_answer(factory, identifier, text, answer, mode, captured_at, language="
             require_allowed(db, source.session_id)
             if source.privacy_state != "redacted" or not source.expires_at or source.expires_at <= utcnow():
                 raise HTTPException(404, "Capture expired while answering.")
-            question = Question(
-                session_id=source.session_id, analysis_id=source.id,
-                question=text, answer=answer, language=language,
-                outcome="answered", expires_at=source.expires_at,
-            )
-            db.add(question)
-            db.flush()
-            result = serialize_question(question, source) | {"mode": mode}
+            result = _record_answer(db, source, text, answer, language) | {"mode": mode}
         return result
     except IntegrityError:
         raise HTTPException(404, "Capture deleted while answering.") from None
+
+
+def _record_answer(db, source, text, answer, language):
+    question = Question(
+        session_id=source.session_id, analysis_id=source.id,
+        question=text, answer=answer, language=language,
+        outcome="answered", expires_at=source.expires_at,
+    )
+    db.add(question)
+    db.flush()
+    return serialize_question(question, source)
+
+
+def save_photo_answer(factory, cfg, session_id, photo, captured_at, question, answer, lines, language):
+    if not isinstance(photo, RedactedFrame):
+        raise ValueError("Only a privacy-processed photo may be saved.")
+    identifier = new_id()
+    mode, model, revision = model_identity(cfg)
+    options = ScanOptions(mode="read", language=language).model_dump()
+    description = "Photo taken for this text question." if language == "en" else "Photo prise pour cette question sur le texte."
+    result = SceneResult(description=description, readable_text=lines).model_dump() | {"scan_options": options}
+    path = None
+    try:
+        with LIFECYCLE_LOCK, factory.begin() as db:
+            require_allowed(db, session_id, capture=True)
+            now = utcnow()
+            expires_at = captured_at + timedelta(minutes=cfg.capture_retention_minutes)
+            if expires_at <= now:
+                raise HTTPException(404, "Capture expired while answering.")
+            source = Analysis(
+                id=identifier, session_id=str(session_id), request_id=new_id(), sequence=0,
+                captured_at=captured_at, completed_at=now, status="completed",
+                mode=mode, model=model, revision=revision, result=result,
+                image_path=identifier + ".jpg", image_sha256=hashlib.sha256(photo.jpeg).hexdigest(),
+                privacy_state="redacted", request_options=options, search_text=" ".join(lines),
+                expires_at=expires_at,
+            )
+            path = cfg.media_dir / source.image_path
+            path.write_bytes(photo.jpeg)
+            db.add(source)
+            db.flush()
+            response = _record_answer(db, source, question, answer, language) | {"mode": mode}
+        return response
+    except BaseException:
+        if path is not None:
+            path.unlink(missing_ok=True)
+        raise
 
 
 def serialize_question(question, source=None):

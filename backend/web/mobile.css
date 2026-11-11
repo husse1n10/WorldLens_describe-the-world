@@ -271,7 +271,7 @@ textarea { resize: vertical; }
   text-align: start;
 }
 .photo-choice:hover { background: #e1eaf7; }
-.photo-choice-image {
+.photo-thumbnail {
   display: grid;
   place-items: center;
   aspect-ratio: 4 / 3;
@@ -279,8 +279,10 @@ textarea { resize: vertical; }
   border-radius: .65rem;
   background: #dfe8f5;
 }
-.photo-choice-image img { inline-size: 100%; block-size: 100%; object-fit: contain; }
-.photo-choice-image span { padding: .25rem; text-align: center; }
+.photo-thumbnail img { inline-size: 100%; block-size: 100%; object-fit: contain; }
+.photo-thumbnail span { padding: .25rem; text-align: center; }
+.answer-source { display: flex; align-items: center; gap: .65rem; }
+.answer-source .photo-thumbnail { flex: 0 1 7rem; min-inline-size: 4.5rem; }
 .photo-choice-copy { display: grid; gap: .25rem; overflow-wrap: anywhere; }
 .photo-choice-copy strong { color: var(--ink); font-size: 1.05rem; }
 .photo-choice-description {

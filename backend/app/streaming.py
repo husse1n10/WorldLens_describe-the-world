@@ -56,6 +56,7 @@ class StreamSession:
         self.hub, self.id, self.options = hub, session_id, options
         self.raw = None
         self.changed = asyncio.Event()
+        self.photo_request = None
         self.closed = False
         self.tasks = set()
         self.viewers = set()
@@ -92,6 +93,19 @@ class StreamSession:
         image.save(output, "JPEG", quality=85)
         return self.hub.redactor.apply(output.getvalue())
 
+    async def next_photo(self):
+        if self.closed:
+            return None
+        if self.photo_request is not None:
+            raise HTTPException(429, "Another photo is being taken.")
+        request = self.photo_request = asyncio.get_running_loop().create_future()
+        try:
+            return await asyncio.wait_for(request, timeout=3)
+        except TimeoutError:
+            return None
+        finally:
+            self.photo_request = None
+
     async def process(self):
         while not self.closed:
             await self.changed.wait()
@@ -99,6 +113,7 @@ class StreamSession:
             source, self.raw = self.raw, None
             if source is None:
                 continue
+            photo_request = self.photo_request
             try:
                 await asyncio.to_thread(
                     check_allowed,
@@ -111,6 +126,8 @@ class StreamSession:
                 protected = await asyncio.to_thread(self.protect, source)
                 if self.closed:
                     return
+                if photo_request is not None and not photo_request.done():
+                    photo_request.set_result((protected, captured))
                 self.frames += 1
                 with Image.open(io.BytesIO(protected.jpeg)) as image:
                     frame = VideoFrame.from_image(image.convert("RGB"))
@@ -156,6 +173,8 @@ class StreamSession:
     async def close(self):
         self.closed = True
         self.raw = None
+        if self.photo_request is not None and not self.photo_request.done():
+            self.photo_request.set_result(None)
         self.selector.previous = None
         for viewer in self.viewers:
             viewer.stop()
@@ -307,6 +326,13 @@ class StreamHub:
             "selected_frames": bus.selected if bus else 0,
             "message": bus.message if bus else "Stream stopped.",
         }
+
+    async def capture_photo(self, identifier):
+        bus = self.sessions.get(str(identifier))
+        photo = await bus.next_photo() if bus else None
+        if photo is None:
+            raise HTTPException(409, "Camera photo unavailable. Point the camera at the text and try again.")
+        return photo
 
     async def close(self):
         for identifier in list(self.sessions):

@@ -35,7 +35,7 @@ from .arabic_text import (
     merge_evidence,
     translation_is_usable,
 )
-from .assistance import COPY, requests_crossing_decision
+from .assistance import COPY, question_guard
 from .image_processing import prepare_image
 from .models import utcnow
 from .object_detection import (
@@ -307,6 +307,13 @@ class LocalModels:
         lines, _ = await self.run(self._render_text_readings, texts, language, priority=0)
         return MESSAGES[language]["ocr"] + " “" + " / ".join(lines)[:900] + "”"
 
+    def _read_photo(self, jpeg):
+        with Image.open(io.BytesIO(jpeg)) as image:
+            return [region.text for region in self._ocr(image.convert("RGB"))]
+
+    async def read_photo(self, jpeg):
+        return await self.run(self._read_photo, jpeg, priority=0)
+
     def _latin_ocr(self, image):
         import onnxruntime
         onnxruntime.disable_telemetry_events()
@@ -510,13 +517,10 @@ class LocalModels:
             # Only the opt-in offline evaluation uses this in-memory trace.
             # Normal API requests never persist/log prompts, OCR or raw answers.
             trace.update(original=question, translated=english, intent=asdict(intent), attempts=[])
-        if requests_crossing_decision(english) or re.search(
-            r"\b(?:safe|navigate)\b|\b(?:can|should|may) I (?:walk|go|move)\b", english, re.I
-        ):
+        guard = question_guard(english)
+        if guard == "crossing":
             return COPY[language]["crossing"]
-        if re.search(
-            r"\b(?:who is|who are|identify (?:this|that|the) (?:person|woman|man))\b", english, re.I
-        ):
+        if guard == "identity":
             return self.translate(
                 "I do not identify people. I can describe visible objects in the image.", "en", language
             )

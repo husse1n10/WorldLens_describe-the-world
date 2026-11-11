@@ -23,8 +23,16 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import sessionmaker
 
 from .accounts import AccountAuth, check_session, session_access, session_scope
+from .answer_policy import MESSAGES, question_intent, refers_to_past_photo
+from .assistance import question_guard
 from .audit import AuditLog
-from .azure_read import AZURE_READ_CONSENT_VERSION, AZURE_SIGN_CONSENT_VERSION, AzureReadError, read_frame
+from .azure_read import (
+    AZURE_QUESTION_CONSENT_VERSION,
+    AZURE_READ_CONSENT_VERSION,
+    AZURE_SIGN_CONSENT_VERSION,
+    AzureReadError,
+    read_frame,
+)
 from .azure_read import MAX_IMAGE_BYTES as AZURE_MAX_BYTES
 from .azure_vision import AZURE_VISION_CONSENT_VERSION, AzureVisionError, describe_frame
 from .config import Settings
@@ -50,6 +58,7 @@ from .repository import (
     question_source,
     save_answer,
     save_no_evidence_answer,
+    save_photo_answer,
     serialize,
     serialize_question,
     speech_payload,
@@ -97,7 +106,8 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
 
     audit = AuditLog(cfg.audit_dir)
     local_models = getattr(inference, "local", None)
-    azure_enabled = cfg.ai_mode == "local" and bool(cfg.azure_read_endpoint) and local_models is not None
+    local_read_enabled = cfg.ai_mode == "local" and local_models is not None
+    azure_enabled = local_read_enabled and bool(cfg.azure_read_endpoint)
     vision_enabled = cfg.ai_mode == "local" and bool(cfg.azure_vision_endpoint) and local_models is not None
     consent_text = LOCAL_CONSENT_TEXT if cfg.ai_mode == "local" else CONSENT_TEXT
     if local_models:
@@ -285,6 +295,8 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             "consent_version": CONSENT_VERSION,
             "azure_read_consent_version": AZURE_READ_CONSENT_VERSION if azure_enabled else None,
             "azure_sign_consent_version": AZURE_SIGN_CONSENT_VERSION if azure_enabled else None,
+            "azure_question_consent_version": AZURE_QUESTION_CONSENT_VERSION if azure_enabled else None,
+            "sign_consent_version": AZURE_SIGN_CONSENT_VERSION if local_read_enabled else None,
             "azure_vision_consent_version": AZURE_VISION_CONSENT_VERSION if vision_enabled else None,
             "retention_minutes": cfg.capture_retention_minutes,
             "privacy_ready": (cfg.model_cache / "face_detection_yunet.onnx").is_file(),
@@ -358,8 +370,14 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
     async def consent(identifier: UUID, body: ConsentRequest, actor=Depends(authorize)):
         if body.decision == "deny":
             return await erase_session(identifier, actor)
-        if body.version in (AZURE_READ_CONSENT_VERSION, AZURE_SIGN_CONSENT_VERSION) and not (azure_enabled and body.cloud_allowed):
+        if body.version in (AZURE_READ_CONSENT_VERSION, AZURE_QUESTION_CONSENT_VERSION) and not (
+            azure_enabled and body.cloud_allowed
+        ):
             raise HTTPException(422, "Azure Read consent requires the configured Azure reading option.")
+        if body.version == AZURE_SIGN_CONSENT_VERSION and not (
+            local_read_enabled and (azure_enabled or not body.cloud_allowed)
+        ):
+            raise HTTPException(422, "The selected sign reading option is unavailable.")
         if body.version == AZURE_VISION_CONSENT_VERSION and not (vision_enabled and body.cloud_allowed):
             raise HTTPException(422, "Azure Vision consent requires the configured Azure description option.")
 
@@ -538,6 +556,18 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             )
         return await inference.answer(path, question, language)
 
+    def read_snapshot(path, checksum, limit):
+        try:
+            with path.open("rb") as handle:
+                image = handle.read(limit + 1)
+        except OSError as exc:
+            raise HTTPException(404, "The protected snapshot is unavailable.") from exc
+        if len(image) > limit:
+            raise HTTPException(413, "The protected snapshot exceeds the size limit.")
+        if hashlib.sha256(image).hexdigest() != checksum:
+            raise HTTPException(409, "The protected snapshot changed. Take a new snapshot.")
+        return image
+
     def azure_snapshot(identifier, session_id, actor, scan_mode, consent_version):
         with LIFECYCLE_LOCK, factory() as db:
             session_access(db, session_id, actor)
@@ -550,31 +580,38 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             if scan_mode == "read" and (utcnow() - row.captured_at).total_seconds() > 90:
                 raise HTTPException(409, "Take a fresh Read snapshot before using Azure.")
             path, mode, captured_at = question_source(factory, cfg, identifier)
-            try:
-                with path.open("rb") as handle:
-                    image = handle.read(AZURE_MAX_BYTES + 1)
-            except OSError as exc:
-                raise HTTPException(404, "The protected snapshot is unavailable.") from exc
-            if len(image) > AZURE_MAX_BYTES:
-                raise HTTPException(413, "The protected snapshot exceeds the Azure size limit.")
-            if hashlib.sha256(image).hexdigest() != row.image_sha256:
-                raise HTTPException(409, "The protected snapshot changed. Take a new snapshot.")
+            image = read_snapshot(path, row.image_sha256, AZURE_MAX_BYTES)
             return image, path, mode, captured_at
+
+    async def read_protected_photo(image, allow_azure):
+        if allow_azure:
+            try:
+                lines = await read_frame(cfg.azure_read_endpoint, cfg.azure_read_key.get_secret_value(), image)
+                return lines, "azure"
+            except AzureReadError:
+                return await local_models.read_photo(image), "local_fallback"
+        return await local_models.read_photo(image), "local"
+
+    async def render_photo_reading(lines, language):
+        return await local_models.render_reading(lines, language) if lines else MESSAGES[language]["no_text"]
 
     @app.post("/sessions/{identifier}/read-sign", dependencies=auth)
     async def read_sign(
         identifier: UUID, image: UploadFile = File(),
         voice_language: Literal["en", "fr"] | None = Form(None), actor=Depends(authorize),
     ):
-        if not azure_enabled:
-            raise HTTPException(503, "Azure Read is not configured.")
+        if not local_read_enabled:
+            raise HTTPException(503, "Sign reading is unavailable.")
         if interactive_lock.locked():
             raise HTTPException(429, "Another voice or question request is running.")
 
         def check_read_permission():
             with LIFECYCLE_LOCK, factory() as db:
                 session_access(db, identifier, actor)
-                require_allowed(db, identifier, capture=True, azure_version=AZURE_SIGN_CONSENT_VERSION)
+                session = require_allowed(db, identifier, capture=True)
+                if session.consent_version != AZURE_SIGN_CONSENT_VERSION:
+                    raise HTTPException(403, "This session has no permission for sign reading.")
+                return azure_enabled and session.cloud_allowed
 
         async with interactive_lock:
             await asyncio.to_thread(check_read_permission)
@@ -585,15 +622,12 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from exc
             protected = await asyncio.to_thread(protector.apply, normalized)
-            await asyncio.to_thread(check_read_permission)
-            try:
-                lines = await read_frame(cfg.azure_read_endpoint, cfg.azure_read_key.get_secret_value(), protected.jpeg)
-            except AzureReadError as exc:
-                raise HTTPException(503, "Azure could not read the snapshot. Try again.") from exc
+            allow_azure = await asyncio.to_thread(check_read_permission)
+            lines, read_provider = await read_protected_photo(protected.jpeg, allow_azure)
             await asyncio.to_thread(check_read_permission)
             expires_at = utcnow() + timedelta(minutes=cfg.capture_retention_minutes)
             text_value = "\n".join(lines)
-            result = {"text": text_value, "expires_at": iso(expires_at)}
+            result = {"text": text_value, "expires_at": iso(expires_at), "read_provider": read_provider}
             if voice_language and (cfg.piper_sign_dir or not text_value):
                 speech = text_value
                 if not speech:
@@ -661,21 +695,56 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             )
             return response | {"description_provider": "azure"}
 
-    def check_source(identifier, actor):
-        with factory() as db:
-            find(db, identifier, actor)
+    def question_azure_allowed(session):
+        return azure_enabled and session.cloud_allowed and session.consent_version == AZURE_QUESTION_CONSENT_VERSION
+
+    def question_snapshot(identifier, actor, read_text):
+        with LIFECYCLE_LOCK, factory() as db:
+            row = find(db, identifier, actor)
+            path, mode, captured_at = question_source(factory, cfg, identifier)
+            session = db.get(CaptureSession, row.session_id)
+            image = None
+            if read_text and question_azure_allowed(session):
+                image = read_snapshot(path, row.image_sha256, MAX_IMAGE_BYTES)
+            return path, mode, captured_at, image
+
+    def current_read_permission(session_id, actor):
+        with LIFECYCLE_LOCK, factory() as db:
+            session_access(db, session_id, actor)
+            return question_azure_allowed(require_allowed(db, session_id, capture=True))
+
+    async def read_current_question(session_id, actor, question, language):
+        await asyncio.to_thread(current_read_permission, session_id, actor)
+        photo, captured_at = await hub.capture_photo(session_id)
+        allow_azure = await asyncio.to_thread(current_read_permission, session_id, actor)
+        lines, read_provider = await read_protected_photo(photo.jpeg, allow_azure)
+        answer = await render_photo_reading(lines, language)
+        response = await asyncio.to_thread(
+            save_photo_answer, factory, cfg, session_id, photo, captured_at, question, answer, lines, language,
+        )
+        return response | {"read_provider": read_provider, "can_retake": not lines}
 
     @app.post("/questions", dependencies=auth)
     async def ask(body: QuestionRequest, actor=Depends(authorize)):
-        if not body.question.strip():
+        question = body.question.strip()
+        if not question:
             raise HTTPException(422, "Enter a question.")
         if interactive_lock.locked():
             raise HTTPException(429, "Another voice or question request is running.")
         async with interactive_lock, inference.interactive() if hasattr(inference, "interactive") else contextlib.nullcontext():
             identifier = body.analysis_id
+            intent = question_intent(question, "")
+            read_text = (
+                local_read_enabled and body.language in ("en", "fr") and intent.kind == "read"
+                and intent.word_count is None and not intent.no_brand and not question_guard(question)
+            )
             if body.session_id:
                 await asyncio.to_thread(check_session, factory, body.session_id, actor)
                 await asyncio.to_thread(check_allowed, factory, body.session_id)
+                if read_text and not refers_to_past_photo(question) and (
+                    body.live_camera or hub.status(body.session_id)["streaming"]
+                ):
+                    return await read_current_question(body.session_id, actor, question, body.language)
                 if hasattr(inference, "retrieval_query"):
                     vector, translated = await inference.retrieval_query(body.question, body.language)
                 else:
@@ -701,19 +770,24 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
                                                for candidate in candidates]
                     return response
                 identifier = candidates[0]["id"]
-            await asyncio.to_thread(check_source, identifier, actor)
-            path, mode, captured_at = await asyncio.to_thread(question_source, factory, cfg, identifier)
-            answer = await answer_source(path, identifier, body.question.strip(), body.language)
-            return await asyncio.to_thread(
+            path, mode, captured_at, image = await asyncio.to_thread(question_snapshot, identifier, actor, read_text)
+            read_provider = None
+            if image is not None:
+                lines, read_provider = await read_protected_photo(image, allow_azure=True)
+                answer = await render_photo_reading(lines, body.language)
+            else:
+                answer = await answer_source(path, identifier, question, body.language)
+            response = await asyncio.to_thread(
                 save_answer,
                 factory,
                 identifier,
-                body.question.strip(),
+                question,
                 answer,
                 mode,
                 captured_at,
                 body.language,
             )
+            return response | {"read_provider": read_provider} if read_provider else response
 
     @app.get("/sessions/{identifier}/questions", dependencies=auth)
     def session_questions(identifier: UUID, actor=Depends(authorize), db=Depends(get_db)):

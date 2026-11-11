@@ -300,3 +300,13 @@ def requests_crossing_decision(question):
             r"(?:هل|متى|فيني|بقدر|اقدر|آمن|امن).{0,45}(?:اعبر|أعبر|اقطع|أقطع|العبور)",
         )
     )
+
+
+def question_guard(question):
+    if requests_crossing_decision(question) or re.search(
+        r"\b(?:safe|navigate)\b|\b(?:can|should|may) I (?:walk|go|move)\b", question, re.I
+    ):
+        return "crossing"
+    if re.search(r"\b(?:who is|who are|identify (?:this|that|the) (?:person|woman|man))\b", question, re.I):
+        return "identity"
+    return None

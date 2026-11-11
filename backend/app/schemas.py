@@ -186,6 +186,7 @@ class QuestionRequest(BaseModel):
     question: str = Field(min_length=1, max_length=1000)
     language: Language = "en"
     recent_seconds: int = Field(default=300, ge=10, le=86400)
+    live_camera: bool = Field(default=False, strict=True)
 
     @model_validator(mode="after")
     def one_source(self):
@@ -205,7 +206,8 @@ class ConsentRequest(BaseModel):
     cloud_allowed: bool = False
     admin_view_allowed: bool = Field(default=False, strict=True)
     version: Literal[
-        "2026-10-v1", "2026-11-azure-read-v1", "2026-11-azure-sign-v1", "2026-11-azure-vision-v1"
+        "2026-10-v1", "2026-11-azure-read-v1", "2026-11-azure-sign-v1", "2026-11-azure-vision-v1",
+        "2026-11-azure-question-v1",
     ] = "2026-10-v1"
 
 

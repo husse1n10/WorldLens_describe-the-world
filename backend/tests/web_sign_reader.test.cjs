@@ -67,6 +67,19 @@ test('sign camera requires separate Azure consent before opening and never uploa
   assert.equal(app.get('ask').disabled, true);
 });
 
+test('a sign camera with local fallback can start without Azure consent', async () => {
+  const {app, sent, cameraRequests} = setup();
+  app.state.caps.sign_consent_version = signConsent;
+  const opening = app.get('open-sign-camera').onclick();
+  assert.equal(app.get('cloud-label').hidden, false);
+  assert.match(app.get('cloud-copy').textContent, /Optional/);
+  app.get('everyone').checked = true;
+  app.get('allow').onclick();
+  await opening;
+  assert.equal(cameraRequests(), 1);
+  assert.deepEqual(JSON.parse(sent[1].options.body), {decision: 'allow', cloud_allowed: false, version: signConsent});
+});
+
 test('each tap uploads one snapshot and Repeat replays text without an upload', async () => {
   const {app, sent, captured} = setup();
   await openCamera(app);

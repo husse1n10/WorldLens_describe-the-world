@@ -12,6 +12,7 @@ from PIL import Image, ImageDraw
 
 from app.accounts import new_account
 from app.azure_read import (
+    AZURE_QUESTION_CONSENT_VERSION,
     AZURE_READ_CONSENT_VERSION,
     AZURE_SIGN_CONSENT_VERSION,
     RESULT_PATH,
@@ -24,6 +25,7 @@ from app.consent import revoke
 from app.main import create_app
 from app.models import Analysis, utcnow
 from app.privacy import RedactedFrame
+from app.telemetry import ModelTelemetry
 
 ENDPOINT = "https://test-worldlens.cognitiveservices.azure.com"
 
@@ -40,6 +42,10 @@ def azure_app(tmp_path, request):
     async def local_answer(path, question, language):
         return "Local reading"
 
+    async def local_photo(data):
+        assert data == b"protected image bytes"
+        return ["Local reading"]
+
     async def close():
         pass
 
@@ -54,8 +60,9 @@ def azure_app(tmp_path, request):
     provider = SimpleNamespace(
         local=SimpleNamespace(
             render_reading=render_reading,
+            read_photo=local_photo,
             gate=SimpleNamespace(active=False, waiters=[]),
-            telemetry=SimpleNamespace(snapshot=lambda: {}),
+            telemetry=ModelTelemetry(),
         ),
         answer=local_answer, close=close,
     )
@@ -225,9 +232,111 @@ def test_live_read_reports_failure_or_revocation_without_guessing(azure_app, ima
     response = client.post(
         f"/sessions/{identifier}/read-sign", files={"image": ("sign.jpg", image_bytes, "image/jpeg")},
     )
-    assert response.status_code == {"empty": 200, "unavailable": 503, "revoked": 403}[outcome], response.text
+    assert response.status_code == (403 if outcome == "revoked" else 200), response.text
     if outcome == "empty":
         assert response.json()["text"] == ""
+    elif outcome == "unavailable":
+        assert response.json()["text"] == "Local reading"
+        assert response.json()["read_provider"] == "local_fallback"
+
+
+def test_live_sign_read_without_cloud_consent(azure_app, image_bytes, monkeypatch):
+    _, client = azure_app
+
+    async def unexpected_azure(*_):
+        pytest.fail("The sign session did not allow Azure")
+
+    monkeypatch.setattr("app.main.read_frame", unexpected_azure)
+    identifier = session(client, version=AZURE_SIGN_CONSENT_VERSION, cloud=False)
+    result = client.post(
+        f"/sessions/{identifier}/read-sign", files={"image": ("sign.jpg", image_bytes, "image/jpeg")},
+    )
+    assert result.status_code == 200, result.text
+    assert result.json()["text"] == "Local reading"
+    assert result.json()["read_provider"] == "local"
+
+
+@pytest.mark.parametrize("outcome", ["azure", "local_fallback", "unclear", "local", "revoked"])
+def test_text_question_reads_one_fresh_protected_photo(azure_app, image_bytes, monkeypatch, outcome):
+    app, client = azure_app
+    consent = "2026-10-v1" if outcome == "local" else AZURE_QUESTION_CONSENT_VERSION
+    # Legacy cloud consent must not grant permission to call Azure Read.
+    identifier = session(client, version=consent, cloud=True)
+    old_photo = capture(app, client, identifier, image_bytes, mode="describe")
+    photo = RedactedFrame(b"fresh protected photo", 1)
+    calls = []
+
+    async def fresh_photo(session_id):
+        assert str(session_id) == identifier
+        calls.append("capture")
+        return photo, utcnow()
+
+    async def azure_read(endpoint, key, data):
+        assert (endpoint, key, data) == (ENDPOINT, "test-key", photo.jpeg)
+        calls.append("azure")
+        if outcome == "revoked":
+            revoke(app.state.factory, app.state.settings, identifier)
+        if outcome == "local_fallback":
+            raise AzureReadError("Azure returned 429")
+        return [] if outcome == "unclear" else ["CAUTION", "READING ZONE", "MAINTAIN SILENCE"]
+
+    async def local_read(data):
+        assert data == photo.jpeg
+        calls.append("local")
+        return ["READING ZONE"]
+
+    monkeypatch.setattr(app.state.hub, "capture_photo", fresh_photo)
+    monkeypatch.setattr(app.state.provider.local, "read_photo", local_read)
+    monkeypatch.setattr("app.main.read_frame", azure_read)
+    result = client.post("/questions", json={
+        "session_id": identifier, "live_camera": True, "question": "What did image say?",
+    })
+    if outcome == "revoked":
+        assert result.status_code == 403, result.text
+        assert calls == ["capture", "azure"]
+        assert list(app.state.settings.media_dir.iterdir()) == []
+        return
+    assert result.status_code == 200, result.text
+    answer = result.json()
+    assert answer["analysis_id"] != old_photo
+    assert answer["sources"][0]["id"] == answer["analysis_id"]
+    assert client.get(f'/analyses/{answer["analysis_id"]}/image').content == photo.jpeg
+    assert client.get(f"/sessions/{identifier}/questions").json()["items"][0]["id"] == answer["id"]
+    assert calls == ["capture", *([] if outcome == "local" else ["azure"]),
+                     *(["local"] if outcome in ("local", "local_fallback") else [])]
+    assert answer["read_provider"] == ("azure" if outcome == "unclear" else outcome)
+    assert answer["can_retake"] == (outcome == "unclear")
+    assert ("Try a clearer photo" if outcome == "unclear" else "READING ZONE") in answer["answer"]
+
+
+def test_text_question_about_earlier_sign_uses_saved_photo(azure_app, image_bytes, monkeypatch):
+    app, client = azure_app
+    identifier = session(client, version=AZURE_QUESTION_CONSENT_VERSION)
+    saved = capture(app, client, identifier, image_bytes, mode="describe")
+    with app.state.factory.begin() as db:
+        db.get(Analysis, saved).result = {"description": "A sign near the entrance."}
+
+    async def unexpected_capture(*_):
+        pytest.fail("An earlier-sign question should use Memory")
+
+    async def azure_read(endpoint, key, data):
+        assert (endpoint, key, data) == (ENDPOINT, "test-key", b"protected image bytes")
+        return ["ENTRANCE"]
+
+    monkeypatch.setattr(app.state.hub, "capture_photo", unexpected_capture)
+    monkeypatch.setattr("app.main.read_frame", azure_read)
+    client.post(f"/sessions/{identifier}/stop")
+    result = client.post("/questions", json={
+        "session_id": identifier, "live_camera": True, "question": "What did the last sign say?",
+    })
+    assert result.status_code == 200, result.text
+    assert result.json()["analysis_id"] == saved
+    assert result.json()["read_provider"] == "azure"
+    assert "ENTRANCE" in result.json()["answer"]
+
+    current = client.post("/questions", json={"session_id": identifier, "live_camera": True,
+                                               "question": "What does this sign say?"})
+    assert current.status_code == 409
 
 
 @pytest.mark.parametrize(("scene", "language", "starts_with"), [

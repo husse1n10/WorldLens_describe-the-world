@@ -7,9 +7,9 @@
   <title>WorldLens · Home</title>
   <link rel="icon" href="/static/worldlens.svg" type="image/svg+xml">
   <link rel="manifest" href="/static/worldlens.webmanifest">
-  <link rel="stylesheet" href="/static/mobile.css?v=bright-4">
-  <script src="/static/mobile.js?v=bright-4" defer></script>
-  <script src="/static/app.js?v=bright-3" defer></script>
+  <link rel="stylesheet" href="/static/mobile.css?v=answer-photo-1">
+  <script src="/static/mobile.js?v=azure-text-1" defer></script>
+  <script src="/static/app.js?v=azure-text-1" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
@@ -101,6 +101,7 @@
         <section id="sign-result-card" class="result-card" aria-labelledby="sign-result-label" hidden>
           <h2 id="sign-result-label" class="section-kicker" tabindex="-1">Sign says</h2>
           <div id="sign-result" class="result-text" dir="auto" hidden></div>
+          <p id="sign-provider" class="support"></p>
         </section>
         <div id="sign-preview" hidden></div>
         <div id="sign-controls" class="stack task-controls">
@@ -194,7 +195,13 @@
           <h2 id="answer-card-title" class="section-kicker" tabindex="-1">WorldLens answer</h2>
           <p id="answer-question" class="support" dir="auto"></p>
           <div id="answer" class="result-text" dir="auto"></div>
-          <p id="evidence" class="support"></p>
+          <div class="answer-source">
+            <div id="answer-photo" class="photo-thumbnail" hidden>
+              <img id="answer-photo-image" alt="Protected photo used for this answer" hidden>
+              <span id="answer-photo-status" class="support"></span>
+            </div>
+            <p id="evidence" class="support"></p>
+          </div>
         </section>
         <section id="photo-picker" class="stack" aria-labelledby="question-state-title" hidden>
           <p id="photo-question" class="support" dir="auto"></p>
@@ -210,9 +217,11 @@
           <button id="type-question" class="text-button" type="button" hidden>Type instead</button>
           <button id="cancel-recording" class="button secondary" type="button" hidden>Cancel recording</button>
           <button id="speak" class="button primary" type="button" hidden disabled><svg aria-hidden="true"><use href="#i-play"/></svg>Play answer</button>
+          <button id="retake-reading" class="button secondary" type="button" hidden>Try another photo</button>
           <button id="new-question" class="button secondary" type="button" hidden>Ask another question</button>
         </div>
       </div>
+      <button id="question-read-sign" class="text-button" type="button" hidden>Read a sign</button>
     </section>
 
     <section id="view-memory" class="screen" aria-labelledby="memory-heading" hidden>

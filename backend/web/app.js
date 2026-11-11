@@ -9,7 +9,7 @@ const state = {token: "", authMode: "legacy", signupEnabled: false, registering:
   answerId: null, answerLanguage: "en", answerExpires: null, playback: 0, timer: null,
   clock: null, speechExpires: null, speechAudio: null, candidates: [], selectedFrame: null, statusPolling: false,
   signCamera: false, signRead: null, signResult: null,
-  imageSession: false, imageAzure: null, imageAdminShare: false, imageSequence: 0, imageJob: null, imageResult: null};
+  imageSession: false, imageConsentVersion: null, imageAdminShare: false, imageSequence: 0, imageJob: null, imageResult: null};
 let requests = new AbortController();
 // Server time handles phone/laptop clock differences. Elapsed monotonic time
 // prevents a clock rollback extending retention; wall time covers device sleep.
@@ -24,6 +24,12 @@ function syncClock(value) {
   state.clock = {server: Math.max(server, current), monotonic: performance.now(), wall: Date.now()};
 }
 function expired(value) { const at = Date.parse(value); return !Number.isFinite(at) || at <= retentionNow(); }
+function signConsentVersion() {
+  return state.caps?.sign_consent_version || state.caps?.azure_sign_consent_version;
+}
+function readingProviderLabel(provider) {
+  return {azure: "Read with Azure", local: "Read locally", local_fallback: "Read locally · Azure unavailable"}[provider] || "";
+}
 function expireMemory() {
   if (state.account && expired(state.account.expires_at)) {
     clearAccount("Your sign-in expired. Sign in again.");
@@ -85,7 +91,7 @@ function controls() {
   $("azure-describe-image").disabled = $("azure-describe-image").hidden || $("analyse-image").disabled;
   $("ask-image").disabled = !state.allowed || !state.imageResult || locked;
   $("image-test").hidden = viewer;
-  $("sign-reader").hidden = viewer || !state.caps?.azure_sign_consent_version;
+  $("sign-reader").hidden = viewer || !signConsentVersion();
   $("open-sign-camera").hidden = signOpen;
   $("open-sign-camera").disabled = $("sign-reader").hidden || $("start").disabled;
   $("read-sign").hidden = $("stop-sign-camera").hidden = !signOpen;
@@ -311,7 +317,7 @@ async function readSign() {
   state.signRead = request; clearSignResult(); controls();
   stopPlayback();
   signStatus("Taking one photo. Hold the phone steady.", "reading");
-  const timer = setTimeout(() => request.abort(), 25000);
+  const timer = setTimeout(() => request.abort(), 35000);
   try {
     const canvas = document.createElement("canvas");
     const capturedAt = retentionNow();
@@ -355,7 +361,9 @@ async function readSign() {
     $("sign-result").lang = language;
     $("sign-result").hidden = false;
     mobile?.saveSign(state.signResult, capturedAt);
-    signStatus(mobile ? "Sign text ready." : "Sign text ready. Swipe to read it or select Repeat sign text.", "result");
+    const provider = readingProviderLabel(result.read_provider || "azure");
+    if ($("sign-provider")) $("sign-provider").textContent = provider;
+    signStatus(mobile ? "Sign text ready." : `Sign text ready. ${provider}. Select Repeat sign text to hear it again.`, "result");
     if ($("auto-speak").checked) void playSpeech(state.signResult);
   } catch (e) {
     if (state.signRead !== request || document.hidden) return;
@@ -378,6 +386,7 @@ function clearAnswer(message = "A little context starts with a question.") {
   renderCandidates([]);
   $("answer").textContent = message; $("evidence").textContent = "";
   if (mobile) {
+    mobile.clearAnswerPhoto();
     $("answer-question").textContent = "";
     $("photo-question").textContent = "";
   }
@@ -606,21 +615,37 @@ function permission(kind = "camera") {
   const azureRead = kind === "azure-read";
   const azureDescribe = kind === "azure-describe";
   const azure = azureRead || azureDescribe;
-  const requiresCloud = signCamera || azure || state.caps.cloud_processing;
+  const signLocal = signCamera && Boolean(state.caps.sign_consent_version);
+  const optionalQuestionAzure = !signCamera && !azure && Boolean(state.caps.azure_question_consent_version);
+  const requiresCloud = (signCamera && !signLocal) || azure || state.caps.cloud_processing;
   $("everyone").checked = false; $("cloud").checked = false; $("admin-share").checked = false;
   $("admin-share-label").hidden = !state.account || signCamera;
   $("admin-share-copy").textContent = image
     ? "Everyone pictured agrees that WorldLens administrators may view this session’s protected images and answers."
     : "Everyone agrees that WorldLens administrators may view this session’s protected video and memory.";
   $("permission-error").hidden = true;
-  $("cloud-label").hidden = !requiresCloud;
+  $("cloud-label").hidden = !(requiresCloud || optionalQuestionAzure || (signLocal && state.caps.azure_sign_consent_version));
   const readLabel = mobile ? "Take photo" : "Read sign";
-  $("cloud-copy").textContent = signCamera ? "I agree to sending one face-covered photo to Microsoft Azure each time I select " + readLabel + "."
+  $("cloud-copy").textContent = signCamera ? "I agree to sending one face-covered photo to Microsoft Azure each time I select " + readLabel + "." + (signLocal ? " (Optional)" : "")
+    : optionalQuestionAzure ? "Allow Azure text reading for this session (optional)."
     : azure ? `I agree to sending this one face-covered image to Microsoft Azure for ${azureRead ? "reading" : "scene description"}.` : "They also agree to sending selected covered images to the configured cloud AI provider.";
-  $("permission-copy").textContent = signCamera ? "The camera preview stays on this device. Each time you select " + readLabel + ", WorldLens covers detected faces and sends one photo to Microsoft Azure. Face detection can miss people. Azure may keep the image and result for up to 24 hours." + (mobile ? " Recognized text stays in temporary Memory in this tab." : "")
-    : image ? "Analyze a saved image without using your camera. Only use an image you have permission to upload, and confirm anyone pictured agrees. Detected faces are covered before AI, sharing and temporary storage; detection can miss people. Images and answers expire with session memory. Stop & delete session removes them." + (azureRead ? " WorldLens sends one protected image to Microsoft Azure, which may retain the image and result for up to 24 hours."
+  const azureRetention = " Azure may keep the image and result for up to 24 hours.";
+  let description;
+  if (signCamera) {
+    description = `The camera preview stays on this device. Each time you select ${readLabel}, WorldLens covers detected faces and reads one photo. Face detection can miss people.`;
+    if (state.caps.azure_sign_consent_version) {
+      description += (signLocal ? " If you allow Azure text reading, WorldLens" : " WorldLens") + " sends that protected photo to Microsoft Azure." + azureRetention;
+    }
+    if (mobile) description += " Recognized text stays in temporary Memory in this tab.";
+  } else if (image) {
+    description = "Analyze a saved image without using your camera. Only use an image you have permission to upload, and confirm anyone pictured agrees. Detected faces are covered before AI, sharing and temporary storage; detection can miss people. Images and answers expire with session memory. Stop & delete session removes them." + (azureRead ? " WorldLens sends one protected image to Microsoft Azure, which may retain the image and result for up to 24 hours."
     : azureDescribe ? " WorldLens sends one protected image to Azure Vision for a caption and object detection. Local deletion cannot guarantee deletion by the cloud provider."
-    : state.caps.cloud_processing ? " This server uses cloud AI: selected covered images will be sent to the configured cloud provider. Local deletion cannot guarantee deletion by that provider." : " Processing runs on your laptop.") : state.caps.consent_text;
+    : state.caps.cloud_processing ? " This server uses cloud AI: selected covered images will be sent to the configured cloud provider. Local deletion cannot guarantee deletion by that provider." : " Processing runs on the WorldLens server.");
+  } else {
+    description = state.caps.consent_text;
+  }
+  if (optionalQuestionAzure) description += " If you allow Azure text reading, WorldLens sends one protected photo to Microsoft Azure each time you ask it to read text." + azureRetention;
+  $("permission-copy").textContent = description;
   $("everyone-copy").textContent = image ? "I have permission to use this image, and anyone pictured has agreed." : "Everyone present has explicitly agreed to this session.";
   $("allow").textContent = signCamera ? "Agree — open sign camera" : azureRead ? "Agree — read with Azure" : azureDescribe ? "Agree — describe with Azure" : image ? "Agree — analyze image" : "They agree — start";
   const dialog = $("permission-dialog"); dialog.showModal();
@@ -649,8 +674,6 @@ function captureOptions() {
 }
 async function uploadImage(azureMode = null) {
   const button = $(azureMode === "describe" ? "azure-describe-image" : azureMode === "read" ? "azure-image" : "analyse-image");
-  const consentVersion = azureMode === "describe" ? state.caps?.azure_vision_consent_version
-    : azureMode === "read" ? state.caps?.azure_read_consent_version : state.caps?.consent_version;
   if (button.disabled) return;
   const file = $("image-file").files?.[0];
   if (!file) return;
@@ -668,19 +691,22 @@ async function uploadImage(azureMode = null) {
       return;
     }
     const adminShare = !!state.account && $("admin-share").checked;
+    const questionConsent = !azureMode && $("cloud").checked && state.caps.azure_question_consent_version;
+    const consentVersion = azureMode === "describe" ? state.caps.azure_vision_consent_version
+      : azureMode === "read" ? state.caps.azure_read_consent_version : questionConsent || state.caps.consent_version;
     if (!state.imageSession || !state.session || !state.allowed ||
-        state.imageAzure !== azureMode || state.imageAdminShare !== adminShare) {
+        state.imageConsentVersion !== consentVersion || state.imageAdminShare !== adminShare) {
       pendingSession = (await api("/sessions", {method: "POST"})).id;
       if (generation !== state.generation || document.hidden) return;
       await api(`/sessions/${pendingSession}/consent`, {method: "POST", body: {
-        decision: "allow", cloud_allowed: !!azureMode || state.caps.cloud_processing,
+        decision: "allow", cloud_allowed: Boolean(azureMode || questionConsent || state.caps.cloud_processing),
         version: consentVersion,
         ...(state.account ? {admin_view_allowed: adminShare} : {})
       }});
       if (generation !== state.generation || document.hidden) return;
       clearMemory(); state.session = pendingSession; pendingSession = null;
       state.allowed = true; state.imageSession = true;
-      state.imageAzure = azureMode; state.imageAdminShare = adminShare; generation = ++state.generation;
+      state.imageConsentVersion = consentVersion; state.imageAdminShare = adminShare; generation = ++state.generation;
     }
     const body = new FormData();
     body.append("session_id", state.session); body.append("request_id", crypto.randomUUID());
@@ -803,10 +829,11 @@ async function start(signCamera = false, options = captureOptions()) {
         if (generation !== state.generation) return;
         if (!agreed || document.hidden) { await revoke(); return; }
       }
+      const questionConsent = !signCamera && $("cloud").checked && state.caps.azure_question_consent_version;
       await api(`/sessions/${state.session}/consent`, {method: "POST", body: {
         decision: "allow",
-        cloud_allowed: signCamera || state.caps.cloud_processing,
-        version: signCamera ? state.caps.azure_sign_consent_version : state.caps.consent_version,
+        cloud_allowed: signCamera ? $("cloud").checked : Boolean(questionConsent || state.caps.cloud_processing),
+        version: signCamera ? signConsentVersion() : questionConsent || state.caps.consent_version,
         ...(state.account && !signCamera ? {admin_view_allowed: $("admin-share").checked} : {})
       }});
       if (generation !== state.generation || document.hidden) return;
@@ -824,7 +851,7 @@ async function start(signCamera = false, options = captureOptions()) {
       }, {once: true}));
       if (signCamera) {
         $("live-status").textContent = "Sign camera on";
-        $("preview-label").textContent = "This preview stays on this device. Select Read sign to send one protected photo to Azure.";
+        $("preview-label").textContent = "This preview stays on this device. Select Read sign to read one protected photo.";
         $("stream-detail").textContent = "";
         signStatus(mobile ? "Camera ready. Point at the sign." : "Sign camera open. Aim at the sign and select Read sign.", "live");
         if (!mobile && state.view === "live") $("read-sign").focus({preventScroll: true});
@@ -930,7 +957,9 @@ async function ask(origin = $("ask")) {
   try {
     clearAnswer("Looking at the evidence…");
     if (!question) throw new Error("Enter or record a question first.");
-    const answer = await api("/questions", {method: "POST", body: {question, language: $("language").value, ...(state.selected ? {analysis_id: state.selected} : {session_id: state.session, recent_seconds: 300})}});
+    const source = state.selected ? {analysis_id: state.selected} : {session_id: state.session, recent_seconds: 300};
+    if (!state.selected && state.caps?.sign_consent_version && state.pc) source.live_camera = true;
+    const answer = await api("/questions", {method: "POST", body: {question, language: $("language").value, ...source}});
     if (generation !== state.generation) return;
     if (expired(answer.expires_at)) {
       const message = mobile ? "That photo expired. Try again for a newer photo." : "This answer expired before it arrived. Ask about a newer frame.";
@@ -947,8 +976,12 @@ async function ask(origin = $("ask")) {
     state.answerLanguage = answer.language; state.answerExpires = answer.expires_at;
     $("answer").textContent = answer.answer; $("answer").lang = answer.language;
     renderCandidates(answer.candidates || []);
-    $("evidence").textContent = answer.outcome === "needs_selection" ? "Choose a recorded frame before asking again." : answer.sources?.length ? "Evidence: " + answer.sources.map(s => new Date(s.captured_at).toLocaleTimeString()).join(", ") : "No relevant stored image found.";
-    mobile?.showAnswer(question, restoreFocus ? origin : null);
+    const photoTimes = answer.sources?.map(source => new Date(source.captured_at).toLocaleTimeString()).join(", ");
+    const evidenceLabel = mobile ? "Photo used · " : "Evidence: ";
+    $("evidence").textContent = answer.outcome === "needs_selection" ? "Choose a recorded frame before asking again."
+      : photoTimes ? [evidenceLabel + photoTimes, readingProviderLabel(answer.read_provider)].filter(Boolean).join(" · ")
+        : "No relevant stored image found.";
+    mobile?.showAnswer(question, answer, restoreFocus ? origin : null);
     if ($("auto-speak").checked) void speakAnswer(answer);
   } catch (e) {
     if (generation === state.generation) {

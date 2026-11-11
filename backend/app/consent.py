@@ -5,7 +5,7 @@ import threading
 from fastapi import HTTPException
 from sqlalchemy import delete, select
 
-from .azure_read import AZURE_READ_CONSENT_VERSION, AZURE_SIGN_CONSENT_VERSION
+from .azure_read import AZURE_QUESTION_CONSENT_VERSION, AZURE_READ_CONSENT_VERSION, AZURE_SIGN_CONSENT_VERSION
 from .azure_vision import AZURE_VISION_CONSENT_VERSION
 from .deletion import queue_deletion, retry_deletions
 from .models import Analysis, CaptureSession, Question, utcnow
@@ -33,7 +33,8 @@ def require_allowed(db, identifier, *, capture=False, cloud=False, azure_version
         raise HTTPException(409, "Session stopped. Start a new consented session.")
     if cloud:
         azure_scope = session.consent_version in (
-            AZURE_READ_CONSENT_VERSION, AZURE_SIGN_CONSENT_VERSION, AZURE_VISION_CONSENT_VERSION,
+            AZURE_READ_CONSENT_VERSION, AZURE_SIGN_CONSENT_VERSION, AZURE_QUESTION_CONSENT_VERSION,
+            AZURE_VISION_CONSENT_VERSION,
         )
         if azure_scope or not session.cloud_allowed:
             raise HTTPException(403, "This session has no permission for cloud processing.")
