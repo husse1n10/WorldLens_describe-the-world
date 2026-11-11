@@ -20,6 +20,7 @@ from app.azure_read import (
     read_frame,
 )
 from app.azure_vision import AZURE_VISION_CONSENT_VERSION, describe_frame
+from app.chirp_voice import ChirpVoice
 from app.config import Settings
 from app.consent import revoke
 from app.main import create_app
@@ -213,6 +214,32 @@ def test_live_read_uses_optional_sign_voice(azure_app, image_bytes, monkeypatch,
         assert response.status_code == 200, response.text
         assert response.json()["text"] == "Entrée"
         assert response.json().get("audio_wav") == ("UklGRg==" if outcome == "audio" else None)
+
+
+def test_sign_cloud_voice_requires_explicit_opt_in(request, image_bytes, monkeypatch):
+    monkeypatch.setenv("CHIRP_PROJECT_ID", "worldlens-test")
+    _, client = request.getfixturevalue("azure_app")
+    identifier = session(client, version=AZURE_SIGN_CONSENT_VERSION)
+    spoken = []
+
+    async def read(*_):
+        return ["Entrée principale"]
+
+    async def voice(self, language, text):
+        spoken.append((language, text))
+        return "cloud-audio"
+
+    monkeypatch.setattr("app.main.read_frame", read)
+    monkeypatch.setattr(ChirpVoice, "audio", voice)
+    url = f"/sessions/{identifier}/read-sign"
+    photo = {"image": ("sign.jpg", image_bytes, "image/jpeg")}
+    reply = client.post(url, data={"voice_language": "fr"}, files=photo)
+    assert reply.status_code == 200, reply.text
+    assert "audio_wav" not in reply.json() and spoken == []
+    reply = client.post(url, data={"voice_language": "fr", "chirp": "true"}, files=photo)
+    assert reply.status_code == 200, reply.text
+    assert reply.json()["audio_wav"] == "cloud-audio"
+    assert spoken == [("fr", "Entrée principale")]
 
 
 @pytest.mark.parametrize("outcome", ["empty", "unavailable", "revoked"])

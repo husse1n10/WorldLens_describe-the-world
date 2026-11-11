@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import SecretStr, model_validator
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .azure_read import ENDPOINT
@@ -32,6 +32,10 @@ class Settings(BaseSettings):
     azure_read_endpoint: str = ""
     azure_read_key: SecretStr = SecretStr("")
     piper_sign_dir: Path | None = None
+    chirp_project_id: str = ""
+    chirp_credentials_file: Path | None = None
+    chirp_speaker: Literal["Aoede", "Charon"] = "Aoede"
+    chirp_monthly_limit: int = Field(default=900_000, ge=0, le=1_000_000)
     webrtc_turn_host: str = ""
     webrtc_turn_secret: SecretStr = SecretStr("")
     azure_vision_endpoint: str = ""

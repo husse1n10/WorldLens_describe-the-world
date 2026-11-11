@@ -35,6 +35,7 @@ from .azure_read import (
 )
 from .azure_read import MAX_IMAGE_BYTES as AZURE_MAX_BYTES
 from .azure_vision import AZURE_VISION_CONSENT_VERSION, AzureVisionError, describe_frame
+from .chirp_voice import ChirpVoice
 from .config import Settings
 from .consent import (
     CONSENT_TEXT,
@@ -105,6 +106,10 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
     hub = StreamHub(factory, cfg, protector, accounts=accounts)
 
     audit = AuditLog(cfg.audit_dir)
+    chirp_voice = ChirpVoice(
+        cfg.chirp_project_id, cfg.chirp_credentials_file, cfg.chirp_speaker,
+        cfg.audit_dir / "chirp-usage.sqlite3", cfg.chirp_monthly_limit,
+    ) if cfg.chirp_project_id and cfg.chirp_monthly_limit else None
     local_models = getattr(inference, "local", None)
     local_read_enabled = cfg.ai_mode == "local" and local_models is not None
     azure_enabled = local_read_enabled and bool(cfg.azure_read_endpoint)
@@ -151,6 +156,9 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
             await inference.close()
+            if chirp_voice:
+                with contextlib.suppress(Exception):
+                    await chirp_voice.close()
             await asyncio.to_thread(engine.dispose)
             audit.close()
 
@@ -282,6 +290,7 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             "voice_output": True,
             "speech_output": "device",
             "piper_answers": bool(cfg.piper_sign_dir),
+            "chirp_voice": chirp_voice is not None,
             "temporary_retention_hours": cfg.temp_retention_hours,
             "semantic_search": cfg.ai_mode in ("local", "hf_space"),
             "schema_version": 5,
@@ -595,10 +604,20 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
     async def render_photo_reading(lines, language):
         return await local_models.render_reading(lines, language) if lines else MESSAGES[language]["no_text"]
 
+    async def voice_audio(language, text_value, chirp):
+        if chirp and chirp_voice:
+            audio = await chirp_voice.audio(language, text_value)
+            if audio:
+                return audio
+        if cfg.piper_sign_dir:
+            return await piper_audio(cfg.piper_sign_dir, language, text_value)
+        return None
+
     @app.post("/sessions/{identifier}/read-sign", dependencies=auth)
     async def read_sign(
         identifier: UUID, image: UploadFile = File(),
-        voice_language: Literal["en", "fr"] | None = Form(None), actor=Depends(authorize),
+        voice_language: Literal["en", "fr"] | None = Form(None), chirp: bool = Form(False),
+        actor=Depends(authorize),
     ):
         if not local_read_enabled:
             raise HTTPException(503, "Sign reading is unavailable.")
@@ -628,15 +647,15 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             expires_at = utcnow() + timedelta(minutes=cfg.capture_retention_minutes)
             text_value = "\n".join(lines)
             result = {"text": text_value, "expires_at": iso(expires_at), "read_provider": read_provider}
-            if voice_language and (cfg.piper_sign_dir or not text_value):
+            if voice_language and (cfg.piper_sign_dir or (chirp and chirp_voice) or not text_value):
                 speech = text_value
                 if not speech:
                     speech = await asyncio.to_thread(sign_retry_hint, protected.jpeg, voice_language)
                     result["retry_hint"] = speech
-                if cfg.piper_sign_dir:
-                    audio = await piper_audio(cfg.piper_sign_dir, voice_language, speech)
-                    if audio:
-                        result["audio_wav"] = audio
+                await asyncio.to_thread(check_read_permission)
+                audio = await voice_audio(voice_language, speech, chirp)
+                if audio:
+                    result["audio_wav"] = audio
                 await asyncio.to_thread(check_read_permission)
             return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
@@ -811,13 +830,14 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             return {"items": [serialize_question(question, source) for question, source in rows]}
 
     @app.post("/speech-text", dependencies=auth)
-    async def spoken_text(body: SpeechRequest, piper: bool = False, actor=Depends(authorize)):
+    async def spoken_text(body: SpeechRequest, piper: bool = False, chirp: bool = False, actor=Depends(authorize)):
         if bool(body.analysis_id) == bool(body.question_id):
             raise HTTPException(422, "Supply one analysis_id or question_id.")
         result = await asyncio.to_thread(speech_payload, factory, body, actor)
-        if piper and cfg.piper_sign_dir and not interactive_lock.locked():
+        wants_audio = (chirp and chirp_voice) or ((piper or chirp) and cfg.piper_sign_dir)
+        if wants_audio and not interactive_lock.locked():
             async with interactive_lock:
-                audio = await piper_audio(cfg.piper_sign_dir, result["language"], result["text"])
+                audio = await voice_audio(result["language"], result["text"], chirp)
                 refreshed = await asyncio.to_thread(speech_payload, factory, body, actor)
                 if audio and refreshed["text"] == result["text"] and refreshed["language"] == result["language"]:
                     refreshed["audio_wav"] = audio

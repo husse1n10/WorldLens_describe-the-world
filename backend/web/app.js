@@ -7,7 +7,7 @@ const state = {token: "", authMode: "legacy", signupEnabled: false, registering:
   polling: false, frames: new Map(), questions: new Map(), signature: "", questionSignature: "", answer: "",
   view: "live", deleting: false, deletePending: false, recordRequest: false, recordJob: null, voiceFeedback: "",
   answerId: null, answerLanguage: "en", answerExpires: null, playback: 0, timer: null,
-  clock: null, speechExpires: null, speechAudio: null, candidates: [], selectedFrame: null, statusPolling: false,
+  clock: null, speechExpires: null, speechAudio: null, speechReplay: null, candidates: [], selectedFrame: null, statusPolling: false,
   signCamera: false, signRead: null, signResult: null,
   imageSession: false, imageConsentVersion: null, imageAdminShare: false, imageSequence: 0, imageJob: null, imageResult: null};
 let requests = new AbortController();
@@ -29,6 +29,15 @@ function signConsentVersion() {
 }
 function readingProviderLabel(provider) {
   return {azure: "Read with Azure", local: "Read locally", local_fallback: "Read locally · Azure unavailable"}[provider] || "";
+}
+function cloudVoiceEnabled() {
+  return Boolean(mobile && state.caps?.chirp_voice && $("cloud-speech").checked);
+}
+function updateSpeechOutput() {
+  $("speech-output").textContent = cloudVoiceEnabled()
+    ? "Uses Google HD voice when available."
+    : state.caps?.piper_answers ? "Uses Piper for English and French, with your device voice as a fallback."
+      : "Uses your device’s available voice.";
 }
 function expireMemory() {
   if (state.account && expired(state.account.expires_at)) {
@@ -54,6 +63,7 @@ function expireMemory() {
   if (state.speechExpires && expired(state.speechExpires)) {
     stopPlayback();
   }
+  if (state.speechReplay && expired(state.speechReplay.expires_at)) state.speechReplay = null;
   if (state.answerId && expired(state.answerExpires)) clearAnswer("This answer has expired.");
   if (state.selectedFrame && expired(state.selectedFrame.expires_at)) {
     selectFrame(null); $("question-source").textContent = mobile
@@ -92,6 +102,7 @@ function controls() {
   if (mobile) {
     $("photo-mode").disabled = $("image-file").disabled;
     $("photo-azure-tools").hidden = $("azure-image").hidden && $("azure-describe-image").hidden;
+    $("cloud-speech-option").hidden = !state.caps?.chirp_voice;
   }
   $("ask-image").disabled = !state.allowed || !state.imageResult || locked;
   $("image-test").hidden = viewer;
@@ -245,6 +256,7 @@ function say(text, language = $("language").value, expiresAt = null) {
 }
 function clearMemory() {
   stopPlayback();
+  state.speechReplay = null;
   for (const record of state.frames.values()) if (record.url) URL.revokeObjectURL(record.url);
   state.frames.clear(); state.questions.clear(); state.signature = ""; state.questionSignature = "";
   state.selected = null; state.selectedFrame = null; state.canManage = true; clearAnswer();
@@ -338,6 +350,7 @@ async function readSign() {
     const body = new FormData();
     body.append("image", image, image.type === "image/png" ? "sign.png" : "sign.jpg");
     if (language === "en" || language === "fr") body.append("voice_language", language);
+    if (cloudVoiceEnabled()) body.append("chirp", "true");
     signStatus("Reading the photo…", "reading");
     const result = await api(`/sessions/${session}/read-sign`, {method: "POST", body, signal: request.signal});
     if (state.signRead !== request || document.hidden) return;
@@ -445,18 +458,26 @@ async function readStoredSpeech(source, language) {
   if (!state.allowed || document.hidden) return;
   stopPlayback();
   const generation = state.generation, session = state.session, playback = state.playback;
-  const path = state.caps?.piper_answers ? "/speech-text?piper=true" : "/speech-text";
+  const chirp = cloudVoiceEnabled();
+  const key = JSON.stringify({...source, language});
+  const replay = chirp && state.speechReplay?.key === key ? state.speechReplay : null;
+  const path = replay ? "/speech-text" : chirp ? "/speech-text?chirp=true"
+    : state.caps?.piper_answers ? "/speech-text?piper=true" : "/speech-text";
   try {
     // Validate retention and consent at playback time, including after refresh.
     const result = await api(path, {method: "POST", body: {...source, language}});
     if (generation === state.generation && session === state.session && state.allowed && playback === state.playback && !document.hidden) {
       if (expired(result.expires_at)) { expireMemory(); return; }
-      await playSpeech({...result, language: result.language || language});
+      const resolvedLanguage = result.language || language;
+      if (replay && replay.text === result.text && replay.language === resolvedLanguage) result.audio_wav = replay.audio_wav;
+      if (chirp && result.audio_wav) state.speechReplay = {...result, key, language: resolvedLanguage};
+      await playSpeech({...result, language: resolvedLanguage});
     }
   } catch (e) {
     if (generation !== state.generation) return;
     if (e.status === 403) { state.generation++; state.allowed = false; stopMedia(); clearMemory(); }
     if (e.status === 404) {
+      if (state.speechReplay?.key === key) state.speechReplay = null;
       if (source.question_id && state.answerId === source.question_id) clearAnswer("This answer has expired or was deleted.");
       state.questionSignature = ""; void poll();
     }
@@ -464,7 +485,7 @@ async function readStoredSpeech(source, language) {
   }
 }
 function speakAnswer(answer) {
-  if (state.caps?.piper_answers && answer.id) return readQuestion(answer.id, answer.language);
+  if ((state.caps?.piper_answers || cloudVoiceEnabled()) && answer.id) return readQuestion(answer.id, answer.language);
   say(answer.answer, answer.language, answer.expires_at);
 }
 function renderQuestions(items) {
@@ -1083,6 +1104,7 @@ async function record() {
 function clearAccount(message) {
   state.generation++; state.token = ""; state.account = null; state.caps = null;
   state.session = null; state.allowed = false;
+  if (mobile) $("cloud-speech").checked = false;
   requests.abort(); requests = new AbortController();
   stopMedia(); clearMemory();
   $("account-list").replaceChildren();
@@ -1164,9 +1186,7 @@ $("connect-form").onsubmit = async event => {
     $("memory-policy").textContent = `Frames expire after ${caps.retention_minutes} minutes, including saved frames.`;
     $("privacy-status").textContent = caps.privacy_ready ? "Model available" : "Model missing";
     $("voice-status").textContent = caps.voice_input ? "Available" : "Unavailable in this mode";
-    $("speech-output").textContent = caps.piper_answers
-      ? "Uses Piper for English and French, with your device voice as a fallback."
-      : "Uses your device’s available voice.";
+    updateSpeechOutput();
     $("arabic-status").textContent = caps.arabic_text_enabled ? "Enabled · models load when needed" : "Off in server settings";
     $("objects-status").textContent = !caps.object_detection_enabled ? "Off in this mode" : caps.object_model_available ? "Available · common objects" : "Model missing · reading remains available";
     $("enhancement-status").textContent = caps.image_enhancement_enabled ? "On for visual analysis" : "Off in this mode";
@@ -1256,6 +1276,14 @@ $("show-questions").onclick = () => showMemory("questions");
 if (!mobile) $("open-questions").onclick = () => { showMemory("questions"); showView("memory"); };
 $("large-text").onchange = () => document.documentElement.classList.toggle("large-text", $("large-text").checked);
 $("auto-speak").onchange = () => { if (!$("auto-speak").checked) stopPlayback(); };
+if (mobile) {
+  $("cloud-speech").checked = false;
+  $("cloud-speech").onchange = () => {
+    state.speechReplay = null;
+    stopPlayback();
+    updateSpeechOutput();
+  };
+}
 window.addEventListener("hashchange", () => { const view = location.hash.slice(1); if (mobile || ["live", "memory", "settings"].includes(view)) showView(view); });
 mobile?.init();
 showView(location.hash.slice(1), false); controls();
