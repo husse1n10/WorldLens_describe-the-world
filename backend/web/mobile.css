@@ -367,11 +367,68 @@ dialog > * + * { margin-block-start: .75rem; }
 dialog h2 { font-size: 1.55rem; }
 dialog p { color: var(--muted); overflow-wrap: anywhere; }
 
-.tutorial-dialog { inline-size: min(26rem, calc(100% - 1.5rem)); }
-.tutorial-list { display: grid; gap: .5rem; margin: 0; padding-inline-start: 1.5rem; }
-.tutorial-list li { padding-inline-start: .15rem; }
-.tutorial-secondary { display: flex; flex-wrap: wrap; gap: .35rem; }
-.tutorial-secondary button { flex: 1 1 7rem; }
+html:has(.tutorial-dialog[open]) { overflow: hidden; }
+.tutorial-dialog {
+  position: fixed;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  max-inline-size: none;
+  max-block-size: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: #0b1626b3;
+  overflow: hidden;
+}
+.tutorial-dialog::backdrop { background: transparent; }
+.tutorial-dialog:is([data-side="above"], [data-side="below"]) { background: transparent; }
+.tutorial-dialog > * + * { margin: 0; }
+.tutorial-spotlight, .tutorial-arrow { position: absolute; pointer-events: none; }
+.tutorial-dialog:not(:is([data-side="above"], [data-side="below"])) :is(.tutorial-spotlight, .tutorial-arrow) { display: none; }
+.tutorial-spotlight {
+  left: var(--guide-target-left);
+  top: var(--guide-target-top);
+  inline-size: var(--guide-target-width);
+  block-size: var(--guide-target-height);
+  border-radius: .85rem;
+  box-shadow: 0 0 0 2px var(--ink), 0 0 0 5px var(--yellow), 0 0 0 150vmax #0b1626b3;
+}
+.tutorial-arrow {
+  left: var(--guide-arrow-left);
+  top: var(--guide-arrow-top);
+  inline-size: 1.5rem;
+  block-size: var(--guide-arrow-height);
+  background: var(--yellow);
+  clip-path: polygon(50% 0, 100% 52%, 66% 52%, 66% 100%, 34% 100%, 34% 52%, 0 52%);
+  transform: translateX(-50%);
+}
+.tutorial-dialog[data-side="above"] .tutorial-arrow { transform: translateX(-50%) rotate(180deg); }
+.tutorial-panel {
+  position: absolute;
+  left: var(--guide-panel-left, 50%);
+  top: var(--guide-panel-top, 50%);
+  bottom: var(--guide-panel-bottom, auto);
+  transform: translate(-50%, -50%);
+  inline-size: min(26rem, var(--guide-panel-width, calc(100% - 1.5rem)));
+  max-block-size: var(--guide-panel-height, calc(100% - 1.5rem));
+  gap: .6rem;
+  padding: .85rem;
+  border: 2px solid var(--navy);
+  border-radius: 1rem;
+  background: white;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.tutorial-dialog:is([data-side="above"], [data-side="below"]) .tutorial-panel { transform: none; }
+.tutorial-controls { display: flex; flex-wrap: wrap; gap: .45rem; }
+.tutorial-controls button { flex: 1 1 6rem; }
+
+@media (forced-colors: active) {
+  .tutorial-spotlight { outline: 3px solid Highlight; outline-offset: 3px; }
+  .tutorial-arrow { forced-color-adjust: none; background: Highlight; }
+}
 
 @media (max-width: 23rem) {
   .task-card { gap: .55rem; padding-inline: .7rem; }

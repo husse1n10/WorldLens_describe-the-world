@@ -22,7 +22,18 @@ window.worldLensMobile = (() => {
     "empty-question": ["Enter a question", "problem"],
   };
   const memoryFilters = {all: "all", frames: "frames", signs: "signs", questions: "questions"};
-  const tutorialSteps = ["read", "ask", "photos"];
+  const tutorialSteps = [
+    {button: "home-sign", title: "Read a sign",
+      copy: "Open the camera and aim at a sign. Tap Take photo, then Read aloud to hear the words. Tap Stop camera when you’re done."},
+    {button: "home-question", title: "Ask a question",
+      copy: "Tap Start recording, speak, then tap Stop recording. You can choose Type instead. Tap Send question, then Play answer."},
+    {button: "nav-memory", title: "Memory",
+      copy: "Find recent photos, signs and answers. If WorldLens asks which photo, choose the one you meant."},
+    {button: "nav-settings", title: "Settings",
+      copy: "Choose English or French, make text larger, or open Quick tutorial to see this guide again."},
+    {button: "nav-home", title: "Home",
+      copy: "Return to the main buttons whenever you want to read a sign or ask a question."},
+  ];
   const tutorialKey = "worldlens.mobile.tutorial.v1";
   const signs = [];
   const photoChoices = new Map();
@@ -44,6 +55,7 @@ window.worldLensMobile = (() => {
   let emptySigns;
   let tutorialStep = 0;
   let tutorialSeen = false;
+  let tutorialOrigin = null;
 
   function write(id, value) {
     if ($(id).textContent !== value) $(id).textContent = value;
@@ -55,26 +67,100 @@ window.worldLensMobile = (() => {
     catch { return false; }
   }
 
+  function positionTutorial() {
+    const dialog = $("tutorial-dialog");
+    if (!dialog.open) return;
+    const frame = dialog.getBoundingClientRect();
+    const viewport = window.visualViewport;
+    const viewportLeft = viewport?.offsetLeft ?? 0;
+    const viewportTop = viewport?.offsetTop ?? 0;
+    const margin = 12, gap = 34;
+    const left = Math.max(0, viewportLeft - frame.left) + margin;
+    const top = Math.max(0, viewportTop - frame.top) + margin;
+    const right = Math.min(frame.width, viewportLeft + (viewport?.width ?? frame.width) - frame.left) - margin;
+    const bottom = Math.min(frame.height, viewportTop + (viewport?.height ?? frame.height) - frame.top) - margin;
+    const button = $(tutorialSteps[tutorialStep].button).getBoundingClientRect();
+    const x = button.left - frame.left;
+    const y = button.top - frame.top;
+    const center = x + button.width / 2;
+    const above = y - top - gap;
+    const below = bottom - y - button.height - gap;
+    const room = Math.max(above, below);
+    const visible = button.width > 0 && button.height > 0 && center >= left && center <= right
+      && y >= top - margin && y + button.height <= bottom + margin;
+    // Keep the tip usable if zoom or the keyboard leaves no room beside the button.
+    const side = !visible || room < 140 ? "center" : above >= below ? "above" : "below";
+    dialog.dataset.side = side;
+    const size = (key, value) => dialog.style.setProperty(`--guide-${key}`, `${value}px`);
+    size("panel-width", Math.max(1, right - left));
+    size("panel-height", Math.max(1, side === "center" ? bottom - top : room));
+    if (side === "center") {
+      size("panel-left", (left + right) / 2);
+      size("panel-top", (top + bottom) / 2);
+      dialog.style.setProperty("--guide-panel-bottom", "auto");
+      return;
+    }
+
+    const width = $("tutorial-panel").offsetWidth;
+    size("panel-left", Math.max(left, Math.min(center - width / 2, right - width)));
+    if (side === "above") {
+      dialog.style.setProperty("--guide-panel-top", "auto");
+      size("panel-bottom", frame.height - y + gap);
+    } else {
+      size("panel-top", y + button.height + gap);
+      dialog.style.setProperty("--guide-panel-bottom", "auto");
+    }
+    size("target-left", x);
+    size("target-top", y);
+    size("target-width", button.width);
+    size("target-height", button.height);
+    size("arrow-left", center);
+    size("arrow-top", side === "above" ? y - gap : y + button.height + 7);
+    size("arrow-height", gap - 7);
+  }
+
   function showTutorialStep(index) {
     tutorialStep = index;
-    const current = tutorialSteps[index];
-    for (const step of tutorialSteps) $("tutorial-" + step).hidden = step !== current;
-    write("tutorial-progress", `Quick tutorial · Step ${index + 1} of ${tutorialSteps.length}`);
+    const step = tutorialSteps[index];
+    write("tutorial-title", step.title);
+    write("tutorial-copy", step.copy);
+    write("tutorial-progress", `Quick tutorial · ${index + 1} of ${tutorialSteps.length}`);
     $("tutorial-back").hidden = index === 0;
     write("tutorial-next", index === tutorialSteps.length - 1 ? "Done" : "Next");
     const dialog = $("tutorial-dialog");
-    const title = $("tutorial-" + current + "-title");
-    dialog.setAttribute("aria-labelledby", title.id);
     if (!dialog.open) dialog.showModal();
-    title.focus({preventScroll: true});
-    dialog.scrollTop = 0;
+    $(step.button).scrollIntoView({block: "nearest", inline: "nearest"});
+    positionTutorial();
+    $("tutorial-panel").scrollTop = 0;
+    $("tutorial-title").focus({preventScroll: true});
+  }
+
+  function openTutorial(origin) {
+    if ($("tutorial-dialog").open) return;
+    tutorialOrigin = {view: state.view, origin, scroll: window.scrollY};
+    if (state.view !== "home") showView("home", false);
+    window.scrollTo({top: 0});
+    showTutorialStep(0);
+  }
+
+  function closeTutorial() {
+    const dialog = $("tutorial-dialog");
+    if (dialog.open) dialog.close();
+    tutorialOrigin = null;
   }
 
   function dismissTutorial() {
+    const previous = tutorialOrigin;
     tutorialSeen = true;
     try { window.localStorage.setItem(tutorialKey, "1"); }
     catch { /* Keep the preference for this tab when storage is unavailable. */ }
-    $("tutorial-dialog").close();
+    closeTutorial();
+    if (previous && state.caps) {
+      showView(previous.view, false);
+      window.scrollTo({top: previous.scroll ?? 0});
+      const focus = previous.origin.getClientRects().length ? previous.origin : $(previous.view + "-heading");
+      focus.focus({preventScroll: true});
+    }
   }
 
   function showView(view, focus) {
@@ -590,6 +676,7 @@ window.worldLensMobile = (() => {
     if (stopAudio.parentElement !== parent) parent.insertBefore(stopAudio, canPlaceNear ? playButton.nextSibling : parent.firstChild);
     const resume = $("resume-audio");
     if (resume.parentElement !== parent) parent.insertBefore(resume, stopAudio);
+    positionTutorial();
   }
 
   function init() {
@@ -597,7 +684,7 @@ window.worldLensMobile = (() => {
     for (const button of document.querySelectorAll("[data-view]")) button.onclick = () => showView(button.dataset.view, true);
     for (const name of ["home", "memory", "settings"]) $("nav-" + name).onclick = () => showView(name, true);
     for (const kind of ["all", "signs"]) $("show-" + kind).onclick = () => showMemory(kind);
-    $("tutorial-open").onclick = () => showTutorialStep(0);
+    $("tutorial-open").onclick = () => openTutorial($("tutorial-open"));
     $("tutorial-back").onclick = () => { if (tutorialStep > 0) showTutorialStep(tutorialStep - 1); };
     $("tutorial-next").onclick = () => {
       if (tutorialStep === tutorialSteps.length - 1) dismissTutorial();
@@ -605,6 +692,10 @@ window.worldLensMobile = (() => {
     };
     $("tutorial-skip").onclick = dismissTutorial;
     $("tutorial-dialog").addEventListener("cancel", event => { event.preventDefault(); dismissTutorial(); });
+    window.addEventListener("resize", positionTutorial);
+    window.addEventListener("scroll", positionTutorial, {passive: true});
+    window.visualViewport?.addEventListener("resize", positionTutorial);
+    window.visualViewport?.addEventListener("scroll", positionTutorial);
     $("home-sign").onclick = () => { showView("sign", true); void openCamera("sign"); };
     $("home-question").onclick = () => {
       showView("question", true);
@@ -713,11 +804,11 @@ window.worldLensMobile = (() => {
     },
     connected() {
       showView(location.hash.slice(1), true);
-      if (!hasSeenTutorial()) showTutorialStep(0);
+      if (!hasSeenTutorial()) openTutorial($(state.view + "-heading"));
     },
     signedOut() {
       micExplained = false;
-      if ($("tutorial-dialog").open) $("tutorial-dialog").close();
+      closeTutorial();
       showView("home", true);
       history.replaceState(null, "", location.pathname);
     },
