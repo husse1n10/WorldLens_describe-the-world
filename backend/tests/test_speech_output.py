@@ -93,7 +93,7 @@ def test_chirp_requires_opt_in_and_uses_piper_after_monthly_cap(request, monkeyp
     assert response.json()["audio_wav"] == base64.b64encode(wav).decode()
     assert calls == [{
         "input": {"text": expected["text"]},
-        "voice": {"language_code": locale, "name": f"{locale}-Chirp3-HD-Aoede"},
+        "voice": {"language_code": locale, "name": f"{locale}-Chirp3-HD-Achernar"},
         "audio_config": {"audio_encoding": "LINEAR16"},
     }]
     assert client.post("/speech-text?chirp=true", json=body).json()["audio_wav"] == "local-audio"

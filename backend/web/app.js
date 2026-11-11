@@ -674,6 +674,7 @@ function permission(kind = "camera") {
     description = state.caps.consent_text;
   }
   if (optionalQuestionAzure) description += " If you allow Azure text reading, WorldLens sends one protected photo to Microsoft Azure each time you ask it to read text." + azureRetention;
+  if (cloudVoiceEnabled()) description += " Google HD voice receives the text WorldLens turns into audio. You can turn it off in Settings.";
   $("permission-copy").textContent = description;
   $("everyone-copy").textContent = image ? "I have permission to use this image, and anyone pictured has agreed." : "Everyone present has explicitly agreed to this session.";
   $("allow").textContent = signCamera ? "Agree — open sign camera" : azureRead ? "Agree — read with Azure" : azureDescribe ? "Agree — describe with Azure" : image ? "Agree — analyze image" : "They agree — start";
@@ -1175,6 +1176,7 @@ $("connect-form").onsubmit = async event => {
       state.token = $("token").value.trim();
     }
     const caps = await api("/status"); state.caps = caps;
+    if (mobile) $("cloud-speech").checked = Boolean(caps.chirp_voice);
     if (account) state.account = {username: account.username, role: account.role, expires_at: account.expires_at};
     showInference(caps.inference);
     $("token").value = ""; $("connection-panel").open = false;

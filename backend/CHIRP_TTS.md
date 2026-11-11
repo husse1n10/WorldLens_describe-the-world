@@ -15,7 +15,7 @@ Set these values in the backend's `.env` and restart the service:
 
 ```dotenv
 CHIRP_PROJECT_ID=your-google-cloud-project-id
-CHIRP_SPEAKER=Aoede
+CHIRP_SPEAKER=Achernar
 CHIRP_MONTHLY_LIMIT=900000
 ```
 
@@ -24,11 +24,12 @@ credential file outside the repository and readable by the service account.
 Otherwise, the Google library uses its normal ADC discovery. The credentials
 need permission to use the Text-to-Speech API in `CHIRP_PROJECT_ID`.
 
-In the mobile app, open **Settings → Use Google HD voice**. The preference is
-off after sign-out or reload. Only the speech text is sent to Google. Choose
-`Charon` for the other supported voice. Both voices support US English and
-French from France. If Google is unavailable or the cap is reached, speech
-falls back to Piper when installed, then to the device voice.
+The mobile app selects Google HD voice at sign-in when the server offers it.
+Camera and photo permission screens explain that Google receives the speech
+text. Turn off **Use Google HD voice** in Settings for local playback in that
+sign-in. Achernar supports US English and French from France. If Google is
+unavailable or the cap is reached, speech falls back to Piper when installed,
+then to the device voice.
 
 The cap counts synthesis attempts, including timeouts. The ledger stores only
 the month and the character count in `chirp-usage.sqlite3` under `AUDIT_DIR`.

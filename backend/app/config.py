@@ -34,7 +34,7 @@ class Settings(BaseSettings):
     piper_sign_dir: Path | None = None
     chirp_project_id: str = ""
     chirp_credentials_file: Path | None = None
-    chirp_speaker: Literal["Aoede", "Charon"] = "Aoede"
+    chirp_speaker: Literal["Achernar", "Aoede", "Charon"] = "Achernar"
     chirp_monthly_limit: int = Field(default=900_000, ge=0, le=1_000_000)
     webrtc_turn_host: str = ""
     webrtc_turn_secret: SecretStr = SecretStr("")
