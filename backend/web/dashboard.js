@@ -1,6 +1,76 @@
 /* Laptop presentation and input controls. The shared task client owns sessions and media. */
 "use strict";
 
+const commonEvidenceWords = new Set(
+  "an and are at can could did for from i in is it of on or read said says see sign text the to was were with you no yes visible image photo un une la le les de des du et que qui ce cette dans est sont je peux au aux sur avec panneau texte lis lire dit".split(" ")
+);
+
+function evidenceWords(text) {
+  return typeof text === "string"
+    ? text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().match(/[\p{L}\p{N}]+/gu) || []
+    : [];
+}
+
+function ocrRegionPoints(box, width, height) {
+  if (!Array.isArray(box) || box.length !== 4
+    || box.some(point => !Array.isArray(point) || point.length !== 2 || point.some(value => !Number.isFinite(value)))) return null;
+  const points = box.map(([x, y]) => [Math.max(0, Math.min(width, x)), Math.max(0, Math.min(height, y))]);
+  const area = points.reduce((sum, [x, y], index) => {
+    const [nextX, nextY] = points[(index + 1) % points.length];
+    return sum + x * nextY - y * nextX;
+  }, 0);
+  return Math.abs(area) > 1 ? points : null;
+}
+
+function evidenceIndex(words) {
+  let text = "";
+  const offsets = [0];
+  for (const word of words) {
+    text += word;
+    offsets.push(text.length);
+  }
+  return {text, offsets, boundaries: new Set(offsets)};
+}
+
+function containsEvidencePhrase(index, phrase) {
+  // Compare complete tokens while allowing OCR to join or split words.
+  return index.offsets.some(offset => index.boundaries.has(offset + phrase.length) && index.text.startsWith(phrase, offset));
+}
+
+function matchingTextRegions(result, answer, language, width, height) {
+  if (!Array.isArray(result?.ocr_evidence) || typeof answer !== "string"
+    || !Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return [];
+  const meaningful = word => word.length > 1 && !commonEvidenceWords.has(word);
+  const parts = answer.split(/[\n;\/“”«»"]+|[.!?]\s+/u).map(evidenceWords);
+  const answerIndexes = parts.map(evidenceIndex);
+  const excerpts = parts.map(words => {
+    const start = words.findIndex(word => !commonEvidenceWords.has(word));
+    return start < 0 ? [] : words.slice(start);
+  }).filter(words => words.length >= 2 && words.some(meaningful)).map(words => words.join(""));
+  const matchesLine = line => {
+    const words = evidenceWords(line);
+    if (!words.some(meaningful)) return false;
+    if (answerIndexes.some(index => containsEvidencePhrase(index, words.join("")))) return true;
+    // A complete answer excerpt can also occur within a longer OCR line.
+    const index = evidenceIndex(words);
+    return excerpts.some(excerpt => containsEvidencePhrase(index, excerpt));
+  };
+  const translations = new Map();
+  if (Array.isArray(result.text_translations)) for (const entry of result.text_translations) {
+    if (entry && typeof entry.source_text === "string") {
+      if (language === "en") translations.set(entry.source_text, entry.english);
+      else if (entry.language === language) translations.set(entry.source_text, entry.text);
+    }
+  }
+  const matches = [];
+  for (const region of result.ocr_evidence) {
+    if (!region || typeof region.text !== "string" || !(matchesLine(region.text) || matchesLine(translations.get(region.text)))) continue;
+    const points = ocrRegionPoints(region.box, width, height);
+    if (points) matches.push({text: region.text.trim(), points});
+  }
+  return matches;
+}
+
 window.worldLensDashboard = (() => {
   const preferencesKey = "worldlens.dashboard.preferences.v1";
   const speeds = [{label: "Slow", rate: 0.8}, {label: "Normal", rate: 1}, {label: "Fast", rate: 1.25}];
@@ -32,6 +102,49 @@ window.worldLensDashboard = (() => {
     return svg;
   }
 
+  function clearPhotoHighlights(prefix) {
+    const overlay = $(prefix + "-highlights");
+    const caption = $(prefix + "-matches");
+    overlay.setAttribute("hidden", "");
+    overlay.replaceChildren();
+    caption.hidden = true;
+    caption.textContent = "";
+  }
+
+  async function showPhotoHighlights(prefix, sourceId, answer, language, signal, current) {
+    const image = $(prefix + "-image");
+    let matches = [];
+    try {
+      const analysis = await api("/analyses/" + encodeURIComponent(sourceId), {signal});
+      if (!current()) return;
+      await image.decode();
+      if (analysis.id === sourceId && !expired(analysis.expires_at) && current()) {
+        matches = matchingTextRegions(analysis.result, answer, language, image.naturalWidth, image.naturalHeight);
+      }
+    } catch (issue) {
+      if (current() && [401, 403].includes(issue.status)) void poll();
+    }
+    if (!current() || image.hidden) return;
+    const overlay = $(prefix + "-highlights");
+    const caption = $(prefix + "-matches");
+    if (matches.length) {
+      overlay.setAttribute("viewBox", `0 0 ${image.naturalWidth} ${image.naturalHeight}`);
+      const shapes = matches.map(({points}) => {
+        const polygon = document.createElementNS(overlay.namespaceURI, "polygon");
+        polygon.setAttribute("points", points.map(point => point.join(",")).join(" "));
+        return polygon;
+      });
+      overlay.replaceChildren(...shapes);
+      overlay.removeAttribute("hidden");
+    }
+    const french = language === "fr";
+    caption.lang = french ? "fr" : "en";
+    caption.textContent = matches.length
+      ? (french ? "Texte correspondant" : "Matching OCR text") + " · " + [...new Set(matches.map(match => match.text))].join(" · ")
+      : french ? "Surlignage du texte indisponible." : "Text highlights unavailable for this answer.";
+    caption.hidden = false;
+  }
+
   function releasePhoto() {
     photoRequest?.abort();
     photoRequest = null;
@@ -43,6 +156,7 @@ window.worldLensDashboard = (() => {
     $("memory-detail-photo").hidden = true;
     $("memory-detail-photo-status").hidden = true;
     $("memory-detail-capture").hidden = true;
+    clearPhotoHighlights("memory-detail");
     write("memory-detail-photo-status", "");
     write("memory-detail-capture", "");
   }
@@ -65,6 +179,9 @@ window.worldLensDashboard = (() => {
       image.src = photoURL = URL.createObjectURL(blob);
       image.hidden = false;
       status.hidden = true;
+      if (item.kind === "question") {
+        void showPhotoHighlights("memory-detail", source.id, item.text, item.language, request.signal, current);
+      }
     } catch (issue) {
       if (!current()) return;
       write("memory-detail-photo-status", "The photo is unavailable.");
@@ -333,6 +450,7 @@ window.worldLensDashboard = (() => {
       if (!photoURL) return;
       URL.revokeObjectURL(photoURL); photoURL = null;
       $("memory-detail-image").removeAttribute("src"); $("memory-detail-image").hidden = true;
+      clearPhotoHighlights("memory-detail");
       $("memory-detail-photo-status").hidden = false;
       write("memory-detail-photo-status", "The photo is unavailable.");
     });
@@ -352,6 +470,6 @@ window.worldLensDashboard = (() => {
     });
   }
 
-  return {init, render, showSignStage, renderMemory, clearMemory: clearMemoryView, playbackChanged, speechRate,
+  return {init, render, showSignStage, renderMemory, clearMemory: clearMemoryView, playbackChanged, speechRate, showPhotoHighlights, clearPhotoHighlights,
     cameraConstraints: () => mediaConstraint("camera-device"), microphoneConstraints: () => mediaConstraint("microphone-device")};
 })();

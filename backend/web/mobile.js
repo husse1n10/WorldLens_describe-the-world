@@ -777,6 +777,7 @@ window.worldLensMobile = (() => {
     answerPhoto.request.abort();
     answerPhoto.image.onerror = null;
     releasePhotoPreview(answerPhoto);
+    dashboard?.clearPhotoHighlights?.("answer-photo");
     answerPhoto = null;
     $("answer-photo").hidden = true;
   }
@@ -793,9 +794,20 @@ window.worldLensMobile = (() => {
       placeholder.textContent = "Loading photo…";
       placeholder.hidden = false;
       image.onerror = () => {
-        if (answerPhoto === card && card.url) missingPhotoPreview(card);
+        if (answerPhoto === card && card.url) {
+          missingPhotoPreview(card);
+          dashboard?.clearPhotoHighlights?.("answer-photo");
+        }
       };
-      void loadPhotoPreview({...source, expires_at: answer.expires_at}, card);
+      const preview = loadPhotoPreview({...source, expires_at: answer.expires_at}, card);
+      if (dashboard?.showPhotoHighlights) {
+        const generation = state.generation;
+        const current = () => answerPhoto === card && card.url && generation === state.generation
+          && state.allowed && !expired(answer.expires_at);
+        void preview.then(() => {
+          if (current()) return dashboard.showPhotoHighlights("answer-photo", source.id, answer.answer, answer.language, card.request.signal, current);
+        });
+      }
     }
     setQuestionStage("answer");
     if (origin && state.view === "question") focusAfterAction("answer-card-title", origin);
