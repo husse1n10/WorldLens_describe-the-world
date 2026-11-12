@@ -7,9 +7,9 @@
   <title>WorldLens · Home</title>
   <link rel="icon" href="/static/worldlens.svg" type="image/svg+xml">
   <link rel="manifest" href="/static/worldlens.webmanifest">
-  <link rel="stylesheet" href="/static/mobile.css?v=home-tools-1">
-  <script src="/static/mobile.js?v=sign-announcements-1" defer></script>
-  <script src="/static/app.js?v=sign-announcements-1" defer></script>
+  <link rel="stylesheet" href="/static/mobile.css?v=sign-framing-1">
+  <script src="/static/mobile.js?v=sign-framing-1" defer></script>
+  <script src="/static/app.js?v=sign-framing-1" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
@@ -99,6 +99,7 @@
       </div>
       <div id="sign-state" class="status-card" data-tone="plain">
         <p id="sign-status" role="status" aria-atomic="true">Open the sign camera to get started.</p>
+        <p id="sign-framing-status" role="status" aria-atomic="true" hidden></p>
       </div>
       <div id="sign-reader" class="stack" hidden>
         <div id="sign-hint-actions" class="stack task-controls" hidden></div>
@@ -111,6 +112,10 @@
         <div id="sign-controls" class="stack task-controls">
           <button id="open-sign-camera" class="button primary" type="button" disabled>Open sign camera</button>
           <button id="repeat-sign" class="button primary" type="button" hidden><svg aria-hidden="true"><use href="#i-sound"/></svg><span id="play-sign-label">Read aloud</span></button>
+          <label id="sign-framing-voice-option" class="check" hidden>
+            <input id="sign-framing-voice" type="checkbox" role="switch" autocomplete="off">
+            <span>Spoken framing guidance</span>
+          </label>
           <button id="read-sign" class="button primary" type="button" hidden aria-disabled="true"><svg aria-hidden="true"><use href="#i-photo"/></svg><span id="take-photo-label">Take photo</span></button>
           <button id="stop-sign-camera" class="button danger-outline" type="button" hidden><svg aria-hidden="true"><use href="#i-stop"/></svg>Stop camera</button>
         </div>
@@ -132,6 +137,7 @@
       <div id="live-preview">
         <div id="camera-preview" class="camera-preview" aria-hidden="true">
           <video id="video" autoplay muted playsinline></video>
+          <div id="sign-aim-guide" hidden></div>
           <div id="camera-empty" class="camera-empty"><svg aria-hidden="true"><use href="#i-camera"/></svg><span id="camera-empty-title">Camera preview</span></div>
           <span id="video-caption" class="video-caption" hidden>Local camera preview</span>
         </div>

@@ -13,6 +13,8 @@ Open [WorldLens on your phone](https://worldlens-demo.francecentral.cloudapp.azu
 
 In **Describe surroundings**, turn on **Announce signs** after the phone camera connects. The phone uses its device voice to read high-scoring OCR from new live photos. **Memory → Signs** shows the announced photo on the phone and lets you find the same sign and capture time on the laptop.
 
+In **Read a sign**, the aiming guide and live hints help with light, motion, and small lettering. Turn on **Spoken framing guidance** to hear the hints in English or French. The preview checks run on the device while you aim.
+
 For a single photo, select **Open sign camera → Read sign**. With separate consent, WorldLens covers detected faces and sends that snapshot to Azure Document Intelligence Read. The text is read as printed. Choose the matching language before opening the camera. **Repeat sign text** replays the reading.
 
 | Component | Azure demo setup |

@@ -116,18 +116,12 @@ kbd { margin-inline-start: auto; padding: .12rem .35rem; border: 1px solid curre
 .camera-empty { display: grid; justify-items: center; gap: .55rem; color: var(--muted); font-weight: 730; }
 .camera-empty svg { width: 2.7rem; height: 2.7rem; }
 .video-caption { position: absolute; inset: auto auto .6rem .6rem; padding: .25rem .5rem; color: #fff; background: #101c2eea; border-radius: .35rem; font-size: .76rem; }
-#view-sign[data-aiming="true"] .camera-preview::after {
-  content: ""; position: absolute; inset: 7%; pointer-events: none;
-  background: linear-gradient(#fff, #fff) top left / 2.35rem 3px no-repeat,
-    linear-gradient(#fff, #fff) top left / 3px 2.35rem no-repeat,
-    linear-gradient(#fff, #fff) top right / 2.35rem 3px no-repeat,
-    linear-gradient(#fff, #fff) top right / 3px 2.35rem no-repeat,
-    linear-gradient(#fff, #fff) bottom left / 2.35rem 3px no-repeat,
-    linear-gradient(#fff, #fff) bottom left / 3px 2.35rem no-repeat,
-    linear-gradient(#fff, #fff) bottom right / 2.35rem 3px no-repeat,
-    linear-gradient(#fff, #fff) bottom right / 3px 2.35rem no-repeat;
-  filter: drop-shadow(0 0 2px #101c2e);
+#sign-aim-guide {
+  position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+  border: 2px solid #fff; border-radius: .55rem; box-shadow: 0 0 0 2px #101c2e;
+  pointer-events: none;
 }
+#sign-framing-voice-option { align-items: center; min-height: 2.75rem; padding: .55rem; }
 #view-sign[data-result="true"] #sign-preview { max-width: 23rem; }
 #view-sign[data-result="true"] #sign-preview .camera-preview { aspect-ratio: 16 / 9; }
 #sign-result-card { padding: clamp(1rem, 3.4vw, 2rem); }

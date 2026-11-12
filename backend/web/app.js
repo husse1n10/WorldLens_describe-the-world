@@ -335,8 +335,21 @@ function repeatSign() {
   if (result) return playSpeech(result);
 }
 
-function signFrameScore({data, width, height}) {
-  if (width < 3 || height < 3) return 0;
+const SIGN_FRAME_INSET = 0.1;
+
+function sampleSignFrame(source, sourceWidth, sourceHeight, canvas, context, maxSide) {
+  const insetX = Math.floor(sourceWidth * SIGN_FRAME_INSET);
+  const insetY = Math.floor(sourceHeight * SIGN_FRAME_INSET);
+  const cropWidth = sourceWidth - 2 * insetX, cropHeight = sourceHeight - 2 * insetY;
+  const scale = Math.min(1, maxSide / Math.max(cropWidth, cropHeight));
+  const width = Math.max(1, Math.round(cropWidth * scale)), height = Math.max(1, Math.round(cropHeight * scale));
+  if (canvas.width !== width) canvas.width = width;
+  if (canvas.height !== height) canvas.height = height;
+  context.drawImage(source, insetX, insetY, cropWidth, cropHeight, 0, 0, width, height);
+  return context.getImageData(0, 0, width, height);
+}
+
+function signFrameMetrics({data, width, height}) {
   const gray = new Float32Array(width * height);
   let total = 0;
   for (let index = 0; index < gray.length; index++) {
@@ -354,11 +367,50 @@ function signFrameScore({data, width, height}) {
       squared += laplacian * laplacian;
     }
   }
-  const count = (width - 2) * (height - 2);
-  const variance = Math.max(0, squared / count - (sum / count) ** 2);
-  const brightness = total / gray.length;
+  const count = Math.max(0, width - 2) * Math.max(0, height - 2);
+  const sharpness = count ? Math.max(0, squared / count - (sum / count) ** 2) : 0;
+  return {gray, width, height, sharpness, brightness: total / gray.length};
+}
+
+function signFrameScore(sample) {
+  const {brightness, sharpness} = signFrameMetrics(sample);
   const exposure = Math.min(1, brightness / 65, (255 - brightness) / 20);
-  return Math.log1p(variance) * exposure;
+  return Math.log1p(sharpness) * exposure;
+}
+
+function signLetterBand({gray, width, height}) {
+  let band = 0, tallest = 0;
+  for (let row = 0; row < height; row++) {
+    let edges = 0, lastEdge = -2;
+    for (let col = 1; col < width; col++) {
+      const pixel = row * width + col;
+      if (col - lastEdge >= 2 && Math.abs(gray[pixel] - gray[pixel - 1]) >= 24) {
+        edges++;
+        lastEdge = col;
+      }
+    }
+    // A few isolated edges could be the sign border. Look for rows of repeated strokes.
+    band = edges >= 6 ? band + 1 : 0;
+    tallest = Math.max(tallest, band);
+  }
+  return tallest;
+}
+
+function signFramingCue(frame, previous) {
+  if (frame.brightness < 46) return "dark";
+  const {gray, width, height, brightness, sharpness} = frame;
+  if (previous?.width === width && previous.height === height) {
+    const lightChange = brightness - previous.brightness;
+    let difference = 0;
+    for (let index = 0; index < gray.length; index++) {
+      difference += Math.abs(gray[index] - previous.gray[index] - lightChange);
+    }
+    if (difference / gray.length >= 6) return "moving";
+  }
+  const band = signLetterBand(frame);
+  if (brightness >= 238 && band < 2) return "glare";
+  if (band < 2 || sharpness < 32) return "center";
+  return band < Math.max(6, Math.round(Math.max(width, height) * 0.034)) ? "closer" : "steady";
 }
 
 async function captureSignBurst(video, signal) {
@@ -377,13 +429,7 @@ async function captureSignBurst(video, signal) {
     let score = 0;
     if (sampleContext) {
       // Give the sign in the aiming guide more weight than the edges of the scene.
-      const insetX = Math.floor(candidate.width * 0.1), insetY = Math.floor(candidate.height * 0.1);
-      const width = candidate.width - 2 * insetX, height = candidate.height - 2 * insetY;
-      const sampleScale = Math.min(1, 160 / Math.max(width, height));
-      sample.width = Math.max(1, Math.round(width * sampleScale));
-      sample.height = Math.max(1, Math.round(height * sampleScale));
-      sampleContext.drawImage(candidate, insetX, insetY, width, height, 0, 0, sample.width, sample.height);
-      score = signFrameScore(sampleContext.getImageData(0, 0, sample.width, sample.height));
+      score = signFrameScore(sampleSignFrame(candidate, candidate.width, candidate.height, sample, sampleContext, 160));
     }
     count++;
     if (!best || score > best.score) {

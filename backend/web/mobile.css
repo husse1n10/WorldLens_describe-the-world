@@ -182,6 +182,11 @@ main { flex: 1; min-inline-size: 0; padding: 1.1rem max(1rem, env(safe-area-inse
   background: #dfe8f5;
 }
 .camera-preview video { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: contain; background: #18293f; }
+#sign-aim-guide {
+  position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+  border: 2px solid #fff; border-radius: .55rem; box-shadow: 0 0 0 2px #101c2e;
+  pointer-events: none;
+}
 .camera-empty {
   position: absolute;
   inset: 0;
@@ -197,7 +202,7 @@ main { flex: 1; min-inline-size: 0; padding: 1.1rem max(1rem, env(safe-area-inse
 .camera-empty svg { inline-size: 2rem; block-size: 2rem; }
 .video-caption { position: absolute; inset: auto .6rem .55rem; padding: .2rem .45rem; border-radius: .4rem; color: white; background: #0b1626; font-size: .79rem; }
 .sign-heading-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .85rem; }
-#sign-status { color: var(--ink); font-size: 1rem; font-weight: 680; }
+#sign-status, #sign-framing-status { color: var(--ink); font-size: 1rem; font-weight: 680; }
 :is(#sign-preview, #question-preview) .video-caption { display: none; }
 #view-sign[data-result="true"] .camera-preview { aspect-ratio: 4 / 1; max-block-size: 6rem; }
 
@@ -233,6 +238,7 @@ main { flex: 1; min-inline-size: 0; padding: 1.1rem max(1rem, env(safe-area-inse
   background: white;
   border-block-start: 1px solid var(--line);
 }
+#sign-framing-voice-option { grid-column: 1 / -1; }
 @media (max-height: 30rem) {
   #view-sign[data-aiming="true"] #sign-preview { min-block-size: 7rem; }
   #view-sign[data-aiming="true"] #sign-controls { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }

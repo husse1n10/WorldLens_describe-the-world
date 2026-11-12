@@ -51,6 +51,45 @@ function sample(values) {
   return {width: 9, height: 9, data};
 }
 
+function framingSample({letterHeight = 26, shift = 0, background = 190, ink = 25} = {}) {
+  const width = 120, height = 90;
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let row = 0; row < height; row++) {
+    for (let col = 0; col < width; col++) {
+      const x = col - 25 - shift;
+      const stroke = row >= 32 && row < 32 + letterHeight && x >= 0 && x < 56 && x % 7 < 3;
+      const value = stroke ? ink : background;
+      data.set([value, value, value, 255], (row * width + col) * 4);
+    }
+  }
+  return {data, width, height};
+}
+
+test('live framing distinguishes poor light, a washed-out view, and an empty frame', () => {
+  const {signFrameMetrics, signFramingCue} = client().context;
+  assert.equal(signFramingCue(signFrameMetrics(sample([20]))), 'dark');
+  assert.equal(signFramingCue(signFrameMetrics(sample([248]))), 'glare');
+  assert.equal(signFramingCue(signFrameMetrics(sample([150]))), 'center');
+});
+
+test('small printed detail prompts a closer view and larger steady lettering is ready', () => {
+  const {signFrameMetrics, signFramingCue} = client().context;
+  const small = signFrameMetrics(framingSample({letterHeight: 3}));
+  const large = signFrameMetrics(framingSample());
+  assert.equal(signFramingCue(small, small), 'closer');
+  assert.equal(signFramingCue(large, large), 'steady');
+  const lightOnDark = signFrameMetrics(framingSample({background: 75, ink: 235}));
+  assert.equal(signFramingCue(lightOnDark, lightOnDark), 'steady');
+});
+
+test('live framing detects movement without mistaking a uniform exposure change for motion', () => {
+  const {signFrameMetrics, signFramingCue} = client().context;
+  const previous = signFrameMetrics(framingSample());
+  assert.equal(signFramingCue(signFrameMetrics(framingSample({shift: 15})), previous), 'moving');
+  const brighter = signFrameMetrics(framingSample({background: 210, ink: 45}));
+  assert.equal(signFramingCue(brighter, previous), 'steady');
+});
+
 function cameraBurst(onWait) {
   const app = client();
   const frames = [sample([98, 120, 141, 120]), sample([25, 215]), sample([3, 24])];

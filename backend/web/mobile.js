@@ -40,6 +40,26 @@ window.worldLensMobile = (() => {
     off: "plain", connecting: "busy", live: "live", reading: "busy", result: "result",
     "no-text": "problem", connection: "problem", retry: "problem", blocked: "problem",
   };
+  const framingCopy = {
+    en: {
+      checking: "Aim at the sign. Checking the frame.",
+      dark: "The image looks dark. Try better light.",
+      glare: "The image looks washed out. Try a different angle.",
+      moving: "Hold the camera steady.",
+      center: "Center the lettering in the guide and hold steady.",
+      closer: "Move the camera closer so the letters look larger.",
+      steady: "Frame looks steady. Take a photo.",
+    },
+    fr: {
+      checking: "Visez le panneau. Vérification de l’image.",
+      dark: "L’image est sombre. Cherchez plus de lumière.",
+      glare: "L’image est très claire. Essayez un autre angle.",
+      moving: "Gardez la caméra immobile.",
+      center: "Centrez le texte dans le cadre et gardez la caméra immobile.",
+      closer: "Rapprochez la caméra pour agrandir les lettres.",
+      steady: "L’image est stable. Prenez une photo.",
+    },
+  };
   const questionStates = {
     ready: ["Ready for a question", "plain"],
     microphone: ["Waiting for the microphone…", "busy"],
@@ -56,7 +76,7 @@ window.worldLensMobile = (() => {
   const memoryFilters = {all: "all", frames: "frames", signs: "signs", questions: "questions"};
   const tutorialSteps = [
     {button: "home-sign", title: "Read a sign",
-      copy: "Open the camera and aim at a sign. Tap Take photo, then Read aloud to hear the words. Tap Stop camera when you’re done."},
+      copy: "Aim at a sign and use Spoken framing guidance if you want to hear the prompts. Tap Take photo, then Read aloud to hear the words."},
     {button: "home-question", title: "Ask a question",
       copy: "Tap Start recording, speak, then tap Stop recording. You can choose Type instead. Tap Send question, then Play answer."},
     {button: "home-live", title: "Describe surroundings",
@@ -77,6 +97,7 @@ window.worldLensMobile = (() => {
   let canRetakeReading = false;
   let signStage = "off";
   let signCopy = "Open the sign camera to get started.";
+  let signFraming = null;
   let retry = null;
   let opening = null;
   let questionStage = "ready";
@@ -303,6 +324,90 @@ window.worldLensMobile = (() => {
     return retry && state.signCamera && state.media && !expired(retry.expires_at) ? retry : null;
   }
 
+  function stopSignFraming() {
+    if (!signFraming) return;
+    clearInterval(signFraming.timer);
+    signFraming = null;
+    $("sign-aim-guide").hidden = true;
+  }
+
+  function showFramingCopy() {
+    const status = $("sign-framing-status");
+    const language = $("language").value;
+    const cue = signFraming.hint || "checking";
+    status.lang = language;
+    status.setAttribute("aria-live", $("sign-framing-voice").checked ? "off" : "polite");
+    write("sign-framing-status", (framingCopy[language] || framingCopy.en)[cue]);
+    if (signStage === "live") $("sign-state").dataset.tone = cue === "steady" ? "live" : cue === "checking" ? "plain" : "problem";
+  }
+
+  function speakFramingCue(immediate = false) {
+    const framing = signFraming;
+    if (!framing || !$("sign-framing-voice").checked || speechBusy()) return;
+    const cue = framing.hint || "checking";
+    const now = performance.now();
+    if (!immediate && (cue === "checking" || cue === framing.spoken || now < framing.nextSpeech)) return;
+    framing.spoken = cue;
+    framing.nextSpeech = now + 4000;
+    const language = $("language").value;
+    say((framingCopy[language] || framingCopy.en)[cue], language, null, {onError() {
+      if (signFraming !== framing) return;
+      $("sign-framing-voice").checked = false;
+      showFramingCopy();
+      error(language === "fr" ? "Le guidage vocal est indisponible. Le cadrage reste affiché."
+        : "Spoken guidance is unavailable. Framing hints are still on screen.");
+    }});
+    framing.playback = state.playback;
+  }
+
+  function checkSignFrame(video, framing) {
+    if (signFraming !== framing || state.view !== "sign" || !state.allowed || state.media !== framing.media
+      || state.signRead || state.signResult || document.hidden || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
+    let pixels;
+    try {
+      pixels = sampleSignFrame(video, video.videoWidth, video.videoHeight, framing.canvas, framing.context, 320);
+    } catch {
+      return; // Wait for the next camera frame after a stream or orientation change.
+    }
+    const frame = signFrameMetrics(pixels);
+    const cue = signFramingCue(frame, framing.previous);
+    framing.previous = frame;
+    const guide = $("sign-aim-guide");
+    const scale = Math.min(video.clientWidth / video.videoWidth, video.clientHeight / video.videoHeight) * (1 - 2 * SIGN_FRAME_INSET);
+    guide.style.width = Math.round(video.videoWidth * scale) + "px";
+    guide.style.height = Math.round(video.videoHeight * scale) + "px";
+    guide.hidden = !scale;
+    if (framing.pending !== cue) {
+      framing.pending = cue;
+      return;
+    }
+    if (framing.hint !== cue) {
+      framing.hint = cue;
+      showFramingCopy();
+    }
+    speakFramingCue();
+  }
+
+  function renderSignFraming(video, signOn, active, stage) {
+    const status = $("sign-framing-status");
+    if (!status) return;
+    if (!signOn) $("sign-framing-voice").checked = false;
+    if (!active || (signFraming && signFraming.media !== state.media)) stopSignFraming();
+    if (active && !signFraming) {
+      const canvas = document.createElement("canvas");
+      const context = canvas.getContext("2d", {willReadFrequently: true});
+      if (context) {
+        const framing = {canvas, context, media: state.media, previous: null, pending: null, hint: null, spoken: null, nextSpeech: 0, playback: null};
+        framing.timer = setInterval(() => checkSignFrame(video, framing), 350);
+        signFraming = framing;
+      }
+    }
+    status.hidden = !signFraming;
+    $("sign-status").hidden = Boolean(signFraming && stage === "live");
+    $("sign-framing-voice-option").hidden = !(signFraming && window.speechSynthesis);
+    if (signFraming) showFramingCopy();
+  }
+
   function renderSign() {
     const video = $("video");
     const signOn = state.signCamera && Boolean(state.media);
@@ -328,6 +433,7 @@ window.worldLensMobile = (() => {
     $("view-sign").dataset.result = String(result);
     $("view-sign").dataset.aiming = $("app-shell").dataset.aiming = String(aiming);
     $("sign-preview").hidden = !signOn && !pending;
+    renderSignFraming(video, signOn, videoReady && state.allowed && !blocked && !state.signRead && !result && !document.hidden, stage);
     $("open-sign-camera").hidden = signOn || pending;
     write("open-sign-camera", stage === "blocked" || stage === "retry" ? "Try again" : "Open camera");
     $("read-sign").hidden = !signOn && !pending;
@@ -930,7 +1036,10 @@ window.worldLensMobile = (() => {
     }
     $("camera-indicator").dataset.active = String(cameraOn);
     write("camera-indicator-text", live && $("role").value === "viewer" ? "Phone live" : cameraOn ? "Camera on" : opening ? "Connecting" : "Camera off");
-    if (!connected || !sign) $("app-shell").dataset.aiming = "false";
+    if (!connected || !sign) {
+      $("app-shell").dataset.aiming = "false";
+      stopSignFraming();
+    }
     if (!connected) { dashboard?.render(); return; }
     write("mobile-account", state.account ? "Signed in as " + state.account.username : "Connected with an access token.");
     $("edit-connection").hidden = Boolean(state.account);
@@ -972,6 +1081,12 @@ window.worldLensMobile = (() => {
     for (const button of document.querySelectorAll("[data-view]")) button.onclick = () => showView(button.dataset.view, true);
     for (const name of ["home", "memory", "settings"]) $("nav-" + name).onclick = () => showView(name, true);
     for (const kind of ["all", "signs"]) $("show-" + kind).onclick = () => showMemory(kind);
+    if ($("sign-framing-voice")) $("sign-framing-voice").onchange = () => {
+      if (!signFraming) return;
+      showFramingCopy();
+      if ($("sign-framing-voice").checked) speakFramingCue(true);
+      else if (signFraming.playback === state.playback) stopPlayback();
+    };
     if (!dashboard) {
       $("tutorial-open").onclick = () => openTutorial($("tutorial-open"));
       $("tutorial-back").onclick = () => { if (tutorialStep > 0) showTutorialStep(tutorialStep - 1); };
