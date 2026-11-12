@@ -26,6 +26,22 @@ test('ambiguous, negated and empty transcripts leave the photo unselected', () =
   assert.equal(index('photo 4', 'en'), -1);
 });
 
+test('automatic announcements use confident OCR from a clear photo', () => {
+  const reading = context.signAnnouncementReading;
+  const regions = [{text: 'SALLE B', score: 0.93}, {text: 'unreliable text', score: 0.79}];
+  assert.equal(reading({ocr_evidence: regions}).text, 'SALLE B');
+  assert.equal(reading({ocr_evidence: regions, image_quality: {issues: ['blurred']}}), null);
+  assert.equal(reading({ocr_evidence: [], readable_text: ['Unverified caption text']}), null);
+  assert.equal(reading({ocr_evidence: [{text: 'uncertain', score: 0.79}]}), null);
+});
+
+test('the sign comparison ignores casing, accents, and OCR word spacing', () => {
+  const reading = text => context.signAnnouncementReading({ocr_evidence: [{text, score: 0.92}]});
+  assert.equal(reading(' Entrée B. ').key, reading('ENTREEB').key);
+  assert.notEqual(reading('Entrée B').key, reading('Entrée A').key);
+  assert.equal(reading('…'), null);
+});
+
 function sample(values) {
   const data = new Uint8ClampedArray(9 * 9 * 4);
   for (let index = 0; index < 81; index++) {

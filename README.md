@@ -11,6 +11,8 @@ Open [WorldLens on your phone](https://worldlens-demo.francecentral.cloudapp.azu
 3. Turn the phone camera away from the sign. Select **Record question**, ask what the sign said, review the transcript, and select **Ask assistant**. Use **Memory → Past questions → Read answer aloud** to replay the answer.
 4. On the laptop, open **Memory → Answers** and select the question. Its detail pane shows the answer, the protected source photo and its capture time when available.
 
+In **Describe surroundings**, turn on **Announce signs** after the phone camera connects. The phone uses its device voice to read high-scoring OCR from new live photos. **Memory → Signs** shows the announced photo on the phone and lets you find the same sign and capture time on the laptop.
+
 For a single photo, select **Open sign camera → Read sign**. With separate consent, WorldLens covers detected faces and sends that snapshot to Azure Document Intelligence Read. The text is read as printed. Choose the matching language before opening the camera. **Repeat sign text** replays the reading.
 
 | Component | Azure demo setup |

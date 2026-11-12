@@ -8,7 +8,7 @@ const state = {token: "", authMode: "legacy", signupEnabled: false, registering:
   polling: false, frames: new Map(), questions: new Map(), signature: "", questionSignature: "", answer: "",
   view: "live", deleting: false, deletePending: false, recordRequest: false, recordJob: null, voiceFeedback: "",
   answerId: null, answerLanguage: "en", answerExpires: null, playback: 0, timer: null,
-  clock: null, speechExpires: null, speechAudio: null, speechReplay: null, candidates: [], selectedFrame: null, statusPolling: false,
+  clock: null, speechExpires: null, speechAudio: null, speechRequest: null, speechReplay: null, candidates: [], selectedFrame: null, statusPolling: false,
   signCamera: false, signRead: null, signResult: null,
   imageSession: false, imageConsentVersion: null, imageAdminShare: false, imageSequence: 0, imageJob: null, imageResult: null};
 let requests = new AbortController();
@@ -233,11 +233,12 @@ function releaseSpeechAudio() {
 function stopPlayback() {
   state.playback++;
   state.speechExpires = null;
+  state.speechRequest = null;
   releaseSpeechAudio();
   window.speechSynthesis?.cancel();
   mobile?.setPlaying(false);
 }
-function say(text, language = $("language").value, expiresAt = null) {
+function say(text, language = $("language").value, expiresAt = null, {onStart, onError} = {}) {
   if (expiresAt && expired(expiresAt)) return;
   stopPlayback();
   state.speechExpires = expiresAt;
@@ -249,8 +250,16 @@ function say(text, language = $("language").value, expiresAt = null) {
   if (voice) utterance.voice = voice;
   if (mobile) {
     const playback = state.playback;
-    utterance.onend = utterance.onerror = () => {
+    if (onStart) utterance.onstart = () => {
+      if (playback === state.playback) onStart();
+    };
+    utterance.onend = () => {
       if (playback === state.playback) mobile.setPlaying(false);
+    };
+    utterance.onerror = () => {
+      if (playback !== state.playback) return;
+      mobile.setPlaying(false);
+      onError?.();
     };
     mobile.setPlaying(true);
   }
@@ -522,6 +531,7 @@ async function readStoredSpeech(source, language) {
   if (!state.allowed || document.hidden) return;
   stopPlayback();
   const generation = state.generation, session = state.session, playback = state.playback;
+  state.speechRequest = playback;
   const chirp = cloudVoiceEnabled();
   const key = JSON.stringify({...source, language});
   const replay = chirp && state.speechReplay?.key === key ? state.speechReplay : null;
@@ -546,6 +556,8 @@ async function readStoredSpeech(source, language) {
       state.questionSignature = ""; void poll();
     }
     error(e.message); controls();
+  } finally {
+    if (state.speechRequest === playback) state.speechRequest = null;
   }
 }
 function speakAnswer(answer) {
@@ -631,7 +643,8 @@ async function renderFrames(items, generation) {
       record.img.hidden = !url;
       record.time.textContent = `${new Date(frame.captured_at).toLocaleTimeString()} · Expires ${new Date(frame.expires_at).toLocaleTimeString()}`;
       const mode = frame.result?.scan_options?.mode;
-      record.title.textContent = mode === "find" ? "Find result" : mode === "read" ? "Reading result" : "Possible description";
+      record.title.textContent = record.signAnnouncement ? "Announced sign"
+        : mode === "find" ? "Find result" : mode === "read" ? "Reading result" : "Possible description";
       record.description.textContent = frame.result?.description || frame.error || "Waiting for analysis. The first result may take a few minutes.";
       record.description.lang = frame.request_options?.language || "en";
       record.text.textContent = frame.result?.readable_text?.length ? "Detected text (may contain errors): " + frame.result.readable_text.join(" · ") : "";
@@ -1032,6 +1045,7 @@ async function poll() {
     if (generation !== state.generation) return;
     await renderFrames(data.items, generation);
     if (generation !== state.generation) return;
+    mobile?.announceLiveSign?.(data.items);
     await showImageResult(data.items);
     if (generation !== state.generation || !state.allowed) return;
     renderQuestions(questions.items);

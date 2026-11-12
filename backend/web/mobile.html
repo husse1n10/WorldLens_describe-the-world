@@ -8,8 +8,8 @@
   <link rel="icon" href="/static/worldlens.svg" type="image/svg+xml">
   <link rel="manifest" href="/static/worldlens.webmanifest">
   <link rel="stylesheet" href="/static/mobile.css?v=home-tools-1">
-  <script src="/static/mobile.js?v=voice-photo-1" defer></script>
-  <script src="/static/app.js?v=voice-photo-1" defer></script>
+  <script src="/static/mobile.js?v=sign-announcements-1" defer></script>
+  <script src="/static/app.js?v=sign-announcements-1" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
@@ -124,6 +124,11 @@
         <strong id="live-status" role="status" aria-atomic="true">Camera off</strong>
         <p id="stream-detail">Start the camera to get a description of what it sees.</p>
       </div>
+      <label id="live-sign-announcements" class="check" hidden>
+        <input id="announce-signs" type="checkbox" role="switch" autocomplete="off">
+        <span>Announce signs<small>Read new sign text aloud during this camera session.</small></span>
+      </label>
+      <p id="sign-announcement-error" class="support" role="status" hidden></p>
       <div id="live-preview">
         <div id="camera-preview" class="camera-preview" aria-hidden="true">
           <video id="video" autoplay muted playsinline></video>
@@ -268,7 +273,7 @@
         <div id="sign-history" class="stack"></div>
       </div>
       <div id="frames-content" class="stack">
-        <h2>Recent photos</h2>
+        <h2 id="memory-photos-heading">Recent photos</h2>
         <div id="timeline" class="stack"><div class="empty-state"><h2>No photos yet</h2><p>Start the camera to see photos here.</p></div></div>
       </div>
       <div id="questions-content" class="stack">

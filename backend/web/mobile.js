@@ -19,6 +19,19 @@ function spokenPhotoIndex(text, language) {
   return aliases.findIndex(options => options.includes(word));
 }
 
+function signAnnouncementReading(result) {
+  if (!Array.isArray(result?.ocr_evidence) || result.image_quality?.issues?.length) return null;
+  const lines = new Map();
+  for (const region of result.ocr_evidence) {
+    if (!Number.isFinite(region?.score) || region.score < 0.8 || typeof region.text !== "string") continue;
+    const text = region.text.replace(/\s+/g, " ").trim().slice(0, 180);
+    const key = text.normalize("NFKD").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+    if (key.length >= 2 && !lines.has(key)) lines.set(key, text);
+    if (lines.size === 3) break;
+  }
+  return lines.size ? {key: [...lines.keys()].join(""), text: [...lines.values()].join(". ").slice(0, 180)} : null;
+}
+
 window.worldLensMobile = (() => {
   const views = ["home", "sign", "live", "photo", "question", "memory", "settings"];
   const titles = {home: "Home", sign: "Read a sign", live: "Describe surroundings", photo: "Analyze a photo",
@@ -47,7 +60,7 @@ window.worldLensMobile = (() => {
     {button: "home-question", title: "Ask a question",
       copy: "Tap Start recording, speak, then tap Stop recording. You can choose Type instead. Tap Send question, then Play answer."},
     {button: "home-live", title: "Describe surroundings",
-      copy: "Allow the live camera and point it at a scene. When the latest observation appears, tap Listen to observation to hear it."},
+      copy: "Tap Listen to observation to hear the latest scene. Turn on Announce signs to hear new sign text as the camera sees it."},
     {button: "home-photo", title: "Analyze a photo",
       copy: "Choose a saved photo. Select Describe the photo or Read its text, then tap Analyze photo."},
     {button: "nav-memory", title: "Memory",
@@ -77,6 +90,7 @@ window.worldLensMobile = (() => {
   let recordingSince = 0;
   let permissionPlaying = false;
   let preparedAudio = null;
+  let liveSigns = null;
   let memoryFilter = "all";
   let emptySigns;
   let tutorialStep = 0;
@@ -204,6 +218,7 @@ window.worldLensMobile = (() => {
         controls();
       }
       stopPlayback();
+      if (next === "live" && liveSigns) liveSigns.since = retentionNow();
     }
     state.view = next;
     const connected = Boolean(state.caps);
@@ -738,19 +753,29 @@ window.worldLensMobile = (() => {
     if (allowed("signs")) for (const note of signs) items.push({
       at: note.at, stamp: "Sign · " + note.stamp, text: note.text, language: note.language, label: "Play sign text", action: () => replaySign(note),
     });
-    if (allowed("frames")) for (const frame of state.frames.values()) items.push({
-      at: Date.parse(frame.capturedAt), stamp: "Photo · " + frame.time.textContent, text: frame.description.textContent,
-      language: frame.description.lang, label: frame.select.disabled ? "Photo is processing" : "Ask about this photo",
-      disabled: frame.select.disabled, action: () => frame.select.click(),
-    });
+    const onlySigns = memoryFilter === "signs";
+    let hasAnnouncedPhotos = false;
+    for (const frame of state.frames.values()) {
+      const announcement = frame.signAnnouncement;
+      frame.node.hidden = onlySigns && !announcement;
+      if (!allowed("frames") && !(onlySigns && announcement)) continue;
+      if (announcement) hasAnnouncedPhotos = true;
+      items.push({
+        at: Date.parse(frame.capturedAt), stamp: (announcement ? "Announced sign · " : "Photo · ") + frame.time.textContent,
+        text: announcement?.text || frame.description.textContent, language: announcement?.language || frame.description.lang,
+        label: frame.select.disabled ? "Photo is processing" : "Ask about this photo",
+        disabled: frame.select.disabled, action: () => frame.select.click(),
+      });
+    }
     if (allowed("questions")) for (const answer of state.questions.values()) items.push({
       at: Date.parse(answer.createdAt), stamp: "Answer · " + answer.meta.textContent, text: answer.question.textContent,
       language: answer.answer.lang, label: "Play answer", action: () => answer.read.click(),
     });
     items.sort((a, b) => b.at - a.at);
     write("memory-overview", items.length ? items.length + (items.length === 1 ? " recent item" : " recent items") + " in this session" : "No saved items in this session yet.");
-    $("signs-content").hidden = !allowed("signs") || (memoryFilter === "all" && !signs.length);
-    $("frames-content").hidden = !allowed("frames");
+    $("signs-content").hidden = !allowed("signs") || (!signs.length && (memoryFilter === "all" || hasAnnouncedPhotos));
+    $("frames-content").hidden = !allowed("frames") && !(onlySigns && hasAnnouncedPhotos);
+    write("memory-photos-heading", onlySigns ? "Announced signs" : "Recent photos");
     $("questions-content").hidden = !allowed("questions");
     reconcile($("sign-history"), signs.length ? signs.map(note => note.node) : [emptySigns]);
     const latest = items[0];
@@ -794,6 +819,81 @@ window.worldLensMobile = (() => {
     listen.onclick = () => readStoredSpeech({analysis_id: id}, language);
   }
 
+  function liveSignAvailable() {
+    return Boolean(!dashboard && state.allowed && state.media && state.pc?.connectionState === "connected"
+      && !state.signCamera && $("role").value === "publisher" && window.speechSynthesis);
+  }
+
+  function speechBusy() {
+    return state.speechRequest !== null || state.speechAudio || window.speechSynthesis?.speaking || window.speechSynthesis?.pending;
+  }
+
+  function clearSignAnnouncements() {
+    liveSigns = null;
+    $("announce-signs").checked = false;
+    $("sign-announcement-error").hidden = true;
+  }
+
+  function signAnnouncementError(language) {
+    const status = $("sign-announcement-error");
+    status.lang = language;
+    write("sign-announcement-error", language === "fr"
+      ? "L’annonce audio n’a pas pu démarrer. Sélectionnez « Listen to observation » pour écouter la dernière observation."
+      : "The announcement could not play. Use Listen to observation to hear the latest reading.");
+    status.hidden = false;
+  }
+
+  function toggleSignAnnouncements() {
+    if (!$("announce-signs").checked || !liveSignAvailable()) {
+      const playing = liveSigns?.playback === state.playback;
+      clearSignAnnouncements();
+      if (playing) stopPlayback();
+      return;
+    }
+    liveSigns = {since: retentionNow(), sequence: 0, last: null, playback: null};
+    if (!speechBusy()) {
+      const language = $("language").value;
+      // A tap can start device speech on browsers that require user interaction.
+      say(language === "fr" ? "Annonces de panneaux activées." : "Sign announcements on.", language, null,
+        {onError: () => signAnnouncementError(language)});
+      liveSigns.playback = state.playback;
+    }
+    void poll();
+  }
+
+  function announceLiveSign(items) {
+    const tracker = liveSigns;
+    if (!tracker || state.view !== "live" || !liveSignAvailable() || document.hidden
+      || state.busy || state.recordJob || speechBusy()) return;
+    // Allow for small differences between browser and server capture clocks.
+    const earliest = Math.max(tracker.since - 500, retentionNow() - 30000);
+    let frame = null;
+    for (const item of items) {
+      if (!Number.isInteger(item.sequence) || item.sequence <= (frame?.sequence ?? tracker.sequence)
+        || item.status !== "completed" || !(Date.parse(item.captured_at) >= earliest) || expired(item.expires_at)) continue;
+      frame = item;
+    }
+    const record = frame && state.frames.get(frame.id);
+    if (!record?.url) return;
+    tracker.sequence = frame.sequence;
+    if (record.signAnnouncement) return;
+    const reading = signAnnouncementReading(frame.result);
+    if (!reading || tracker.last?.key === reading.key) return;
+    tracker.last = {key: reading.key, expiresAt: frame.expires_at};
+    const language = $("language").value;
+    const prefix = language === "fr" ? "Texte visible. " : "Visible text. ";
+    $("sign-announcement-error").hidden = true;
+    say(prefix + reading.text, language, frame.expires_at, {
+      onStart() {
+        if (liveSigns !== tracker || state.frames.get(frame.id) !== record || expired(frame.expires_at)) return;
+        record.signAnnouncement = {text: reading.text, language};
+        record.title.textContent = "Announced sign";
+      },
+      onError: () => signAnnouncementError(language),
+    });
+    tracker.playback = state.playback;
+  }
+
   function playButtonForView() {
     if (state.view === "question" && questionStage === "choose-photo") return $("hear-choices");
     return $({sign: "repeat-sign", question: "speak", live: "listen-live"}[state.view] || "memory-latest-action");
@@ -823,6 +923,11 @@ window.worldLensMobile = (() => {
     const sign = state.view === "sign";
     const cameraOn = Boolean(state.media || state.pc);
     const live = state.pc?.connectionState === "connected";
+    if ($("live-sign-announcements")) {
+      const available = liveSignAvailable();
+      $("live-sign-announcements").hidden = !available;
+      if (!available && liveSigns) clearSignAnnouncements();
+    }
     $("camera-indicator").dataset.active = String(cameraOn);
     write("camera-indicator-text", live && $("role").value === "viewer" ? "Phone live" : cameraOn ? "Camera on" : opening ? "Connecting" : "Camera off");
     if (!connected || !sign) $("app-shell").dataset.aiming = "false";
@@ -902,6 +1007,7 @@ window.worldLensMobile = (() => {
       void openCamera("sign");
     };
     $("live-question").onclick = () => showView("question", true);
+    if ($("announce-signs")) $("announce-signs").onchange = toggleSignAnnouncements;
     $("open-sign-camera").onclick = () => openCamera("sign");
     $("start").onclick = () => openCamera("live");
     $("stop").onclick = $("stop-sign-camera").onclick = stopCamera;
@@ -984,7 +1090,7 @@ window.worldLensMobile = (() => {
   return {
     init, render, showView, showMemory, openCamera, setPlaying, setSignStage, saveSign, retryHint, setQuestionStage,
     questionError, renderPhotoChoices, showPhotoChoices, showAnswer, clearAnswerPhoto, finishRecording,
-    matchPhotoChoice, photoChoiceError, choosePhoto,
+    matchPhotoChoice, photoChoiceError, choosePhoto, announceLiveSign,
     prepareAudio(audio) {
       preparedAudio = audio;
       $("resume-audio").hidden = false;
@@ -1007,6 +1113,7 @@ window.worldLensMobile = (() => {
       if (origin && state.view === "question" && questionStage === "send-error") focusAfterAction("ask", origin);
     },
     expireSigns() {
+      if (liveSigns?.last && expired(liveSigns.last.expiresAt)) liveSigns.last = null;
       if (pruneSigns()) renderMemory();
     },
     clearMemory() {
@@ -1014,6 +1121,7 @@ window.worldLensMobile = (() => {
       retry = null;
       typing = false;
       pendingChoice = null;
+      if ($("announce-signs")) clearSignAnnouncements();
       setQuestionStage("ready");
       if (dashboard) dashboard.clearMemory();
       else renderMemory();
