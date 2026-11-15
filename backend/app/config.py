@@ -1,14 +1,20 @@
+import re
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import SecretStr, model_validator
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from .azure_read import ENDPOINT
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
     database_url: SecretStr
-    app_token: SecretStr
+    auth_mode: Literal["legacy", "accounts"] = "legacy"
+    allow_account_signup: bool = False
+    app_token: SecretStr = SecretStr("")
     media_dir: Path = Path("media")
     audit_dir: Path = Path("logs")
     temp_retention_hours: int = 24
@@ -23,6 +29,17 @@ class Settings(BaseSettings):
     sample_interval_seconds: float = 4.0
     inference_threads: int = 4
     arabic_text_enabled: bool = False
+    azure_read_endpoint: str = ""
+    azure_read_key: SecretStr = SecretStr("")
+    piper_sign_dir: Path | None = None
+    chirp_project_id: str = ""
+    chirp_credentials_file: Path | None = None
+    chirp_speaker: Literal["Achernar", "Aoede", "Charon"] = "Achernar"
+    chirp_monthly_limit: int = Field(default=900_000, ge=0, le=1_000_000)
+    webrtc_turn_host: str = ""
+    webrtc_turn_secret: SecretStr = SecretStr("")
+    azure_vision_endpoint: str = ""
+    azure_vision_key: SecretStr = SecretStr("")
     object_detection_enabled: bool = True
     image_enhancement_enabled: bool = True
     auto_initialize: bool = False
@@ -48,10 +65,28 @@ class Settings(BaseSettings):
         if not self.database_url.get_secret_value().startswith(("mysql+mysqlconnector://", "sqlite:///")):
             raise ValueError("Use MySQL with mysqlconnector or a local SQLite file.")
         token = self.app_token.get_secret_value()
-        if len(token) < 32 or not token.isascii() or any(c.isspace() for c in token):
+        if self.auth_mode == "legacy" and (
+            len(token) < 32 or not token.isascii() or any(c.isspace() for c in token)
+        ):
             raise ValueError("Generate an APP_TOKEN with python scripts/setup_env.py")
         if self.ai_mode not in ("demo", "remote", "local", "hf_space"):
             raise ValueError("AI_MODE must be demo, local, hf_space or remote")
+        turn_secret = self.webrtc_turn_secret.get_secret_value()
+        if (self.webrtc_turn_host or turn_secret) and not (
+            re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9.-]{0,251}[a-zA-Z0-9])?", self.webrtc_turn_host)
+            and re.fullmatch(r"[a-f0-9]{64}", turn_secret)
+        ):
+            raise ValueError("Set a TURN hostname and a 64-character hex shared secret together.")
+        for name, endpoint, secret in (
+            ("Azure Read", self.azure_read_endpoint, self.azure_read_key),
+            ("Azure Vision", self.azure_vision_endpoint, self.azure_vision_key),
+        ):
+            azure_key = secret.get_secret_value()
+            if (endpoint or azure_key) and (
+                self.ai_mode != "local" or not ENDPOINT.fullmatch(endpoint)
+                or not azure_key or not azure_key.isascii() or any(c.isspace() for c in azure_key)
+            ):
+                raise ValueError(f"{name} requires AI_MODE=local and its resource endpoint and key.")
         if self.ai_mode == "hf_space" and (self.hf_space.count("/") != 1 or ":" in self.hf_space):
             raise ValueError("HF_SPACE must be your Hugging Face owner/space name.")
         if not 1 <= self.capture_retention_minutes <= 1440 or not 1 <= self.max_session_frames <= 5000:

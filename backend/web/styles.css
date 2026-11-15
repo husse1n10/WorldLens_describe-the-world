@@ -64,7 +64,7 @@ main { container-type: inline-size; max-width: 1320px; margin: auto; padding: 28
 .summary-hint { margin-inline-start: auto; color: var(--muted); font-weight: 400; font-size: .75rem; }
 .connection-body { padding: 0 18px 18px; max-width: 850px; }
 .connection form { display: flex; align-items: flex-end; gap: 12px; }
-.connection form label { flex: 1; }
+.connection form label { flex: 1; min-width: 0; }
 .connection .small { margin-block-start: 10px; }
 .page-heading { display: flex; align-items: center; justify-content: space-between; gap: 24px; margin-block: 4px 28px; }
 .page-heading .eyebrow { margin-block-end: 10px; }

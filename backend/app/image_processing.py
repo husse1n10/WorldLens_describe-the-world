@@ -4,12 +4,25 @@ The retained source is unchanged. OCR uses that source; only visual inference
 uses the enhanced copy in RAM. These operations cannot recover hidden detail.
 """
 
+import io
 from dataclasses import dataclass
 
 import numpy as np
 from PIL import Image
 
 PROFILE = 'contrast-unsharp-v1'
+SIGN_RETRY = {
+    "en": {
+        "dark": "The photo is too dark. Try again with more light on the sign.",
+        "blurred": "Hold the phone steady and try another photo.",
+        "unreadable": "I couldn't read the sign. Try centering it in the camera.",
+    },
+    "fr": {
+        "dark": "La photo est trop sombre. Essayez avec plus de lumière sur le panneau.",
+        "blurred": "Tenez le téléphone bien immobile et reprenez la photo.",
+        "unreadable": "Je n’ai pas pu lire le panneau. Essayez de le centrer dans le cadre.",
+    },
+}
 
 
 @dataclass
@@ -58,3 +71,13 @@ def prepare_image(image, enabled=True):
         'sharpness_after': round(float(cv2.Laplacian(result, cv2.CV_64F).var()), 3),
         'source_unchanged': True,
     }, issues)
+
+
+def sign_retry_hint(jpeg: bytes, language: str) -> str:
+    hints = SIGN_RETRY[language]
+    try:
+        with Image.open(io.BytesIO(jpeg)) as frame:
+            issues = prepare_image(frame, enabled=False).issues
+    except OSError:
+        issues = []
+    return hints[next(iter(issues), "unreadable")]

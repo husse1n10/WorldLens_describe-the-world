@@ -21,7 +21,7 @@ VERSION = '0.8.2'
 MANIFEST_NAME = 'runtime-update-v082.json'
 MODEL_PATH = 'models-cache/object_detection_yolox_2022nov.onnx'
 MODEL_SHA256 = 'c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063'
-RUNTIME_FILES = frozenset({
+LEGACY_RUNTIME_FILES = frozenset({
     'app/__init__.py', 'app/answer_policy.py', 'app/arabic_text.py',
     'app/local_models.py', 'app/main.py', 'app/memory.py', 'app/providers.py',
     'web/app.js', 'web/index.html',
@@ -31,6 +31,17 @@ RUNTIME_FILES = frozenset({
     'scripts/summarize_performance.py', 'scripts/apply_update.py',
     'third_party/yolox/LICENSE', 'third_party/yolox/NOTICE.md',
 })
+RUNTIME_FILES = LEGACY_RUNTIME_FILES | {
+    'app/accounts.py', 'app/audit.py', 'app/azure_read.py', 'app/azure_vision.py',
+    'app/chirp_voice.py', 'app/consent.py', 'app/deletion.py', 'app/media.py',
+    'app/middleware.py', 'app/models.py', 'app/notices.py', 'app/privacy.py',
+    'app/repository.py', 'app/scheduling.py', 'app/schema_upgrade.py',
+    'app/sign_straightening.py', 'app/sign_voice.py', 'app/streaming.py',
+    'web/dashboard.css', 'web/dashboard.js', 'web/mobile.css', 'web/mobile.html',
+    'web/mobile.js', 'web/styles.css', 'web/worldlens.svg', 'web/worldlens.webmanifest',
+    'requirements.txt', 'requirements-ai.txt', 'requirements-arabic.txt',
+    'scripts/configure_database.py', 'scripts/create_user.py', 'scripts/init_db.py',
+}
 
 
 def download(url):
@@ -118,7 +129,8 @@ def apply_update(backend, revision=None, fetch=download, archive=None, source=No
         base = f'https://raw.githubusercontent.com/husse1n10/WorldLens_describe-the-world/{revision}/backend/'
     manifest = json.loads(fetch(base + MANIFEST_NAME))
     files = manifest.get('files', {})
-    if manifest.get('version') != VERSION or not isinstance(files, dict) or set(files) != RUNTIME_FILES:
+    if (manifest.get('version') != VERSION or not isinstance(files, dict)
+            or files.keys() not in (RUNTIME_FILES, LEGACY_RUNTIME_FILES)):
         raise ValueError('The update manifest does not match the v0.8.2 runtime patch.')
     models = manifest.get('models', {})
     if models not in ({}, {MODEL_PATH: MODEL_SHA256}):
@@ -185,7 +197,7 @@ def main():
         backup = apply_update(args.backend, args.revision, archive=args.archive, source=args.source)
     except (OSError, ValueError, SyntaxError, RuntimeError, BadZipFile, KeyError) as error:
         parser.exit(1, f'Update not completed: {error}\n')
-    print(f'Updated {len(RUNTIME_FILES)} runtime files to v{VERSION}. Previous source files: {backup}')
+    print(f'Updated WorldLens runtime files to v{VERSION}. Previous source files: {backup}')
     print('Start the backend with your usual command, then refresh the browser. Check for v0.8.2 in Settings.')
 
 

@@ -8,12 +8,12 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
-PIPELINE_REVISION = "evidence-0.8.2.1"
+PIPELINE_REVISION = "evidence-0.8.2.2"
 OCR_MIN_SCORE = 0.65
 MESSAGES = {
     "en": {
         "caption": "I cannot verify the text or numbers suggested by the visual model. Check the detected text separately; OCR can also be wrong.",
-        "no_text": "I could not read the text clearly in this recorded image.",
+        "no_text": "I couldn't read the text clearly. Try a clearer photo.",
         "ocr": "Detected text (may contain OCR errors):",
         "money": "I cannot confirm a denomination or monetary value from this image.",
         "constraint": "I could not produce a reliable description that follows your requested wording. Try a clearer frame or a simpler request.",
@@ -21,7 +21,7 @@ MESSAGES = {
     },
     "fr": {
         "caption": "Je ne peux pas vérifier le texte ou les nombres proposés par le modèle visuel. Consultez le texte détecté séparément ; l’OCR peut aussi se tromper.",
-        "no_text": "Je ne peux pas lire clairement le texte dans cette image enregistrée.",
+        "no_text": "Je n’ai pas pu lire le texte clairement. Essayez une photo plus nette.",
         "ocr": "Texte détecté (peut contenir des erreurs d’OCR) :",
         "money": "Je ne peux pas confirmer une valeur faciale ou monétaire à partir de cette image.",
         "constraint": "Je ne peux pas produire une description fiable respectant la formulation demandée. Essayez une image plus nette ou une demande plus simple.",
@@ -90,7 +90,7 @@ def _question_kind(text):
         r"\b(?:sign|label|word|writing|panneau|etiquette|mot).{0,35}\b(?:mean|means|meaning|signifie|signification)\b|"
         r"\b(?:meaning|signification|signifie).{0,35}\b(?:sign|label|word|panneau|mot)\b|"
         r"\b(?:what|which).{0,50}\b(?:brand|label|says?|number)\b|"
-        r"\b(?:quelle?|que).{0,50}\b(?:marque|etiquette|numero|dit)\b",
+        r"\b(?:quelle?|que).{0,50}\b(?:marque|etiquette|numero|dit|disait)\b",
         text,
     ):
         kind = "read"
@@ -99,6 +99,16 @@ def _question_kind(text):
     else:
         kind = "visual"
     return kind
+
+
+def refers_to_past_photo(question):
+    return bool(re.search(
+        r"\b(?:earlier|previously|before|ago|tout a l'heure|auparavant|avant)\b|"
+        r"\b(?:last|previous|saved|old) (?:sign|photo|picture|image|frame|label|door)\b|"
+        r"\b(?:dernier(?:e)?|precedent(?:e)?|ancien(?:ne)?) (?:panneau|photo|image|etiquette|porte)\b|"
+        r"\b(?:panneau|photo|image|etiquette|porte) (?:precedent(?:e)?|enregistre(?:e)?)\b",
+        folded(question).replace("’", "'"),
+    ))
 
 
 def unsupported_caption(text):

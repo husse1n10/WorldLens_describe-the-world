@@ -249,3 +249,120 @@ test('connection status exposes the Arabic configuration without claiming models
   app.context.fetch=async()=>ok({mode:'local',model:'test',privacy_ready:true,languages:['en','fr'],arabic_text_enabled:true});
   await app.get('connect-form').onsubmit({preventDefault(){}});assert.match(app.get('arabic-status').textContent,/models load when needed/);
 });
+
+for (const provider of ['azure', 'local_fallback']) {
+  test(`explicit Azure image consent reads only the completed frame and labels ${provider}`, async () => {
+    const {app, sent} = setup();
+    assert.equal(app.get('azure-image').hidden, true);
+    app.state.caps.azure_read_consent_version = '2026-11-azure-read-v1';
+    app.get('language').value = 'fr';
+    app.controls();
+    assert.equal(app.get('azure-image').hidden, false);
+    assert.equal(app.get('azure-image').disabled, false);
+
+    const originalFetch = app.context.fetch;
+    app.context.fetch = async (url, options) => {
+      if (!url.endsWith('/azure-read')) return originalFetch(url, options);
+      sent.push({url, options});
+      return ok({answer:'Sortie', language:'fr', expires_at:frame.expires_at, read_provider:provider});
+    };
+    const pending = app.get('azure-image').onclick();
+    app.get('everyone').checked = true;
+    app.get('allow').onclick();
+    assert.equal(sent.length, 0);
+    assert.match(app.get('cloud-copy').textContent, /one face-covered image to Microsoft Azure/);
+    app.get('cloud').checked = true;
+    app.get('allow').onclick();
+    await pending;
+
+    assert.deepEqual(JSON.parse(sent[1].options.body), {
+      decision:'allow', cloud_allowed:true, version:'2026-11-azure-read-v1'
+    });
+    assert.equal(sent[2].options.body.get('scan_mode'), 'read');
+    await app.showImageResult([{...frame, status:'queued'}]);
+    assert.equal(sent.length, 3);
+
+    await app.showImageResult([frame]);
+    await app.showImageResult([frame]);
+    assert.equal(sent.length, 4);
+    assert.equal(sent[3].url, '/analyses/uploaded-frame/azure-read');
+    assert.deepEqual(JSON.parse(sent[3].options.body), {session_id:'image-session', language:'fr'});
+    assert.equal(app.get('image-result').textContent, 'Sortie');
+    assert.match(app.get('image-status').textContent, provider === 'azure' ? /Read with Azure/ : /Read on laptop/);
+  });
+}
+
+test('a late Azure result is discarded after deletion and regular image consent is scoped separately', async () => {
+  const {app, sent} = setup();
+  app.state.caps.azure_read_consent_version = '2026-11-azure-read-v1';
+  app.controls();
+  await agree(app);
+  await app.showImageResult([frame]);
+  photo(app);
+
+  const pending = app.get('azure-image').onclick();
+  app.get('everyone').checked = true;
+  app.get('cloud').checked = true;
+  app.get('allow').onclick();
+  await pending;
+  assert.equal(sent.filter(c => c.url === '/sessions').length, 2);
+
+  const originalFetch = app.context.fetch;
+  let resolve;
+  app.context.fetch = (url, options) => url.endsWith('/azure-read')
+    ? new Promise(done => { resolve = done; })
+    : originalFetch(url, options);
+  const reading = app.showImageResult([frame]);
+  await app.revoke();
+  resolve(ok({answer:'Late text', language:'en', expires_at:frame.expires_at, read_provider:'azure'}));
+  await reading;
+  assert.equal(app.get('image-result').hidden, true);
+  assert.doesNotMatch(app.get('image-result').textContent, /Late text/);
+  assert.equal(app.spoken.length, 0);
+});
+
+test('an unchecked sharing box prevents reusing a previously shared image session', async () => {
+  const {app, sent} = setup();
+  app.state.account = {role:'user', expires_at:frame.expires_at};
+  const first = app.uploadImage();
+  app.get('everyone').checked = true;
+  app.get('admin-share').checked = true;
+  app.get('allow').onclick();
+  await first;
+  app.showImageResult([frame]);
+  photo(app);
+  await agree(app);
+  const decisions = sent.filter(c => c.url.endsWith('/consent')).map(c => JSON.parse(c.options.body).admin_view_allowed);
+  assert.deepEqual(decisions, [true, false]);
+});
+
+test('Azure scene descriptions use a separate consent and preserve the laptop result on failure', async () => {
+  const {app, sent} = setup();
+  app.state.account = {role:'user', expires_at:frame.expires_at};
+  app.state.caps.azure_vision_consent_version = '2026-11-azure-vision-v1';
+  app.controls();
+  assert.equal(app.get('azure-describe-image').hidden, false);
+  const originalFetch = app.context.fetch;
+  app.context.fetch = async (url, options) => {
+    if (!url.endsWith('/azure-describe')) return originalFetch(url, options);
+    sent.push({url, options});
+    return {ok:false, status:503, json:async () => ({detail:'Vision quota reached.'})};
+  };
+  const pending = app.get('azure-describe-image').onclick();
+  app.get('everyone').checked = true;
+  app.get('allow').onclick();
+  assert.equal(sent.length, 0);
+  assert.match(app.get('cloud-copy').textContent, /scene description/);
+  app.get('cloud').checked = true;
+  app.get('allow').onclick();
+  await pending;
+  assert.deepEqual(JSON.parse(sent[1].options.body), {
+    decision:'allow', cloud_allowed:true, version:'2026-11-azure-vision-v1', admin_view_allowed:false
+  });
+  assert.equal(sent[2].options.body.get('scan_mode'), 'describe');
+  await app.showImageResult([frame]);
+  assert.equal(sent[3].url, '/analyses/uploaded-frame/azure-describe');
+  assert.equal(sent.length, 4);
+  assert.match(app.get('image-result').textContent, /Visible text/);
+  assert.match(app.get('image-status').textContent, /laptop result is shown/);
+});

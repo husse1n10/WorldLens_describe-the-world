@@ -24,10 +24,12 @@ STOP_WORDS = set('the a an what was is it i did just in of to where when do does
 # Reading requests name their subject, not a scene that merely resembles text.
 # These are request/context words, never names such as pharmacy or timetable.
 READ_CONTEXT_WORDS = set('say says said mean means meaning sign signs label labels notice notices '
-                         'word words writing text read translate translation show shows shown '
+                         'word words written writing text read translate translation show shows shown '
                          'recorded image images photo photos picture pictures passed earlier recent '
-                         'panneau panneaux etiquette etiquettes avis mot mots texte dit disait signifie '
-                         'signification traduction traduit cette cet l d'.split())
+                         'last previous previously saved old before ago '
+                         'panneau panneaux etiquette etiquettes avis mot mots texte ecrit ecrits dit disait signifie '
+                         'signification traduction traduit cette cet l d dernier derniere precedent precedente '
+                         'ancien ancienne enregistre enregistree avant auparavant tout heure'.split())
 
 
 def reading_subjects(question, translated):

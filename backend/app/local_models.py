@@ -35,7 +35,7 @@ from .arabic_text import (
     merge_evidence,
     translation_is_usable,
 )
-from .assistance import COPY, requests_crossing_decision
+from .assistance import COPY, question_guard
 from .image_processing import prepare_image
 from .models import utcnow
 from .object_detection import (
@@ -50,6 +50,7 @@ from .object_detection import (
 from .providers import ProviderError
 from .scheduling import InferenceGate
 from .schemas import OcrRegion, SceneResult, TextTranslation
+from .sign_straightening import read_with_straightening, recover_room_labels
 from .telemetry import ModelTelemetry, measured
 
 OBJECT_WORDS = (
@@ -269,6 +270,9 @@ class LocalModels:
         return self._latin_ocr(image)
 
     def _text_readings(self, evidence, language, cached=None):
+        return self._render_text_readings((region.text for region in evidence), language, cached)
+
+    def _render_text_readings(self, texts, language, cached=None):
         lines, translations, saved = [], [], {}
         for item in (cached or [])[:30]:
             try:
@@ -277,28 +281,40 @@ class LocalModels:
                     saved[entry.source_text] = entry.english
             except (ValidationError, TypeError, ValueError):
                 continue
-        for region in evidence:
-            if not has_arabic(region.text):
-                lines.append(region.text)
+        for text in texts:
+            if not has_arabic(text):
+                lines.append(text)
                 continue
             # Measured stable dropped zeros: agreement cannot validate these numbers.
-            if any(c.isdecimal() for c in region.text):
+            if any(c.isdecimal() for c in text):
                 lines.append('Arabic text detected, but its numbers are not reliable enough to read.' if language == 'en'
                              else 'Texte arabe détecté, mais ses nombres ne sont pas assez fiables pour être lus.')
                 continue
-            english = saved.get(region.text) or self.translate(region.text, 'ar', 'en').strip()
+            english = saved.get(text) or self.translate(text, 'ar', 'en').strip()
             translated = self.translate(english, 'en', language).strip() if language != 'en' else english
             if (len(english) > 500 or len(translated) > 400
-                    or not translation_is_usable(region.text, english)
-                    or not translation_is_usable(region.text, translated, language)):
+                    or not translation_is_usable(text, english)
+                    or not translation_is_usable(text, translated, language)):
                 lines.append('Arabic text detected, but I could not translate it reliably.' if language == 'en'
                              else 'Texte arabe détecté, mais je ne peux pas le traduire de façon fiable.')
                 continue
-            translations.append(TextTranslation(source_text=region.text, english=english, text=translated,
+            translations.append(TextTranslation(source_text=text, english=english, text=translated,
                                                  language=language, model_revision=TRANSLATION_REVISION))
             prefix = 'Translation from Arabic (may contain errors): ' if language == 'en' else 'Traduction de l’arabe (peut contenir des erreurs) : '
             lines.append(prefix + translated)
         return lines, translations
+
+    async def render_reading(self, texts, language):
+        lines, _ = await self.run(self._render_text_readings, texts, language, priority=0)
+        return MESSAGES[language]["ocr"] + " “" + " / ".join(lines)[:900] + "”"
+
+    def _read_photo(self, jpeg):
+        with Image.open(io.BytesIO(jpeg)) as image:
+            evidence, _ = read_with_straightening(image.convert("RGB"), self._ocr)
+            return [region.text for region in evidence]
+
+    async def read_photo(self, jpeg):
+        return await self.run(self._read_photo, jpeg, priority=0)
 
     def _latin_ocr(self, image):
         import onnxruntime
@@ -340,7 +356,21 @@ class LocalModels:
                 evidence.append(region)
             if len(evidence) == 30:
                 break
-        return evidence
+        return recover_room_labels(image, evidence, lambda crop: self._recognize_room_line(crop, engine_name))
+
+    def _recognize_room_line(self, crop, engine_name):
+        pixels = np.asarray(crop)[:, :, ::-1].copy()
+        if engine_name == "rapidocr":
+            output = self.ocr(pixels, use_det=False, use_cls=False, use_rec=True)
+            if not output.txts or not len(output.scores):
+                return None
+            text, score = output.txts[0], output.scores[0]
+        else:
+            readings, _ = self.ocr.text_recognizer([pixels])
+            if not readings:
+                return None
+            text, score = readings[0]
+        return text.strip(), float(score)
 
     @measured("vision", lambda self, *args: self.cloud is None if self.settings.ai_mode == "hf_space" else self.vision is None)
     def _vision(self, path, prompt):
@@ -398,7 +428,7 @@ class LocalModels:
         with Image.open(path) as image:
             original = image.convert('RGB')
         prepared = prepare_image(original, getattr(self.settings, 'image_enhancement_enabled', False))
-        evidence = self._ocr(original)
+        evidence, rectification = read_with_straightening(original, self._ocr)
         detected, detector_ready = self._visual_evidence(prepared, options.language)
         structured = getattr(self.settings, 'object_detection_enabled', False)
         fallback = evidence_summary(detected, evidence, *original.size, options.language) if structured else None
@@ -458,6 +488,7 @@ class LocalModels:
             description=translated,
             readable_text=ocr,
             ocr_evidence=evidence,
+            ocr_rectification=rectification,
             ocr_profile=self._ocr_profile(),
             text_translations=translations,
             pipeline_revision=PIPELINE_REVISION,
@@ -503,20 +534,17 @@ class LocalModels:
             # Only the opt-in offline evaluation uses this in-memory trace.
             # Normal API requests never persist/log prompts, OCR or raw answers.
             trace.update(original=question, translated=english, intent=asdict(intent), attempts=[])
-        if requests_crossing_decision(english) or re.search(
-            r"\b(?:safe|navigate)\b|\b(?:can|should|may) I (?:walk|go|move)\b", english, re.I
-        ):
+        guard = question_guard(english)
+        if guard == "crossing":
             return COPY[language]["crossing"]
-        if re.search(
-            r"\b(?:who is|who are|identify (?:this|that|the) (?:person|woman|man))\b", english, re.I
-        ):
+        if guard == "identity":
             return self.translate(
                 "I do not identify people. I can describe visible objects in the image.", "en", language
             )
         evidence = self._reuse_ocr(path, snapshot)
         if evidence is None:
             with Image.open(path) as image:
-                evidence = self._ocr(image.convert("RGB"))
+                evidence, _ = read_with_straightening(image.convert("RGB"), self._ocr)
         ocr = [region.text for region in evidence]
         if trace is not None:
             trace["ocr"] = [region.model_dump() for region in evidence]

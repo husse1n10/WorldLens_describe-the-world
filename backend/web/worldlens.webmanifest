@@ -1,0 +1,14 @@
+{
+  "id": "/app",
+  "name": "WorldLens",
+  "short_name": "WorldLens",
+  "description": "Read signs and hear answers about what your camera saw.",
+  "start_url": "/app",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
+  "icons": [
+    {"src": "/static/worldlens.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable"}
+  ]
+}

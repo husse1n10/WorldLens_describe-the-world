@@ -149,6 +149,12 @@ class OcrRegion(StrictModel):
     model_revision: str = Field(default="", max_length=100)
 
 
+class OcrRectification(StrictModel):
+    width: int = Field(ge=32, le=1280)
+    height: int = Field(ge=32, le=1280)
+    inverse: list[FiniteFloat] = Field(min_length=9, max_length=9, description="Row-major homography from corrected pixels to source pixels")
+
+
 class TextTranslation(StrictModel):
     source_text: str = Field(min_length=1, max_length=500)
     english: str = Field(min_length=1, max_length=500)
@@ -162,6 +168,7 @@ class SceneResult(StrictModel):
     objects: list[Observation] = Field(default_factory=list, max_length=40)
     readable_text: list[ShortText] = Field(default_factory=list, max_length=30)
     ocr_evidence: list[OcrRegion] = Field(default_factory=list, max_length=30)
+    ocr_rectification: OcrRectification | None = None
     pipeline_revision: str = Field(default="", max_length=50)
     ocr_profile: str = Field(default="", max_length=100)
     text_translations: list[TextTranslation] = Field(default_factory=list, max_length=30)
@@ -186,6 +193,7 @@ class QuestionRequest(BaseModel):
     question: str = Field(min_length=1, max_length=1000)
     language: Language = "en"
     recent_seconds: int = Field(default=300, ge=10, le=86400)
+    live_camera: bool = Field(default=False, strict=True)
 
     @model_validator(mode="after")
     def one_source(self):
@@ -194,10 +202,20 @@ class QuestionRequest(BaseModel):
         return self
 
 
+class AzureImageRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    session_id: UUID
+    language: Literal["en", "fr"] = "en"
+
+
 class ConsentRequest(BaseModel):
     decision: Literal["allow", "deny"]
     cloud_allowed: bool = False
-    version: Literal["2026-10-v1"] = "2026-10-v1"
+    admin_view_allowed: bool = Field(default=False, strict=True)
+    version: Literal[
+        "2026-10-v1", "2026-11-azure-read-v1", "2026-11-azure-sign-v1", "2026-11-azure-vision-v1",
+        "2026-11-azure-question-v1",
+    ] = "2026-10-v1"
 
 
 class WebRTCOffer(BaseModel):

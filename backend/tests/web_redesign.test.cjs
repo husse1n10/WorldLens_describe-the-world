@@ -65,6 +65,48 @@ test('turning off automatic speech retains the answer and its replay metadata', 
   assert.equal(app.get('speak').disabled,false);
 });
 
+test('Piper plays a new answer and replays it from Memory', async () => {
+  const app = client();
+  app.state.polling = true;
+  app.state.caps = {piper_answers: true};
+  app.get('question').value = question.question;
+  const calls = [], players = [];
+  app.context.atob = atob;
+  app.context.Audio = class {
+    addEventListener() {}
+    async play() { players.push(this.src); }
+    pause() {}
+  };
+  app.context.fetch = async (url, options) => {
+    calls.push([url, JSON.parse(options.body)]);
+    return url === '/questions' ? ok(question) : ok({
+      text: 'Une réponse.', language: 'fr', expires_at: question.expires_at, audio_wav: 'UklGRg==',
+    });
+  };
+  await app.ask();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(players.length, 1);
+  app.renderQuestions([question]);
+  await app.state.questions.get(question.id).read.onclick();
+  assert.equal(players.length, 2);
+  assert.equal(app.spoken.length, 0);
+  assert.deepEqual(calls.slice(1), Array.from({length: 2}, () => [
+    '/speech-text?piper=true', {question_id: question.id, language: 'fr'},
+  ]));
+});
+
+test('a pending answer voice stays stopped when its response arrives late', async () => {
+  const app = client();
+  app.state.caps = {piper_answers: true};
+  let finish;
+  app.context.fetch = () => new Promise(resolve => { finish = resolve; });
+  const pending = app.readQuestion(question.id, question.language);
+  app.get('silence').onclick();
+  finish(ok({text: 'Late answer', expires_at: question.expires_at}));
+  await pending;
+  assert.equal(app.spoken.length, 0);
+});
+
 test('asking about a selected frame sends its identifier instead of session retrieval', async () => {
   const app=client(); app.state.polling=true; app.state.selected=frame.id; app.get('question').value='Read it';
   let body; app.context.fetch=async(_url,opts)=>{body=JSON.parse(opts.body);return ok({id:'q',answer:'OPEN',language:'en',expires_at:'2099-01-01T00:00:00Z',sources:[]});};
@@ -95,6 +137,52 @@ test('local consent can start only after explicit agreement', async () => {
 test('capture stays disabled with a missing face model but stopped dashboard memory can open', () => {
   const app=client(); app.state.caps={privacy_ready:false}; app.controls(); assert.equal(app.get('start').disabled,true);
   app.get('role').value='viewer'; app.controls(); assert.equal(app.get('start').disabled,false);
+});
+
+for (const useRelay of [false, true]) test(`camera status distinguishes permission, connecting, live, and stopped (${useRelay ? 'TURN' : 'LAN'})`, async () => {
+  const app = client();
+  app.state.caps = {privacy_ready:true, cloud_processing:false, webrtc_turn:useRelay};
+  app.state.polling = true;
+  app.controls();
+  const turnConfig = {iceServers:[{urls:'turn:example.com:3478?transport=tcp', username:'test', credential:'test'}], iceTransportPolicy:'relay'};
+  let grantCamera, answerOffer, stopped = 0;
+  const track = {addEventListener(){}, stop(){stopped++;}};
+  app.context.navigator.mediaDevices = {getUserMedia:() => new Promise(resolve => grantCamera = resolve)};
+  app.context.RTCPeerConnection = class {
+    constructor(ice) {
+      assert.deepEqual(JSON.parse(JSON.stringify(ice)), useRelay ? turnConfig : {iceServers:[]});
+    }
+    connectionState = 'new';
+    iceGatheringState = 'complete';
+    addTrack() {}
+    async createOffer() { return {type:'offer', sdp:'test offer'}; }
+    async setLocalDescription(offer) { this.localDescription = offer; }
+    async setRemoteDescription() { this.connectionState = 'connected'; this.onconnectionstatechange(); }
+    close() {}
+  };
+  app.context.fetch = async url => {
+    if (url === '/sessions') return ok({id:'camera-session'});
+    if (url.endsWith('/ice')) { assert.equal(useRelay, true); return ok(turnConfig); }
+    if (url.endsWith('/webrtc')) return new Promise(resolve => answerOffer = resolve);
+    return ok({});
+  };
+
+  const pending = app.start();
+  await new Promise(resolve => setImmediate(resolve));
+  app.get('everyone').checked = true;
+  app.get('allow').onclick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(app.get('live-status').textContent, /Waiting for camera permission/);
+
+  grantCamera({getTracks:() => [track], getVideoTracks:() => [track]});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(app.get('live-status').textContent, /Camera on.*Connecting/);
+  answerOffer(ok({type:'answer', sdp:'test answer'}));
+  await pending;
+  assert.equal(app.get('live-status').textContent, 'Camera live');
+  await app.stopStream();
+  assert.equal(app.get('live-status').textContent, 'Camera off');
+  assert.equal(stopped, 1);
 });
 
 test('mode and language remain locked during a stream and microphone capture', () => {
@@ -133,6 +221,35 @@ test('hiding the page during microphone permission discards a late grant', async
   grant({getTracks:()=>[{stop(){stopped++;}}]}); await pending; assert.equal(stopped,1); assert.equal(app.state.audio,null);
 });
 
+test('voice status announces recording, transcription, and when to review the question', async () => {
+  const app = client();
+  app.state.caps = {voice_input:true};
+  app.controls();
+  let grantMicrophone, transcribe;
+  app.context.navigator.mediaDevices = {getUserMedia:() => new Promise(resolve => grantMicrophone = resolve)};
+  app.context.MediaRecorder = class {
+    static isTypeSupported() { return true; }
+    start() { this.state = 'recording'; }
+  };
+  app.context.window.MediaRecorder = app.context.MediaRecorder;
+  app.context.fetch = () => new Promise(resolve => transcribe = resolve);
+
+  const permission = app.record();
+  assert.match(app.get('voice-hint').textContent, /Waiting for microphone permission/);
+  grantMicrophone({getTracks:() => [{stop(){}}]});
+  await permission;
+  assert.match(app.get('voice-hint').textContent, /Recording/);
+  const recorder = app.state.recorder;
+  recorder.state = 'inactive';
+  const pending = recorder.onstop();
+  assert.match(app.get('voice-hint').textContent, /Transcribing your question/);
+  transcribe(ok({text:'What is on the sign?'}));
+  await pending;
+  assert.match(app.get('voice-hint').textContent, /Transcript ready.*Ask assistant/);
+  assert.equal(app.get('question').value, 'What is on the sign?');
+  assert.equal(app.document.activeElement, app.get('question'));
+});
+
 test('successful connection clears the password field and collapses setup', async () => {
   const app=client(); app.state.allowed=false; app.state.session=null; app.controls(); app.get('token').value='public-test-value';
   app.context.fetch=async()=>ok({mode:'local',model:'test model',privacy_ready:true,voice_input:true,languages:['en','fr'],retention_minutes:15});
@@ -153,4 +270,71 @@ test('completed keyboard submission restores Ask focus only when it was lost to 
   const pending=app.ask(); app.document.activeElement=app.document.body;
   answer(ok({id:'q',answer:'OPEN',language:'en',expires_at:'2099-01-01T00:00:00Z',sources:[]})); await pending;
   assert.equal(app.document.activeElement,app.get('ask'));
+});
+
+test('account-mode browser signs in with a password and clears user data on sign-out', async () => {
+  const app = client({authMode:'accounts'});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(app.get('token-label').hidden, true);
+  assert.equal(app.get('username-label').hidden, false);
+  assert.equal(app.get('connect-copy').textContent, 'Sign in');
+  assert.equal(app.get('signup-toggle').hidden, true);
+  app.get('username').value = 'monitor';
+  app.get('password').value = 'test-only password';
+  const requests = [];
+  app.context.fetch = async (url, options) => {
+    requests.push({url, options});
+    const data = url === '/auth/login'
+      ? {access_token:'mock-login', username:'monitor', role:'admin', expires_at:'2099-01-01T00:00:00Z'}
+      : url === '/auth/users' ? {items:[{username:'alice', role:'user'}]}
+        : {mode:'local', languages:['en', 'fr'], privacy_ready:true};
+    return {ok:true, status:url === '/auth/logout' ? 204 : 200, json:async () => data};
+  };
+
+  await app.get('connect-form').onsubmit({preventDefault(){}});
+  assert.equal(requests[0].url, '/auth/login');
+  assert.equal(JSON.parse(requests[0].options.body).username, 'monitor');
+  assert.equal(requests[1].options.headers.Authorization, 'Bearer mock-login');
+  assert.equal(app.get('password').value, '');
+  assert.equal(app.get('admin-accounts').hidden, false);
+  await app.get('load-accounts').onclick();
+  assert.match(app.get('account-list').textContent, /alice/);
+
+  await app.get('sign-out').onclick();
+  assert.equal(requests.at(-1).url, '/auth/logout');
+  assert.equal(requests.at(-1).options.headers.Authorization, 'Bearer mock-login');
+  assert.equal(app.state.token, '');
+  assert.equal(app.state.session, null);
+  assert.equal(app.get('admin-accounts').hidden, true);
+  assert.equal(app.get('account-list').textContent, '');
+});
+
+test('browser signup checks the repeated password and returns to sign-in after creation', async () => {
+  const app = client({authMode:'accounts', signupEnabled:true});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(app.get('signup-toggle').hidden, false);
+  app.get('signup-toggle').onclick();
+  assert.equal(app.get('confirm-password-label').hidden, false);
+  assert.equal(app.get('password').autocomplete, 'new-password');
+  app.get('username').value = 'New.User';
+  app.get('password').value = 'test-only long password';
+  app.get('confirm-password').value = 'a different password';
+  const requests = [];
+  app.context.fetch = async (url, options) => {
+    requests.push({url, body:JSON.parse(options.body)});
+    return ok({username:'new.user'});
+  };
+  await app.get('connect-form').onsubmit({preventDefault(){}});
+  assert.equal(requests.length, 0);
+  assert.match(app.get('error').textContent, /Passwords do not match/);
+
+  app.get('confirm-password').value = app.get('password').value;
+  await app.get('connect-form').onsubmit({preventDefault(){}});
+  assert.deepEqual(requests, [{url:'/auth/register', body:{username:'New.User', password:'test-only long password'}}]);
+  assert.equal(app.get('username').value, 'new.user');
+  assert.equal(app.get('confirm-password-label').hidden, true);
+  assert.equal(app.get('password').value, '');
+  assert.equal(app.get('confirm-password').value, '');
+  assert.equal(app.get('connect-copy').textContent, 'Sign in');
+  assert.match(app.get('connection-status').textContent, /Account created/);
 });

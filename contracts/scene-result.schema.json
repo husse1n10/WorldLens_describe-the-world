@@ -342,6 +342,40 @@
       "title": "Observation",
       "type": "object"
     },
+    "OcrRectification": {
+      "additionalProperties": false,
+      "properties": {
+        "width": {
+          "maximum": 1280,
+          "minimum": 32,
+          "title": "Width",
+          "type": "integer"
+        },
+        "height": {
+          "maximum": 1280,
+          "minimum": 32,
+          "title": "Height",
+          "type": "integer"
+        },
+        "inverse": {
+          "description": "Row-major homography from corrected pixels to source pixels",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 9,
+          "minItems": 9,
+          "title": "Inverse",
+          "type": "array"
+        }
+      },
+      "required": [
+        "width",
+        "height",
+        "inverse"
+      ],
+      "title": "OcrRectification",
+      "type": "object"
+    },
     "OcrRegion": {
       "additionalProperties": false,
       "properties": {
@@ -513,6 +547,17 @@
       "maxItems": 30,
       "title": "Ocr Evidence",
       "type": "array"
+    },
+    "ocr_rectification": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/OcrRectification"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "pipeline_revision": {
       "default": "",
