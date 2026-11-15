@@ -401,18 +401,32 @@ function signLetterBand({gray, width, height}) {
   return tallest;
 }
 
-function signFrameMoving({gray, width, height, brightness}, previous, region) {
+function signFrameMoving({gray, width, height, brightness}, previous, region, dx = 0, dy = 0) {
   if (previous?.width !== width || previous.height !== height) return false;
-  const lightChange = brightness - previous.brightness;
-  const {left = 0, right = width - 1, top = 0, bottom = height - 1} = region || {};
+  const left = Math.max(region?.left ?? 0, dx), right = Math.min(region?.right ?? width - 1, width - 1 + dx);
+  const top = Math.max(region?.top ?? 0, dy), bottom = Math.min(region?.bottom ?? height - 1, height - 1 + dy);
+  if (left > right || top > bottom) return true;
+  const pixels = (right - left + 1) * (bottom - top + 1);
+  const offset = dy * width + dx;
+  let lightChange = brightness - previous.brightness;
+  if (region) {
+    let total = 0;
+    for (let y = top; y <= bottom; y++) {
+      for (let x = left; x <= right; x++) {
+        const i = y * width + x;
+        total += gray[i] - previous.gray[i - offset];
+      }
+    }
+    lightChange = total / pixels;
+  }
   let difference = 0;
   for (let y = top; y <= bottom; y++) {
     for (let x = left; x <= right; x++) {
       const index = y * width + x;
-      difference += Math.abs(gray[index] - previous.gray[index] - lightChange);
+      difference += Math.abs(gray[index] - previous.gray[index - offset] - lightChange);
     }
   }
-  return difference / ((right - left + 1) * (bottom - top + 1)) >= (region ? 12 : 6);
+  return difference / pixels >= (region ? 18 : 6);
 }
 
 function signFramingCue(frame, previous) {
@@ -425,15 +439,21 @@ function signFramingCue(frame, previous) {
   return band < Math.max(6, Math.round(Math.max(width, height) * 0.034)) ? "closer" : "steady";
 }
 
-function locateSignText({gray, width, height}) {
+function locateSignText({gray, width, height}, previousBand) {
   const maxGap = Math.max(8, Math.round(Math.min(width, height) * .12));
-  let band = null, best = null;
+  let band = null, best = null, bestScore = 0;
 
   function finishBand() {
     if (!band) return;
     const {left, right, top, bottom, strength} = band;
     const rows = bottom - top + 1;
-    if (rows >= 4 && rows <= height * .36 && strength > (best?.strength || 0)) {
+    const x = (left + right) / (2 * width), y = (top + bottom) / (2 * height);
+    const centerDistance = Math.hypot(x - .5, y - .5);
+    const trackingDistance = previousBand
+      ? Math.hypot(x - (previousBand.left + previousBand.right) / (2 * width),
+        y - (previousBand.top + previousBand.bottom) / (2 * height)) : 0;
+    const score = strength / (.2 + centerDistance + .8 * trackingDistance);
+    if (rows >= 4 && rows <= height * .36 && score > bestScore) {
       // Letter strokes change within the line. Borders and plain vertical stripes do not.
       let crossStrokes = 0;
       for (let x = left; x <= right; x++) {
@@ -443,7 +463,10 @@ function locateSignText({gray, width, height}) {
           break;
         }
       }
-      if (crossStrokes >= Math.max(4, (right - left) * .12)) best = band;
+      if (crossStrokes >= Math.max(4, (right - left) * .12)) {
+        best = band;
+        bestScore = score;
+      }
     }
     band = null;
   }
@@ -471,22 +494,29 @@ function locateSignText({gray, width, height}) {
   return best;
 }
 
-function guidedSignFraming(frame, previous) {
+function guidedSignFraming(frame, previous, previousBand) {
   const {width, height, brightness, sharpness} = frame;
   if (brightness < 46) return {cue: "dark"};
-  if (signFrameMoving(frame, previous)) return {cue: "moving"};
-  const band = locateSignText(frame);
+  const tracking = previous?.width === width && previous.height === height ? previousBand : null;
+  const band = locateSignText(frame, tracking);
   if (!band || sharpness < 32) return {cue: brightness >= 238 ? "glare" : "search"};
-  if (signFrameMoving(frame, previous, band)) return {cue: "moving"};
-  if (band.bottom - band.top + 1 < Math.max(5, Math.round(Math.min(width, height) * .036))) return {cue: "closer"};
+  if (band.bottom - band.top + 1 < Math.max(5, Math.round(Math.min(width, height) * .036))) return {cue: "closer", band};
 
   const x = (band.left + band.right) / (2 * width), y = (band.top + band.bottom) / (2 * height);
-  if (band.right - band.left > width * .93) return {cue: "wider"};
+  if (band.right - band.left > width * .90) return {cue: "wider", band};
   const horizontal = x < .31 || band.left < width * .045 ? "left" : x > .69 || band.right > width * .955 ? "right" : null;
   const vertical = y < .29 || band.top < height * .045 ? "up" : y > .71 || band.bottom > height * .955 ? "down" : null;
-  if (horizontal && (!vertical || Math.abs(x - .5) >= Math.abs(y - .5))) return {cue: horizontal};
-  if (vertical) return {cue: vertical};
-  return {cue: "ready", x, y};
+  if (horizontal && (!vertical || Math.abs(x - .5) >= Math.abs(y - .5))) return {cue: horizontal, band};
+  if (vertical) return {cue: vertical, band};
+  if (tracking) {
+    // Align small hand movements before comparing the text. The capture timer
+    // still measures drift from the first centered frame.
+    const dx = Math.round((band.left + band.right - tracking.left - tracking.right) / 2);
+    const dy = Math.round((band.top + band.bottom - tracking.top - tracking.bottom) / 2);
+    if (Math.hypot(dx, dy) > Math.max(4, Math.min(width, height) * .035)
+      || signFrameMoving(frame, previous, band, dx, dy)) return {cue: "moving", band};
+  }
+  return {cue: "ready", x, y, band};
 }
 
 async function captureSignBurst(video, signal) {

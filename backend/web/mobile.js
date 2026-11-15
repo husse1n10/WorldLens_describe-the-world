@@ -55,7 +55,7 @@ window.worldLensMobile = (() => {
       up: "Tilt your phone slightly up.",
       down: "Tilt your phone slightly down.",
       wider: "Try a wider view of the sign.",
-      ready: "Hold still.",
+      ready: "Text detected. Hold still.",
     },
     fr: {
       checking: "Visez le panneau. Vérification de l’image.",
@@ -71,7 +71,7 @@ window.worldLensMobile = (() => {
       up: "Inclinez légèrement le téléphone vers le haut.",
       down: "Inclinez légèrement le téléphone vers le bas.",
       wider: "Cadrez le panneau plus largement.",
-      ready: "Gardez le téléphone immobile.",
+      ready: "Texte détecté. Ne bougez plus.",
     },
   };
   const questionStates = {
@@ -373,7 +373,7 @@ window.worldLensMobile = (() => {
     if (!framing || !framingSpeechEnabled() || speechBusy()) return;
     const cue = framing.hint || "checking";
     const now = performance.now();
-    if (!immediate && (cue === "checking" || cue === framing.spoken || now < framing.nextSpeech)) return;
+    if (!immediate && (cue === "checking" || cue === framing.spoken || (cue !== "ready" && now < framing.nextSpeech))) return;
     framing.spoken = cue;
     framing.nextSpeech = now + 4000;
     const language = $("language").value;
@@ -413,18 +413,16 @@ window.worldLensMobile = (() => {
       return; // Wait for the next camera frame after a stream or orientation change.
     }
     const frame = signFrameMetrics(pixels);
-    const position = guidedArmed ? guidedSignFraming(frame, framing.previous) : null;
+    const position = guidedArmed ? guidedSignFraming(frame, framing.previous, framing.previousBand) : null;
     const cue = position?.cue || signFramingCue(frame, framing.previous);
     framing.previous = frame;
+    framing.previousBand = position?.band;
     if (guidedArmed) {
       const now = performance.now(), ready = framing.ready;
       if (cue !== "ready") framing.ready = null;
       else if (!ready || Math.hypot(ready.x - position.x, ready.y - position.y) > .04) {
         framing.ready = {x: position.x, y: position.y, since: now, frames: 1};
-      } else if (++ready.frames >= 4 && now - ready.since >= 1000) {
-        void readSign();
-        return;
-      }
+      } else ready.frames++;
     }
     const guide = $("sign-aim-guide");
     const scale = Math.min(video.clientWidth / video.videoWidth, video.clientHeight / video.videoHeight) * (1 - 2 * SIGN_FRAME_INSET);
@@ -433,13 +431,20 @@ window.worldLensMobile = (() => {
     guide.hidden = !scale;
     if (framing.pending !== cue) {
       framing.pending = cue;
-      return;
+      if (cue !== "ready") return;
     }
     if (framing.hint !== cue) {
       framing.hint = cue;
       showFramingCopy();
     }
     speakFramingCue();
+    const ready = framing.ready;
+    if (guidedArmed && ready?.frames >= 4) {
+      const elapsed = performance.now() - ready.since;
+      // Give the text cue time to finish, with a deadline for browsers that stall speech.
+      const waitingForSpeech = framingSpeechEnabled() && (framing.spoken !== "ready" || speechBusy());
+      if (elapsed >= 1000 && (!waitingForSpeech || elapsed >= 2500)) void readSign();
+    }
   }
 
   function renderSignFraming(video, signOn, active, stage) {
