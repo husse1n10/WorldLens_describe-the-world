@@ -5,8 +5,9 @@ const path = require('node:path');
 const vm = require('node:vm');
 const {client} = require('./support/web_client.cjs');
 
+const mobileSource = fs.readFileSync(path.join(__dirname, '../web/mobile.js'), 'utf8');
 const context = vm.createContext({window: {}});
-vm.runInContext(fs.readFileSync(path.join(__dirname, '../web/mobile.js'), 'utf8'), context);
+vm.runInContext(mobileSource, context);
 
 test('spoken photo choices accept common English and French ordinals and numbers', () => {
   const index = context.spokenPhotoIndex;
@@ -132,7 +133,73 @@ test('guided capture waits on blanks, repeated stripes, weak text, and movement'
   assert.equal(guidedSignFraming(signFrameMetrics(sample([150]))).cue, 'search');
   assert.equal(guidedSignFraming(signFrameMetrics(framingSample())).cue, 'search');
   assert.equal(guidedSignFraming(signFrameMetrics(printedSign({background: 178, ink: 165}))).cue, 'search');
-  assert.equal(guidedSignFraming(signFrameMetrics(printedSign({x: .6})), previous).cue, 'moving');
+  const {band} = guidedSignFraming(previous);
+  assert.equal(guidedSignFraming(signFrameMetrics(printedSign({x: .6})), previous, band).cue, 'moving');
+});
+
+function guidedCamera({speechDuration = 1200} = {}) {
+  const {signFrameMetrics, guidedSignFraming} = client().context;
+  const state = {view: 'sign', media: {}, allowed: true, speechRequest: null};
+  const video = {readyState: 2, videoWidth: 240, videoHeight: 160, clientWidth: 240, clientHeight: 160, currentTime: 0};
+  const spoken = [], elements = new Map(), captures = [], cueTimes = [];
+  let now = 0, speechEnds = 0, pixels;
+  const runtime = vm.createContext({
+    window: {speechSynthesis: {get speaking() { return now < speechEnds; }}},
+    state, document: {hidden: false}, performance: {now: () => now}, SIGN_FRAME_INSET: .1,
+    $(id) {
+      if (!elements.has(id)) elements.set(id, {checked: true, value: 'en', dataset: {}, style: {}, setAttribute() {}});
+      return elements.get(id);
+    },
+    sampleSignFrame: () => pixels,
+    signFrameMetrics, guidedSignFraming,
+    say(message) {
+      spoken.push(message);
+      cueTimes.push(now);
+      speechEnds = now + speechDuration;
+    },
+    readSign() {
+      assert.equal(runtime.window.worldLensMobile.beginSignCapture(), true);
+      state.signRead = {};
+      captures.push(now);
+    },
+  });
+  const publicMethods = '  return {\n    init, render,';
+  assert.ok(mobileSource.includes(publicMethods));
+  vm.runInContext(mobileSource.replace(publicMethods, `  return {
+    sampleGuided(video, framing) {
+      guidedArmed = true;
+      signFraming = framing;
+      checkSignFrame(video, framing);
+    },
+    init, render,`), runtime);
+  const framing = {media: state.media, nextSpeech: 0};
+  return {spoken, captures, cueTimes, step(frame) {
+    now += 350;
+    video.currentTime += .35;
+    pixels = frame;
+    runtime.window.worldLensMobile.sampleGuided(video, framing);
+  }};
+}
+
+test('guided capture confirms text through handheld jitter and waits for the spoken cue before one photo', () => {
+  const camera = guidedCamera();
+  camera.step(printedSign({x: .19}));
+  for (let i = 0; i < 6; i++) camera.step(printedSign({x: i % 2 === 0 ? .39 : .59}));
+  assert.deepEqual(camera.captures, []);
+  assert.ok(camera.spoken.includes('Hold the camera steady.'));
+  for (const x of [.495, .5, .506, .497, .51, .5, .49, .497]) camera.step(printedSign({x}));
+  assert.equal(camera.spoken.filter(cue => cue === 'Text detected. Hold still.').length, 1);
+  assert.equal(camera.captures.length, 1);
+  assert.ok(camera.cueTimes[1] - camera.cueTimes[0] < 4000);
+  assert.ok(camera.captures[0] - camera.cueTimes[1] >= 1200);
+});
+
+test('guided capture can take a photo when the browser keeps reporting busy speech', () => {
+  const camera = guidedCamera({speechDuration: Infinity});
+  for (let i = 0; i < 8; i++) camera.step(printedSign());
+  assert.deepEqual(camera.captures, []);
+  camera.step(printedSign());
+  assert.equal(camera.captures.length, 1);
 });
 
 function cameraBurst(onWait) {
