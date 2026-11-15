@@ -9,7 +9,7 @@ const state = {token: "", authMode: "legacy", signupEnabled: false, registering:
   view: "live", deleting: false, deletePending: false, recordRequest: false, recordJob: null, voiceFeedback: "",
   answerId: null, answerLanguage: "en", answerExpires: null, playback: 0, timer: null,
   clock: null, speechExpires: null, speechAudio: null, speechRequest: null, speechReplay: null, candidates: [], selectedFrame: null, statusPolling: false,
-  signCamera: false, signRead: null, signResult: null,
+  signCamera: false, signRead: null, signResult: null, notices: [], noticeResult: null,
   imageSession: false, imageConsentVersion: null, imageAdminShare: false, imageSequence: 0, imageJob: null, imageResult: null};
 let requests = new AbortController();
 // Server time handles phone/laptop clock differences. Elapsed monotonic time
@@ -81,6 +81,8 @@ function expireMemory() {
   if (state.signResult && expired(state.signResult.expires_at)) {
     clearSignResult(); signStatus("Sign text expired. Take another photo to read it again.", "retry");
   }
+  state.notices = state.notices.filter(notice => !expired(notice.expires_at));
+  if (state.noticeResult?.expires_at && expired(state.noticeResult.expires_at)) clearNoticeResult();
   mobile?.expireSigns();
   controls();
 }
@@ -153,6 +155,7 @@ function controls() {
   $("video-caption").hidden = !$("video").srcObject;
   $("video-caption").textContent = viewer ? "Detected faces covered" : "Local camera preview";
   $("live-status").setAttribute("data-live", String(state.pc?.connectionState === "connected"));
+  renderNoticeControls();
   mobile?.render();
 }
 function showView(view, focus = true) {
@@ -270,6 +273,8 @@ function clearMemory() {
   state.speechReplay = null;
   for (const record of state.frames.values()) if (record.url) URL.revokeObjectURL(record.url);
   state.frames.clear(); state.questions.clear(); state.signature = ""; state.questionSignature = "";
+  state.notices = []; clearNoticeResult();
+  if ($("notice-name")) { $("notice-name").value = ""; $("notice-tools").open = false; }
   state.selected = null; state.selectedFrame = null; state.canManage = true; clearAnswer();
   $("timeline").replaceChildren(emptyState("No frames in this session", "Start a consented camera session to build temporary visual memory."));
   $("question-history").replaceChildren(emptyState("No questions yet", "Your unexpired questions will appear here."));
@@ -289,15 +294,15 @@ function resetImageTest() {
   $("image-file").value = ""; state.imageJob = null; state.imageSession = false; state.imageSequence = 0;
   clearImageResult(state.caps ? undefined : "Connect to your laptop, then choose an image.");
 }
-function signStatus(message, stage = "off") {
-  if (mobile) return mobile.setSignStage(stage, message);
+function signStatus(message, stage = "off", options) {
+  if (mobile) return mobile.setSignStage(stage, message, options);
   if ($("sign-status").textContent !== message) $("sign-status").textContent = message;
 }
 function clearSignResult() {
   state.signResult = null;
   $("sign-result").textContent = ""; $("sign-result").hidden = true;
 }
-async function playSpeech(result) {
+async function playSpeech(result, {fallbackToDevice = false} = {}) {
   const {text, language, expires_at: expiresAt, audio_wav: wav} = result;
   if (expired(expiresAt)) return;
   if (!wav || typeof Audio === "undefined") return say(text, language, expiresAt);
@@ -322,7 +327,7 @@ async function playSpeech(result) {
     await audio.play();
     if (dashboard && playback === state.playback) mobile.setPlaying(true);
   } catch (issue) {
-    if (playback === state.playback && mobile && state.speechAudio && issue.name === "NotAllowedError") {
+    if (playback === state.playback && !fallbackToDevice && mobile && state.speechAudio && issue.name === "NotAllowedError") {
       mobile.prepareAudio(state.speechAudio.audio);
       return;
     }
@@ -337,9 +342,9 @@ function repeatSign() {
 
 const SIGN_FRAME_INSET = 0.1;
 
-function sampleSignFrame(source, sourceWidth, sourceHeight, canvas, context, maxSide) {
-  const insetX = Math.floor(sourceWidth * SIGN_FRAME_INSET);
-  const insetY = Math.floor(sourceHeight * SIGN_FRAME_INSET);
+function sampleSignFrame(source, sourceWidth, sourceHeight, canvas, context, maxSide, inset = SIGN_FRAME_INSET) {
+  const insetX = Math.floor(sourceWidth * inset);
+  const insetY = Math.floor(sourceHeight * inset);
   const cropWidth = sourceWidth - 2 * insetX, cropHeight = sourceHeight - 2 * insetY;
   const scale = Math.min(1, maxSide / Math.max(cropWidth, cropHeight));
   const width = Math.max(1, Math.round(cropWidth * scale)), height = Math.max(1, Math.round(cropHeight * scale));
@@ -396,21 +401,92 @@ function signLetterBand({gray, width, height}) {
   return tallest;
 }
 
-function signFramingCue(frame, previous) {
-  if (frame.brightness < 46) return "dark";
-  const {gray, width, height, brightness, sharpness} = frame;
-  if (previous?.width === width && previous.height === height) {
-    const lightChange = brightness - previous.brightness;
-    let difference = 0;
-    for (let index = 0; index < gray.length; index++) {
+function signFrameMoving({gray, width, height, brightness}, previous, region) {
+  if (previous?.width !== width || previous.height !== height) return false;
+  const lightChange = brightness - previous.brightness;
+  const {left = 0, right = width - 1, top = 0, bottom = height - 1} = region || {};
+  let difference = 0;
+  for (let y = top; y <= bottom; y++) {
+    for (let x = left; x <= right; x++) {
+      const index = y * width + x;
       difference += Math.abs(gray[index] - previous.gray[index] - lightChange);
     }
-    if (difference / gray.length >= 6) return "moving";
   }
+  return difference / ((right - left + 1) * (bottom - top + 1)) >= (region ? 12 : 6);
+}
+
+function signFramingCue(frame, previous) {
+  const {width, height, brightness, sharpness} = frame;
+  if (brightness < 46) return "dark";
+  if (signFrameMoving(frame, previous)) return "moving";
   const band = signLetterBand(frame);
   if (brightness >= 238 && band < 2) return "glare";
   if (band < 2 || sharpness < 32) return "center";
   return band < Math.max(6, Math.round(Math.max(width, height) * 0.034)) ? "closer" : "steady";
+}
+
+function locateSignText({gray, width, height}) {
+  const maxGap = Math.max(8, Math.round(Math.min(width, height) * .12));
+  let band = null, best = null;
+
+  function finishBand() {
+    if (!band) return;
+    const {left, right, top, bottom, strength} = band;
+    const rows = bottom - top + 1;
+    if (rows >= 4 && rows <= height * .36 && strength > (best?.strength || 0)) {
+      // Letter strokes change within the line. Borders and plain vertical stripes do not.
+      let crossStrokes = 0;
+      for (let x = left; x <= right; x++) {
+        for (let y = top + 1; y <= bottom; y++) {
+          if (Math.abs(gray[y * width + x] - gray[(y - 1) * width + x]) < 26) continue;
+          crossStrokes++;
+          break;
+        }
+      }
+      if (crossStrokes >= Math.max(4, (right - left) * .12)) best = band;
+    }
+    band = null;
+  }
+
+  for (let y = 1; y < height - 1; y++) {
+    let first = 0, last = -maxGap, strokes = 0;
+    let left = 0, right = 0, strength = 0;
+    for (let x = 1; x < width - 1; x++) {
+      const pixel = y * width + x;
+      if (x - last < 2 || Math.abs(gray[pixel] - gray[pixel - 1]) < 26) continue;
+      if (x - last > maxGap) { first = x; strokes = 0; }
+      last = x;
+      strokes++;
+      if (strokes >= 6 && strokes > strength) { left = first; right = x; strength = strokes; }
+    }
+    if (!strength || (band && Math.min(band.right, right) - Math.max(band.left, left) < (right - left) * .5)) finishBand();
+    if (!strength) continue;
+    if (!band) band = {left, right, top: y, bottom: y, strength: 0};
+    band.left = Math.min(band.left, left);
+    band.right = Math.max(band.right, right);
+    band.bottom = y;
+    band.strength += strength;
+  }
+  finishBand();
+  return best;
+}
+
+function guidedSignFraming(frame, previous) {
+  const {width, height, brightness, sharpness} = frame;
+  if (brightness < 46) return {cue: "dark"};
+  if (signFrameMoving(frame, previous)) return {cue: "moving"};
+  const band = locateSignText(frame);
+  if (!band || sharpness < 32) return {cue: brightness >= 238 ? "glare" : "search"};
+  if (signFrameMoving(frame, previous, band)) return {cue: "moving"};
+  if (band.bottom - band.top + 1 < Math.max(5, Math.round(Math.min(width, height) * .036))) return {cue: "closer"};
+
+  const x = (band.left + band.right) / (2 * width), y = (band.top + band.bottom) / (2 * height);
+  if (band.right - band.left > width * .93) return {cue: "wider"};
+  const horizontal = x < .31 || band.left < width * .045 ? "left" : x > .69 || band.right > width * .955 ? "right" : null;
+  const vertical = y < .29 || band.top < height * .045 ? "up" : y > .71 || band.bottom > height * .955 ? "down" : null;
+  if (horizontal && (!vertical || Math.abs(x - .5) >= Math.abs(y - .5))) return {cue: horizontal};
+  if (vertical) return {cue: vertical};
+  return {cue: "ready", x, y};
 }
 
 async function captureSignBurst(video, signal) {
@@ -453,15 +529,26 @@ async function readSign() {
   }
   const request = new AbortController();
   const session = state.session, language = $("language").value;
+  const guided = mobile?.beginSignCapture() || false;
+  const french = language === "fr";
+  const autoSpeak = guided || $("auto-speak").checked;
+  const announce = (message, stage, aloud = guided, expiresAt = null) => {
+    const spoken = aloud && Boolean(window.speechSynthesis);
+    signStatus(message, stage, {language, spoken});
+    if (spoken) say(message, language, expiresAt, {onError() {
+      if (state.session === session) signStatus(message, stage, {language});
+    }});
+  };
   state.signRead = request; clearSignResult(); controls();
   stopPlayback();
-  signStatus(`Checking three frames. Hold the ${subject} steady.`, "reading");
+  announce(french ? "Gardez le téléphone immobile." : `Hold the ${subject} steady.`, "reading", false);
   const timer = setTimeout(() => request.abort(), 35000);
   try {
     const photo = await captureSignBurst(video, request.signal);
     if (state.signRead !== request || document.hidden) return;
     if (!photo || request.signal.aborted) {
-      signStatus(`Could not take a photo. Hold the ${subject} steady and try again.`, "retry");
+      announce(french ? "La photo a échoué. Gardez le téléphone immobile et réessayez."
+        : `Could not take a photo. Hold the ${subject} steady and try again.`, "retry");
       return;
     }
     const {image, capturedAt} = photo;
@@ -469,26 +556,27 @@ async function readSign() {
     body.append("image", image, image.type === "image/png" ? "sign.png" : "sign.jpg");
     if (language === "en" || language === "fr") body.append("voice_language", language);
     if (cloudVoiceEnabled()) body.append("chirp", "true");
-    signStatus("Reading the photo…", "reading");
+    announce(french ? "Photo prise. Lecture du panneau." : "Photo taken. Reading the sign.", "reading");
     const result = await api(`/sessions/${session}/read-sign`, {method: "POST", body, signal: request.signal});
     if (state.signRead !== request || document.hidden) return;
     if (!result.text) {
       if (result.retry_hint && !expired(result.expires_at)) {
-        if (mobile) mobile.setRetryHint({...result, text: result.retry_hint, language});
+        if (mobile) mobile.setRetryHint({text: result.retry_hint, language, expires_at: result.expires_at});
         else {
           $("sign-result").textContent = result.retry_hint;
           $("sign-result").lang = language;
           $("sign-result").hidden = false;
         }
-        signStatus(mobile ? result.retry_hint : language === "fr" ? "Texte illisible. Réessayez." : "No readable text. Try another photo.", "no-text");
-        if ($("auto-speak").checked) void playSpeech({...result, text: result.retry_hint, language});
+        announce(mobile ? result.retry_hint : french ? "Texte illisible. Réessayez." : "No readable text. Try another photo.",
+          "no-text", autoSpeak, result.expires_at);
       } else {
-        signStatus("No clear text detected. Center the sign in the camera and try another photo.", "no-text");
+        announce(french ? "Je n’ai pas pu lire le panneau. Reprenez une photo."
+          : "I couldn’t read the sign. Take another photo.", "no-text", autoSpeak);
       }
       return;
     }
     if (expired(result.expires_at)) {
-      signStatus("This reading expired. Take another photo to read it again.", "retry");
+      announce(french ? "Cette lecture a expiré. Reprenez une photo." : "This reading expired. Take another photo.", "retry");
       return;
     }
     state.signResult = {...result, language};
@@ -499,18 +587,21 @@ async function readSign() {
     const provider = readingProviderLabel(result.read_provider || "azure");
     const selection = photo.count > 1 ? `Selected frame ${photo.index} of ${photo.count}` : "";
     if ($("sign-provider")) $("sign-provider").textContent = [provider, selection].filter(Boolean).join(" · ");
-    signStatus(mobile ? "Sign text ready." : `Sign text ready. ${provider}. Select Repeat sign text to hear it again.`, "result");
-    if ($("auto-speak").checked) void playSpeech(state.signResult);
+    const deviceFallback = guided && Boolean(window.speechSynthesis);
+    signStatus(mobile ? (french ? "Lecture prête." : "Sign text ready.")
+      : `Sign text ready. ${provider}. Select Repeat sign text to hear it again.`, "result", {language, spoken: deviceFallback});
+    if (autoSpeak) void playSpeech(state.signResult, {fallbackToDevice: deviceFallback});
   } catch (e) {
     if (state.signRead !== request || document.hidden) return;
     if (e.status === 401 && state.account) { clearAccount("Your sign-in expired. Sign in again."); return; }
     if ([403, 404, 409].includes(e.status)) {
       void stopStream();
-      signStatus("This sign session ended. Open the sign camera again to retry.", "retry");
+      announce(french ? "La session est terminée. Rouvrez la caméra." : "This sign session ended. Open the sign camera again to retry.", "retry");
     } else if (request.signal.aborted || e.name === "TypeError") {
-      signStatus(mobile ? "Check your connection, then take another photo." : "Could not get the reading. Check your internet connection, then select Read sign again.", "connection");
+      announce(french ? "Vérifiez la connexion, puis reprenez une photo." : "Check your connection, then take another photo.", "connection");
     } else {
-      signStatus(mobile ? "The photo could not be read. Wait a moment, then take another photo." : "The photo could not be read. Wait a moment, then select Read sign again.", "retry");
+      announce(french ? "La photo est illisible. Attendez un instant, puis réessayez."
+        : "The photo could not be read. Wait a moment, then take another photo.", "retry");
     }
   } finally {
     clearTimeout(timer);
@@ -783,13 +874,14 @@ function permission(kind = "camera") {
   $("permission-error").hidden = true;
   $("cloud-label").hidden = !(requiresCloud || optionalQuestionAzure || (signLocal && state.caps.azure_sign_consent_version));
   const readLabel = mobile ? "Take photo" : "Read sign";
-  $("cloud-copy").textContent = signCamera ? "I agree to sending one face-covered photo to Microsoft Azure each time I select " + readLabel + "." + (signLocal ? " (Optional)" : "")
+  $("cloud-copy").textContent = signCamera ? "I agree to sending one face-covered photo to Microsoft Azure for each sign reading." + (signLocal ? " (Optional)" : "")
     : optionalQuestionAzure ? "Allow Azure text reading for this session (optional)."
     : azure ? `I agree to sending this one face-covered image to Microsoft Azure for ${azureRead ? "reading" : "scene description"}.` : "They also agree to sending selected covered images to the configured cloud AI provider.";
   const azureRetention = " Azure may keep the image and result for up to 24 hours.";
   let description;
   if (signCamera) {
-    description = `The camera preview stays on this device. Each time you select ${readLabel}, WorldLens picks one photo from three frames on this device, then covers detected faces before reading it. Face detection can miss people.`;
+    description = `The camera preview stays on this device. For each reading, WorldLens picks one photo from three frames on this device, then covers detected faces before reading it. Face detection can miss people. Select ${readLabel} when ready.`;
+    if ($("sign-guided-capture")) description += " When Guided capture is on, WorldLens takes one photo automatically once it finds centered, steady text.";
     if (state.caps.azure_sign_consent_version) {
       description += (signLocal ? " If you allow Azure text reading, WorldLens" : " WorldLens") + " sends that protected photo to Microsoft Azure." + azureRetention;
     }
@@ -1076,6 +1168,115 @@ function element(tag, text, className) {
   const node = document.createElement(tag); node.textContent = text;
   if (className) node.className = className; return node;
 }
+function parseNoticeCommand(question) {
+  const phrase = question.trim().normalize("NFKC").replace(/[’‘]/gu, "'").replace(/[.?!…\s]+$/u, "");
+  const remember = /^(?:please\s+)?(?:remember|save)\s+(?:this|the)\s+(?:notice|sign|photo)\s+as\s+(.+)$/iu.exec(phrase)
+    || /^(?:m[ée]morise[z]?|enregistre[z]?)\s+(?:ce\s+panneau|cette\s+(?:affiche|photo))\s+comme\s+(.+)$/iu.exec(phrase);
+  const compare = /^what(?:'s|\s+has)?\s+changed\s+(?:on|in|with)\s+(.+)$/iu.exec(phrase)
+    || /^qu'est-ce\s+qui\s+a\s+chang[ée]\s+sur\s+(.+)$/iu.exec(phrase);
+  const match = remember || compare;
+  if (!match) return null;
+  return {action: remember ? "remember" : "compare", name: match[1].replace(/^(?:(?:the|le|la|les)\s+|l')/iu, "").trim()};
+}
+
+function renderNoticeControls() {
+  const tools = $("notice-tools");
+  if (!tools) return;
+  tools.hidden = !state.caps?.notice_comparison || !state.allowed || !state.canManage;
+  const busy = tools.hidden || $("ask").disabled || Boolean(state.recordJob) || state.deletePending;
+  $("notice-remember").disabled = $("notice-compare").disabled = busy;
+  $("notice-replay").disabled = busy || !state.noticeResult;
+  const context = state.selectedFrame
+    ? `Selected photo from ${new Date(state.selectedFrame.captured_at).toLocaleTimeString()}.`
+    : "Uses the latest photo in this session. Take a new photo before comparing.";
+  if ($("notice-context").textContent !== context) $("notice-context").textContent = context;
+}
+
+function clearNoticeResult() {
+  if (state.noticeResult?.expires_at && state.noticeResult.expires_at === state.speechExpires) stopPlayback();
+  state.noticeResult = null;
+  if (!$("notice-response")) return;
+  $("notice-response").hidden = true;
+  $("notice-feedback").textContent = "";
+  $("notice-times").textContent = "";
+}
+
+function sameNoticePhotos(item, result) {
+  return item.before?.id === result.before?.id && item.after?.id === result.after?.id;
+}
+
+function speakNotice(result) {
+  if (result.expires_at) return playSpeech({...result, text: result.answer});
+  say(result.answer, result.language);
+}
+
+async function replayNotice() {
+  expireMemory();
+  const result = state.noticeResult;
+  if (!state.allowed || !result || document.hidden) return;
+  const generation = state.generation;
+  try {
+    if (result.before) {
+      const data = await api(`/sessions/${state.session}/notices`);
+      if (generation !== state.generation || result !== state.noticeResult || document.hidden) return;
+      if (!data.items.some(item => sameNoticePhotos(item, result))) { clearNoticeResult(); return; }
+    }
+    await speakNotice(result);
+  } catch (issue) {
+    if (generation === state.generation && issue.name !== "AbortError") { error(issue.message); void poll(); }
+  }
+}
+
+async function runNotice(command, origin, fromQuestion = false) {
+  if (!$("notice-tools") || $("notice-remember").disabled) return;
+  const generation = state.generation;
+  const restoreFocus = document.activeElement === origin;
+  const name = command.name.trim();
+  const language = $("language").value === "fr" ? "fr" : "en";
+  $("notice-tools").open = true;
+  if (name.length > 64 || !name) {
+    error(language === "fr" ? "Saisissez un nom de 1 à 64 caractères." : "Enter a notice name between 1 and 64 characters.");
+    $("notice-name").focus();
+    return;
+  }
+  $("notice-name").value = name;
+  state.busy = true;
+  stopPlayback(); clearNoticeResult(); error();
+  if (fromQuestion) { clearAnswer(); mobile.setQuestionStage("sending"); }
+  $("notice-response").hidden = false;
+  $("notice-feedback").lang = language;
+  $("notice-feedback").textContent = language === "fr" ? "Analyse du panneau…" : "Checking the notice photo…";
+  controls();
+  try {
+    const speech = cloudVoiceEnabled() ? "?chirp=true" : state.caps.piper_answers ? "?piper=true" : "";
+    const result = await api(`/sessions/${state.session}/notices${speech}`, {
+      method: "POST", body: {action: command.action, name, language, analysis_id: state.selected},
+    });
+    if (generation !== state.generation || !state.allowed || document.hidden) return;
+    if (result.expires_at && expired(result.expires_at)) { clearNoticeResult(); return; }
+    state.noticeResult = result;
+    if (fromQuestion) $("question").value = "";
+    $("notice-feedback").textContent = result.answer;
+    const labels = language === "fr" ? ["Photo de référence", "Photo récente"] : ["Earlier photo", "Later photo"];
+    $("notice-times").lang = language;
+    $("notice-times").textContent = [result.before, result.after].filter(Boolean)
+      .map((photo, index) => `${labels[index]} · ${new Date(photo.captured_at).toLocaleTimeString()}`).join(". ");
+    if ($("auto-speak").checked) void speakNotice(result);
+  } catch (issue) {
+    if (generation !== state.generation || issue.name === "AbortError") return;
+    clearNoticeResult();
+    if (fromQuestion) mobile.questionError("send", issue);
+    else error(issue.message);
+  } finally {
+    state.busy = false;
+    if (fromQuestion) mobile.finishQuestion(restoreFocus ? origin : null);
+    controls();
+    if (restoreFocus && generation === state.generation && state.view === "question" && state.noticeResult
+      && [document.body, origin].includes(document.activeElement)) $("notice-response-title").focus();
+    void poll();
+  }
+}
+
 async function poll() {
   expireMemory();
   if (!state.session || !state.allowed || state.polling || (state.signCamera && !state.media && !mobile)) return;
@@ -1087,7 +1288,15 @@ async function poll() {
     if (info.consent !== "allowed") { state.generation++; state.allowed = false; stopMedia(); clearMemory(); error("Permission was revoked. This session has been cleared."); return; }
     if (state.signCamera) return;
     if (!info.streaming && !opening && !state.busy && connection && state.pc === connection && connection.connectionState === "connected") stopMedia();
-    const [data, questions] = await Promise.all([api(`/history?session_id=${session}&recent=true&limit=12`), api(`/sessions/${session}/questions`)]);
+    const notices = state.caps?.notice_comparison && (dashboard || state.noticeResult?.before)
+      ? api(`/sessions/${session}/notices`).catch(issue => {
+        if ([401, 403, 404].includes(issue.status) || issue.name === "AbortError") throw issue;
+        return null;
+      }) : null;
+    const noticeResult = state.noticeResult;
+    const [data, questions, noticeData] = await Promise.all([
+      api(`/history?session_id=${session}&recent=true&limit=12`), api(`/sessions/${session}/questions`), notices,
+    ]);
     if (generation !== state.generation) return;
     await renderFrames(data.items, generation);
     if (generation !== state.generation) return;
@@ -1095,6 +1304,11 @@ async function poll() {
     await showImageResult(data.items);
     if (generation !== state.generation || !state.allowed) return;
     renderQuestions(questions.items);
+    if (noticeData) {
+      if (dashboard) state.notices = noticeData.items;
+      if (noticeResult?.before && noticeResult === state.noticeResult
+        && !noticeData.items.some(item => sameNoticePhotos(item, noticeResult))) clearNoticeResult();
+    }
     expireMemory();
   } catch (e) {
     if (generation === state.generation && e.name !== "AbortError") {
@@ -1114,6 +1328,12 @@ async function ask(origin = $("ask")) {
     $("question").focus();
     return;
   }
+  if ($("notice-tools") && state.caps?.notice_comparison) {
+    const command = parseNoticeCommand(question);
+    if (command) return runNotice(command, origin, true);
+    clearNoticeResult();
+  }
+  if (mobile && $("hear-question") && !$("hear-question").hidden) stopPlayback();
   mobile?.setQuestionStage("sending");
   state.busy = true; controls(); error(); const generation = state.generation;
   try {
@@ -1398,6 +1618,13 @@ $("image-file").onchange = () => {
 };
 $("ask-image").onclick = () => { if (state.imageResult) selectFrame(state.imageResult); };
 $("ask").onclick = () => ask(); $("record").onclick = () => record();
+if ($("notice-tools")) {
+  for (const action of ["remember", "compare"]) {
+    const button = $("notice-" + action);
+    button.onclick = () => runNotice({action, name: $("notice-name").value}, button);
+  }
+  $("notice-replay").onclick = replayNotice;
+}
 $("speak").onclick = () => readQuestion(state.answerId, state.answerLanguage);
 $("silence").onclick = stopPlayback;
 $("read-permission").onclick = () => say($("permission-copy").textContent);
@@ -1428,6 +1655,7 @@ if (mobile) {
   $("cloud-speech").checked = false;
   $("cloud-speech").onchange = () => {
     state.speechReplay = null;
+    if (state.noticeResult) delete state.noticeResult.audio_wav;
     stopPlayback();
     updateSpeechOutput();
   };

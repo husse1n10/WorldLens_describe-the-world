@@ -7,7 +7,15 @@ from sqlalchemy.engine import URL, make_url
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.accounts import AccountAuth, new_account
-from app.models import Account, AccountLogin, Analysis, CaptureSession, Question, QueueControl
+from app.models import (
+    Account,
+    AccountLogin,
+    Analysis,
+    CaptureSession,
+    NoticeReference,
+    Question,
+    QueueControl,
+)
 from app.schema_upgrade import initialize_schema
 from scripts.configure_database import copy_database, save_database_url
 
@@ -35,6 +43,8 @@ def databases(tmp_path):
                         image_path="frame.jpg", image_sha256="a" * 64, expires_at=expiry,
                         result={"readable_text": ["مخرج", "Entrée"]}, embedding=[0.2, 0.8]))
         db.flush()
+        db.add(NoticeReference(session_id="session", name_key="a" * 64, name="Lab schedule",
+                               before_id="frame", language="fr", updated_at=now))
         db.add(Question(id="question", session_id="session", analysis_id="frame", question="Que dit le panneau ?",
                         answer="Entrée", language="fr", created_at=now, expires_at=expiry))
     yield original, destination
@@ -49,8 +59,8 @@ def test_copy_keeps_users_and_typed_session_data(databases):
 
     counts = copy_database(original, destination)
     assert counts == {"accounts": 1, "account_logins": 1, "capture_sessions": 1,
-                      "analyses": 1, "questions": 1, "pending_deletions": 0}
-    for model in (Account, AccountLogin, CaptureSession, Analysis, Question, QueueControl):
+                      "analyses": 1, "questions": 1, "notice_references": 1, "pending_deletions": 0}
+    for model in (Account, AccountLogin, CaptureSession, Analysis, NoticeReference, Question, QueueControl):
         with original.connect() as src, destination.connect() as dest:
             assert dest.execute(select(model.__table__)).all() == src.execute(select(model.__table__)).all()
     copied_login = AccountAuth(sessionmaker(destination, expire_on_commit=False))

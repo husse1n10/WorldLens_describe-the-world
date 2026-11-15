@@ -7,9 +7,9 @@
   <title>WorldLens · Home</title>
   <link rel="icon" href="/static/worldlens.svg" type="image/svg+xml">
   <link rel="manifest" href="/static/worldlens.webmanifest">
-  <link rel="stylesheet" href="/static/mobile.css?v=sign-framing-1">
-  <script src="/static/mobile.js?v=sign-framing-1" defer></script>
-  <script src="/static/app.js?v=sign-framing-1" defer></script>
+  <link rel="stylesheet" href="/static/mobile.css?v=guided-capture-1">
+  <script src="/static/mobile.js?v=guided-capture-1" defer></script>
+  <script src="/static/app.js?v=guided-capture-1" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
@@ -112,6 +112,11 @@
         <div id="sign-controls" class="stack task-controls">
           <button id="open-sign-camera" class="button primary" type="button" disabled>Open sign camera</button>
           <button id="repeat-sign" class="button primary" type="button" hidden><svg aria-hidden="true"><use href="#i-sound"/></svg><span id="play-sign-label">Read aloud</span></button>
+          <label id="sign-guided-option" class="check" hidden>
+            <input id="sign-guided-capture" type="checkbox" role="switch" aria-labelledby="sign-guided-label" aria-describedby="sign-guided-help" autocomplete="off">
+            <span><span id="sign-guided-label">Guided capture</span><small id="sign-guided-help">Speaks directions, then takes a photo and reads the text when it is centered and steady.</small></span>
+          </label>
+          <button id="sign-guided-again" class="button primary" type="button" hidden>Try guided capture again</button>
           <label id="sign-framing-voice-option" class="check" hidden>
             <input id="sign-framing-voice" type="checkbox" role="switch" autocomplete="off">
             <span>Spoken framing guidance</span>
@@ -247,6 +252,7 @@
         </section>
         <div class="stack task-controls">
           <button id="record" class="button primary" type="button" disabled>Start recording</button>
+          <button id="hear-question" class="button secondary" type="button" hidden>Hear question</button>
           <button id="ask" class="button primary" type="button" hidden disabled>Send question</button>
           <button id="record-again" class="button secondary" type="button" hidden>Record again</button>
           <button id="type-question" class="text-button" type="button" hidden>Type instead</button>
@@ -255,6 +261,22 @@
           <button id="retake-reading" class="button secondary" type="button" hidden>Try another photo</button>
           <button id="new-question" class="button secondary" type="button" hidden>Ask another question</button>
         </div>
+        <details id="notice-tools" class="card disclosure" hidden>
+          <summary>Compare a notice</summary>
+          <div class="stack">
+            <p id="notice-context" class="support"></p>
+            <p class="support">For voice, say “Remember this notice as the lab schedule” or “What changed on the lab schedule?”</p>
+            <label for="notice-name">Notice name<input id="notice-name" type="text" maxlength="64" placeholder="Lab schedule" dir="auto"></label>
+            <button id="notice-remember" class="button secondary" type="button" aria-describedby="notice-context">Remember photo</button>
+            <button id="notice-compare" class="button secondary" type="button" aria-describedby="notice-context">Compare with remembered photo</button>
+          </div>
+        </details>
+        <section id="notice-response" class="result-card stack" aria-labelledby="notice-response-title" hidden>
+          <h2 id="notice-response-title" tabindex="-1">Notice comparison</h2>
+          <p id="notice-feedback" class="result-text" role="status" aria-atomic="true" dir="auto"></p>
+          <p id="notice-times" class="support"></p>
+          <button id="notice-replay" class="button secondary" type="button">Play notice result</button>
+        </section>
       </div>
       <button id="question-read-sign" class="text-button" type="button" hidden>Read a sign</button>
     </section>

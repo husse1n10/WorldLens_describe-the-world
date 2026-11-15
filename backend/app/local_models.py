@@ -50,6 +50,7 @@ from .object_detection import (
 from .providers import ProviderError
 from .scheduling import InferenceGate
 from .schemas import OcrRegion, SceneResult, TextTranslation
+from .sign_straightening import read_with_straightening, recover_room_labels
 from .telemetry import ModelTelemetry, measured
 
 OBJECT_WORDS = (
@@ -309,7 +310,8 @@ class LocalModels:
 
     def _read_photo(self, jpeg):
         with Image.open(io.BytesIO(jpeg)) as image:
-            return [region.text for region in self._ocr(image.convert("RGB"))]
+            evidence, _ = read_with_straightening(image.convert("RGB"), self._ocr)
+            return [region.text for region in evidence]
 
     async def read_photo(self, jpeg):
         return await self.run(self._read_photo, jpeg, priority=0)
@@ -354,7 +356,21 @@ class LocalModels:
                 evidence.append(region)
             if len(evidence) == 30:
                 break
-        return evidence
+        return recover_room_labels(image, evidence, lambda crop: self._recognize_room_line(crop, engine_name))
+
+    def _recognize_room_line(self, crop, engine_name):
+        pixels = np.asarray(crop)[:, :, ::-1].copy()
+        if engine_name == "rapidocr":
+            output = self.ocr(pixels, use_det=False, use_cls=False, use_rec=True)
+            if not output.txts or not len(output.scores):
+                return None
+            text, score = output.txts[0], output.scores[0]
+        else:
+            readings, _ = self.ocr.text_recognizer([pixels])
+            if not readings:
+                return None
+            text, score = readings[0]
+        return text.strip(), float(score)
 
     @measured("vision", lambda self, *args: self.cloud is None if self.settings.ai_mode == "hf_space" else self.vision is None)
     def _vision(self, path, prompt):
@@ -412,7 +428,7 @@ class LocalModels:
         with Image.open(path) as image:
             original = image.convert('RGB')
         prepared = prepare_image(original, getattr(self.settings, 'image_enhancement_enabled', False))
-        evidence = self._ocr(original)
+        evidence, rectification = read_with_straightening(original, self._ocr)
         detected, detector_ready = self._visual_evidence(prepared, options.language)
         structured = getattr(self.settings, 'object_detection_enabled', False)
         fallback = evidence_summary(detected, evidence, *original.size, options.language) if structured else None
@@ -472,6 +488,7 @@ class LocalModels:
             description=translated,
             readable_text=ocr,
             ocr_evidence=evidence,
+            ocr_rectification=rectification,
             ocr_profile=self._ocr_profile(),
             text_translations=translations,
             pipeline_revision=PIPELINE_REVISION,
@@ -527,7 +544,7 @@ class LocalModels:
         evidence = self._reuse_ocr(path, snapshot)
         if evidence is None:
             with Image.open(path) as image:
-                evidence = self._ocr(image.convert("RGB"))
+                evidence, _ = read_with_straightening(image.convert("RGB"), self._ocr)
         ocr = [region.text for region in evidence]
         if trace is not None:
             trace["ocr"] = [region.model_dump() for region in evidence]

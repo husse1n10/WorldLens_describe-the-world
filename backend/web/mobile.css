@@ -238,7 +238,7 @@ main { flex: 1; min-inline-size: 0; padding: 1.1rem max(1rem, env(safe-area-inse
   background: white;
   border-block-start: 1px solid var(--line);
 }
-#sign-framing-voice-option { grid-column: 1 / -1; }
+:is(#sign-framing-voice-option, #sign-guided-option, #sign-guided-again) { grid-column: 1 / -1; }
 @media (max-height: 30rem) {
   #view-sign[data-aiming="true"] #sign-preview { min-block-size: 7rem; }
   #view-sign[data-aiming="true"] #sign-controls { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }

@@ -2,10 +2,11 @@ import base64
 from types import SimpleNamespace
 
 import pytest
+from conftest import allowed_session, submit
+
 from app.chirp_voice import ChirpVoice
 from app.consent import revoke
 from app.models import Analysis
-from conftest import allowed_session, submit
 
 
 @pytest.mark.parametrize("outcome", ["audio", "unavailable", "revoked"])

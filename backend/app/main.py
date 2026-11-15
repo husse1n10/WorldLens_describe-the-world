@@ -51,7 +51,8 @@ from .image_processing import sign_retry_hint
 from .media import MAX_AUDIO_BYTES, MAX_IMAGE_BYTES, normalize_audio, normalize_image
 from .memory import needs_selection, retrieve
 from .middleware import RequestMiddleware
-from .models import Account, AccountLogin, Analysis, CaptureSession, Question, utcnow
+from .models import Account, AccountLogin, Analysis, CaptureSession, NoticeReference, Question, utcnow
+from .notices import NoticeRequest, list_notices, update_notice
 from .privacy import FaceRedactor, PrivacyError
 from .providers import InferenceProvider, ProviderError
 from .repository import (
@@ -129,6 +130,7 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
                 with engine.connect() as connection:
                     connection.execute(select(CaptureSession.owner_id, CaptureSession.admin_view_allowed).limit(1))
                     connection.execute(select(Question).limit(1))
+                    connection.execute(select(NoticeReference).limit(1))
                     if accounts:
                         connection.execute(select(AccountLogin).limit(1))
                         connection.execute(select(Account).limit(1))
@@ -291,6 +293,7 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             "speech_output": "device",
             "piper_answers": bool(cfg.piper_sign_dir),
             "chirp_voice": chirp_voice is not None,
+            "notice_comparison": True,
             "temporary_retention_hours": cfg.temp_retention_hours,
             "semantic_search": cfg.ai_mode in ("local", "hf_space"),
             "schema_version": 5,
@@ -613,6 +616,45 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             return await piper_audio(cfg.piper_sign_dir, language, text_value)
         return None
 
+    @app.get("/sessions/{identifier}/notices", dependencies=auth)
+    def notices(identifier: UUID, actor=Depends(authorize), db=Depends(get_db)):
+        with LIFECYCLE_LOCK:
+            session_access(db, identifier, actor, shared=True)
+            require_allowed(db, identifier)
+            return JSONResponse({"items": list_notices(db, str(identifier), cfg.media_dir)},
+                                headers={"Cache-Control": "no-store"})
+
+    @app.post("/sessions/{identifier}/notices", dependencies=auth)
+    async def notice(
+        identifier: UUID, body: NoticeRequest, piper: bool = False, chirp: bool = False,
+        actor=Depends(authorize),
+    ):
+        def save():
+            with LIFECYCLE_LOCK, factory.begin() as db:
+                # Serialize updates to a name across requests in the same session.
+                db.scalar(select(CaptureSession).where(CaptureSession.id == str(identifier)).with_for_update())
+                session_access(db, identifier, actor)
+                require_allowed(db, identifier)
+                return update_notice(db, str(identifier), body, cfg.media_dir)
+
+        result = await asyncio.to_thread(save)
+        wants_audio = (chirp and chirp_voice) or ((chirp or piper) and cfg.piper_sign_dir)
+        if result["outcome"] in ("changed", "same") and wants_audio and not interactive_lock.locked():
+            async with interactive_lock:
+                audio = await voice_audio(result["language"], result["answer"], chirp)
+
+            def recheck_photos():
+                with LIFECYCLE_LOCK, factory() as db:
+                    for source in (result["before"], result["after"]):
+                        row = find(db, source["id"], actor)
+                        if not (cfg.media_dir / row.image_path).is_file():
+                            raise HTTPException(404, "A notice photo expired or was deleted.")
+
+            await asyncio.to_thread(recheck_photos)
+            if audio:
+                result["audio_wav"] = audio
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
     @app.post("/sessions/{identifier}/read-sign", dependencies=auth)
     async def read_sign(
         identifier: UUID, image: UploadFile = File(),
@@ -647,13 +689,12 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             expires_at = utcnow() + timedelta(minutes=cfg.capture_retention_minutes)
             text_value = "\n".join(lines)
             result = {"text": text_value, "expires_at": iso(expires_at), "read_provider": read_provider}
-            if voice_language and (cfg.piper_sign_dir or (chirp and chirp_voice) or not text_value):
-                speech = text_value
-                if not speech:
-                    speech = await asyncio.to_thread(sign_retry_hint, protected.jpeg, voice_language)
-                    result["retry_hint"] = speech
+            if voice_language and not text_value:
+                result["retry_hint"] = await asyncio.to_thread(sign_retry_hint, protected.jpeg, voice_language)
                 await asyncio.to_thread(check_read_permission)
-                audio = await voice_audio(voice_language, speech, chirp)
+            if voice_language and text_value and (cfg.piper_sign_dir or (chirp and chirp_voice)):
+                await asyncio.to_thread(check_read_permission)
+                audio = await voice_audio(voice_language, text_value, chirp)
                 if audio:
                     result["audio_wav"] = audio
                 await asyncio.to_thread(check_read_permission)

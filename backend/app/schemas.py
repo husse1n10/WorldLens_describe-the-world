@@ -149,6 +149,12 @@ class OcrRegion(StrictModel):
     model_revision: str = Field(default="", max_length=100)
 
 
+class OcrRectification(StrictModel):
+    width: int = Field(ge=32, le=1280)
+    height: int = Field(ge=32, le=1280)
+    inverse: list[FiniteFloat] = Field(min_length=9, max_length=9, description="Row-major homography from corrected pixels to source pixels")
+
+
 class TextTranslation(StrictModel):
     source_text: str = Field(min_length=1, max_length=500)
     english: str = Field(min_length=1, max_length=500)
@@ -162,6 +168,7 @@ class SceneResult(StrictModel):
     objects: list[Observation] = Field(default_factory=list, max_length=40)
     readable_text: list[ShortText] = Field(default_factory=list, max_length=30)
     ocr_evidence: list[OcrRegion] = Field(default_factory=list, max_length=30)
+    ocr_rectification: OcrRectification | None = None
     pipeline_revision: str = Field(default="", max_length=50)
     ocr_profile: str = Field(default="", max_length=100)
     text_translations: list[TextTranslation] = Field(default_factory=list, max_length=30)

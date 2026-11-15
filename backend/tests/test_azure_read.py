@@ -371,7 +371,7 @@ def test_text_question_about_earlier_sign_uses_saved_photo(azure_app, image_byte
     ("flat", "fr", "Tenez le téléphone"),
     ("sharp", "en", "I couldn't read the sign"),
 ])
-def test_empty_sign_read_speaks_one_retry_hint(azure_app, image_bytes, monkeypatch, tmp_path,
+def test_empty_sign_read_returns_one_retry_hint_for_device_speech(azure_app, image_bytes, monkeypatch, tmp_path,
                                              scene, language, starts_with):
     app, client = azure_app
     app.state.settings.piper_sign_dir = tmp_path
@@ -386,10 +386,8 @@ def test_empty_sign_read_speaks_one_retry_hint(azure_app, image_bytes, monkeypat
     async def no_text(*_):
         return []
 
-    async def voice(directory, requested_language, hint):
-        assert (directory, requested_language) == (tmp_path, language)
-        assert hint.startswith(starts_with)
-        return "UklGRg=="
+    async def voice(*_):
+        pytest.fail("The device speaks retry hints without requesting server audio.")
 
     monkeypatch.setattr("app.main.read_frame", no_text)
     monkeypatch.setattr("app.main.piper_audio", voice)
@@ -400,7 +398,7 @@ def test_empty_sign_read_speaks_one_retry_hint(azure_app, image_bytes, monkeypat
     assert response.status_code == 200, response.text
     assert response.json()["text"] == ""
     assert response.json()["retry_hint"].startswith(starts_with)
-    assert response.json()["audio_wav"] == "UklGRg=="
+    assert "audio_wav" not in response.json()
 
 
 @pytest.mark.parametrize("safe_location", [True, False])

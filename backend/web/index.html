@@ -6,10 +6,10 @@
   <meta name="theme-color" content="#ffffff">
   <title>WorldLens · Laptop dashboard</title>
   <link rel="icon" href="/static/worldlens.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/static/dashboard.css?v=answer-text-1">
-  <script src="/static/dashboard.js?v=answer-text-1" defer></script>
-  <script src="/static/mobile.js?v=answer-text-1" defer></script>
-  <script src="/static/app.js?v=sign-framing-1" defer></script>
+  <link rel="stylesheet" href="/static/dashboard.css?v=notice-comparison-1">
+  <script src="/static/dashboard.js?v=notice-comparison-1" defer></script>
+  <script src="/static/mobile.js?v=guided-capture-1" defer></script>
+  <script src="/static/app.js?v=guided-capture-1" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to main content</a>
@@ -217,10 +217,19 @@
             <div id="answer" class="result-text" dir="auto"></div>
             <div class="answer-source">
               <div id="answer-photo" hidden>
-                <div class="photo-thumbnail evidence-photo-stage">
-                  <img id="answer-photo-image" alt="Protected photo used for this answer" hidden>
-                  <svg id="answer-photo-highlights" class="evidence-photo-overlay" preserveAspectRatio="xMidYMid meet" aria-hidden="true" focusable="false" hidden></svg>
-                  <span id="answer-photo-status" class="support"></span>
+                <div class="evidence-comparison">
+                  <figure>
+                    <div class="photo-thumbnail evidence-photo-stage">
+                      <img id="answer-photo-image" alt="Protected photo used for this answer" hidden>
+                      <svg id="answer-photo-highlights" class="evidence-photo-overlay" preserveAspectRatio="xMidYMid meet" aria-hidden="true" focusable="false" hidden></svg>
+                      <span id="answer-photo-status" class="support"></span>
+                    </div>
+                    <figcaption id="answer-photo-original-label" class="support" hidden>Original photo</figcaption>
+                  </figure>
+                  <figure id="answer-photo-straightened" class="straightened-evidence" hidden>
+                    <canvas id="answer-photo-straightened-image" width="1" height="1" role="img" aria-label="Straightened sign"></canvas>
+                    <figcaption class="support">Straightened for OCR</figcaption>
+                  </figure>
                 </div>
                 <p id="answer-photo-matches" class="support" role="status" hidden></p>
               </div>
@@ -271,6 +280,7 @@
             <button id="show-signs" type="button" aria-pressed="false">Signs</button>
             <button id="show-frames" type="button" aria-pressed="false">Photos</button>
             <button id="show-questions" type="button" aria-pressed="false">Answers</button>
+            <button id="show-notices" type="button" aria-pressed="false" hidden>Notices</button>
           </div>
           <div id="memory-items" class="stack" role="group" aria-label="Recent memory items"></div>
           <button id="memory-phone" class="button secondary" type="button" hidden>Open phone session</button>
@@ -281,15 +291,25 @@
             <p id="memory-detail-meta" class="support"></p>
             <h2 id="memory-detail-title" dir="auto"></h2>
             <div id="memory-detail-photo" class="memory-photo" hidden>
-              <div class="evidence-photo-stage">
-                <img id="memory-detail-image" alt="Protected session photo" hidden>
-                <svg id="memory-detail-highlights" class="evidence-photo-overlay" preserveAspectRatio="xMidYMid meet" aria-hidden="true" focusable="false" hidden></svg>
+              <div class="evidence-comparison">
+                <figure>
+                  <div class="evidence-photo-stage">
+                    <img id="memory-detail-image" alt="Protected session photo" hidden>
+                    <svg id="memory-detail-highlights" class="evidence-photo-overlay" preserveAspectRatio="xMidYMid meet" aria-hidden="true" focusable="false" hidden></svg>
+                  </div>
+                  <figcaption id="memory-detail-original-label" class="support" hidden>Original photo</figcaption>
+                </figure>
+                <figure id="memory-detail-straightened" class="straightened-evidence" hidden>
+                  <canvas id="memory-detail-straightened-image" width="1" height="1" role="img" aria-label="Straightened sign"></canvas>
+                  <figcaption class="support">Straightened for OCR</figcaption>
+                </figure>
               </div>
               <p id="memory-detail-photo-status" class="support" role="status" hidden></p>
               <p id="memory-detail-matches" class="support" role="status" hidden></p>
               <p id="memory-detail-capture" class="capture-time" hidden></p>
             </div>
             <p id="memory-detail-text" class="result-text" dir="auto" hidden></p>
+            <div id="notice-photos" class="notice-photos" hidden></div>
           </article>
           <div id="memory-detail-actions" class="stack" hidden>
             <button id="memory-latest-action" class="button primary" type="button">Read aloud</button>

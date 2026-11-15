@@ -90,6 +90,51 @@ test('live framing detects movement without mistaking a uniform exposure change 
   assert.equal(signFramingCue(brighter, previous), 'steady');
 });
 
+function printedSign({x = .5, y = .5, background = 195, ink = 34} = {}) {
+  const width = 240, height = 160;
+  const glyphs = [
+    [30, 17, 17, 30, 20, 18, 17], // R
+    [14, 17, 17, 17, 17, 17, 14], // O
+    [14, 17, 17, 17, 17, 17, 14], // O
+    [17, 27, 21, 17, 17, 17, 17], // M
+    [0, 0, 0, 0, 0, 0, 0],
+    [14, 17, 16, 16, 16, 17, 14], // C
+  ];
+  const data = new Uint8ClampedArray(width * height * 4);
+  const left = Math.round(x * width - 35), top = Math.round(y * height - 7);
+  for (let row = 0; row < height; row++) {
+    for (let col = 0; col < width; col++) {
+      const localX = col - left, localY = row - top;
+      const letter = localX < 0 ? null : glyphs[Math.floor(localX / 12)];
+      const glyphX = Math.floor(localX % 12 / 2);
+      const value = letter && localY >= 0 && localY < 14 && glyphX < 5
+        && (letter[Math.floor(localY / 2)] & (16 >> glyphX)) ? ink : background;
+      data.set([value, value, value, 255], (row * width + col) * 4);
+    }
+  }
+  return {data, width, height};
+}
+
+test('guided capture locates off-center text in the full frame before it is ready', () => {
+  const {signFrameMetrics, guidedSignFraming} = client().context;
+  const cue = options => guidedSignFraming(signFrameMetrics(printedSign(options))).cue;
+  assert.equal(cue(), 'ready');
+  assert.equal(cue({x: .22}), 'left');
+  assert.equal(cue({x: .78}), 'right');
+  assert.equal(cue({y: .2}), 'up');
+  assert.equal(cue({y: .8}), 'down');
+  assert.equal(cue({background: 70, ink: 241}), 'ready');
+});
+
+test('guided capture waits on blanks, repeated stripes, weak text, and movement', () => {
+  const {signFrameMetrics, guidedSignFraming} = client().context;
+  const previous = signFrameMetrics(printedSign({x: .4}));
+  assert.equal(guidedSignFraming(signFrameMetrics(sample([150]))).cue, 'search');
+  assert.equal(guidedSignFraming(signFrameMetrics(framingSample())).cue, 'search');
+  assert.equal(guidedSignFraming(signFrameMetrics(printedSign({background: 178, ink: 165}))).cue, 'search');
+  assert.equal(guidedSignFraming(signFrameMetrics(printedSign({x: .6})), previous).cue, 'moving');
+});
+
 function cameraBurst(onWait) {
   const app = client();
   const frames = [sample([98, 120, 141, 120]), sample([25, 215]), sample([3, 24])];

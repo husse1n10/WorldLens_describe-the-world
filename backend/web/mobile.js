@@ -49,6 +49,13 @@ window.worldLensMobile = (() => {
       center: "Center the lettering in the guide and hold steady.",
       closer: "Move the camera closer so the letters look larger.",
       steady: "Frame looks steady. Take a photo.",
+      search: "Slowly sweep your phone to find text.",
+      left: "Turn your phone slightly left.",
+      right: "Turn your phone slightly right.",
+      up: "Tilt your phone slightly up.",
+      down: "Tilt your phone slightly down.",
+      wider: "Try a wider view of the sign.",
+      ready: "Hold still.",
     },
     fr: {
       checking: "Visez le panneau. Vérification de l’image.",
@@ -58,6 +65,13 @@ window.worldLensMobile = (() => {
       center: "Centrez le texte dans le cadre et gardez la caméra immobile.",
       closer: "Rapprochez la caméra pour agrandir les lettres.",
       steady: "L’image est stable. Prenez une photo.",
+      search: "Balayez lentement la scène avec le téléphone pour trouver du texte.",
+      left: "Tournez légèrement le téléphone vers la gauche.",
+      right: "Tournez légèrement le téléphone vers la droite.",
+      up: "Inclinez légèrement le téléphone vers le haut.",
+      down: "Inclinez légèrement le téléphone vers le bas.",
+      wider: "Cadrez le panneau plus largement.",
+      ready: "Gardez le téléphone immobile.",
     },
   };
   const questionStates = {
@@ -73,10 +87,11 @@ window.worldLensMobile = (() => {
     "send-error": ["Question not sent", "problem"],
     "empty-question": ["Enter a question", "problem"],
   };
-  const memoryFilters = {all: "all", frames: "frames", signs: "signs", questions: "questions"};
+  const memoryFilters = {all: "all", frames: "frames", signs: "signs", questions: "questions",
+    ...(window.worldLensDashboard ? {notices: "notices"} : {})};
   const tutorialSteps = [
     {button: "home-sign", title: "Read a sign",
-      copy: "Aim at a sign and use Spoken framing guidance if you want to hear the prompts. Tap Take photo, then Read aloud to hear the words."},
+      copy: "Aim at a sign. Turn on Guided capture to hear directions and have WorldLens take one photo. You can also tap Take photo and Read aloud."},
     {button: "home-question", title: "Ask a question",
       copy: "Tap Start recording, speak, then tap Stop recording. You can choose Type instead. Tap Send question, then Play answer."},
     {button: "home-live", title: "Describe surroundings",
@@ -91,13 +106,18 @@ window.worldLensMobile = (() => {
       copy: "Return to the main buttons to start another task."},
   ];
   const tutorialKey = "worldlens.mobile.tutorial.v1";
+  const signPreferenceKey = "worldlens.mobile.sign.";
   const signs = [];
   const photoChoices = new Map();
   let answerPhoto = null;
   let canRetakeReading = false;
   let signStage = "off";
   let signCopy = "Open the sign camera to get started.";
+  let signLanguage = "en";
+  let signStatusSpoken = false;
   let signFraming = null;
+  let guidedArmed = false;
+  let guidedMedia = null;
   let retry = null;
   let opening = null;
   let questionStage = "ready";
@@ -310,9 +330,11 @@ window.worldLensMobile = (() => {
     else focusAfterAction(state.view + "-heading", origin);
   }
 
-  function setSignStage(stage, copy) {
+  function setSignStage(stage, copy, {language = "en", spoken = false} = {}) {
     signStage = stage;
     signCopy = copy;
+    signLanguage = language;
+    signStatusSpoken = spoken;
     if (stage !== "no-text") retry = null;
     if (state.view === "sign") {
       renderSign();
@@ -336,14 +358,19 @@ window.worldLensMobile = (() => {
     const language = $("language").value;
     const cue = signFraming.hint || "checking";
     status.lang = language;
-    status.setAttribute("aria-live", $("sign-framing-voice").checked ? "off" : "polite");
+    status.setAttribute("aria-live", framingSpeechEnabled() ? "off" : "polite");
     write("sign-framing-status", (framingCopy[language] || framingCopy.en)[cue]);
-    if (signStage === "live") $("sign-state").dataset.tone = cue === "steady" ? "live" : cue === "checking" ? "plain" : "problem";
+    if (signStage === "live") $("sign-state").dataset.tone = ["steady", "ready"].includes(cue) ? "live"
+      : ["checking", "search"].includes(cue) ? "plain" : "problem";
+  }
+
+  function framingSpeechEnabled() {
+    return Boolean(window.speechSynthesis && !signFraming?.speechFailed && (guidedArmed || $("sign-framing-voice").checked));
   }
 
   function speakFramingCue(immediate = false) {
     const framing = signFraming;
-    if (!framing || !$("sign-framing-voice").checked || speechBusy()) return;
+    if (!framing || !framingSpeechEnabled() || speechBusy()) return;
     const cue = framing.hint || "checking";
     const now = performance.now();
     if (!immediate && (cue === "checking" || cue === framing.spoken || now < framing.nextSpeech)) return;
@@ -352,7 +379,7 @@ window.worldLensMobile = (() => {
     const language = $("language").value;
     say((framingCopy[language] || framingCopy.en)[cue], language, null, {onError() {
       if (signFraming !== framing) return;
-      $("sign-framing-voice").checked = false;
+      framing.speechFailed = true;
       showFramingCopy();
       error(language === "fr" ? "Le guidage vocal est indisponible. Le cadrage reste affiché."
         : "Spoken guidance is unavailable. Framing hints are still on screen.");
@@ -360,18 +387,45 @@ window.worldLensMobile = (() => {
     framing.playback = state.playback;
   }
 
+  function armGuidedCapture() {
+    if (!$("sign-guided-capture").checked || !state.signCamera || !state.media || !state.allowed || state.signRead) return;
+    guidedArmed = true;
+    stopPlayback(); stopSignFraming(); clearSignResult();
+    const language = $("language").value;
+    setSignStage("live", (framingCopy[language] || framingCopy.en).checking, {language});
+  }
+
+  function beginSignCapture() {
+    guidedArmed = false;
+    return state.view === "sign" && Boolean($("sign-guided-capture")?.checked);
+  }
+
   function checkSignFrame(video, framing) {
     if (signFraming !== framing || state.view !== "sign" || !state.allowed || state.media !== framing.media
       || state.signRead || state.signResult || document.hidden || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
+    if (guidedArmed && video.currentTime === framing.videoTime) return;
+    framing.videoTime = video.currentTime;
     let pixels;
     try {
-      pixels = sampleSignFrame(video, video.videoWidth, video.videoHeight, framing.canvas, framing.context, 320);
+      pixels = sampleSignFrame(video, video.videoWidth, video.videoHeight, framing.canvas, framing.context,
+        320, guidedArmed ? 0 : SIGN_FRAME_INSET);
     } catch {
       return; // Wait for the next camera frame after a stream or orientation change.
     }
     const frame = signFrameMetrics(pixels);
-    const cue = signFramingCue(frame, framing.previous);
+    const position = guidedArmed ? guidedSignFraming(frame, framing.previous) : null;
+    const cue = position?.cue || signFramingCue(frame, framing.previous);
     framing.previous = frame;
+    if (guidedArmed) {
+      const now = performance.now(), ready = framing.ready;
+      if (cue !== "ready") framing.ready = null;
+      else if (!ready || Math.hypot(ready.x - position.x, ready.y - position.y) > .04) {
+        framing.ready = {x: position.x, y: position.y, since: now, frames: 1};
+      } else if (++ready.frames >= 4 && now - ready.since >= 1000) {
+        void readSign();
+        return;
+      }
+    }
     const guide = $("sign-aim-guide");
     const scale = Math.min(video.clientWidth / video.videoWidth, video.clientHeight / video.videoHeight) * (1 - 2 * SIGN_FRAME_INSET);
     guide.style.width = Math.round(video.videoWidth * scale) + "px";
@@ -391,9 +445,15 @@ window.worldLensMobile = (() => {
   function renderSignFraming(video, signOn, active, stage) {
     const status = $("sign-framing-status");
     if (!status) return;
-    if (!signOn) $("sign-framing-voice").checked = false;
-    if (!active || (signFraming && signFraming.media !== state.media)) stopSignFraming();
-    if (active && !signFraming) {
+    const guided = $("sign-guided-capture");
+    const media = signOn ? state.media : null;
+    if (media !== guidedMedia) {
+      guidedMedia = media;
+      guidedArmed = Boolean(media && guided?.checked);
+    }
+    const aiming = active && (!guided?.checked || guidedArmed);
+    if (!aiming || (signFraming && signFraming.media !== state.media)) stopSignFraming();
+    if (aiming && !signFraming) {
       const canvas = document.createElement("canvas");
       const context = canvas.getContext("2d", {willReadFrequently: true});
       if (context) {
@@ -404,7 +464,7 @@ window.worldLensMobile = (() => {
     }
     status.hidden = !signFraming;
     $("sign-status").hidden = Boolean(signFraming && stage === "live");
-    $("sign-framing-voice-option").hidden = !(signFraming && window.speechSynthesis);
+    $("sign-framing-voice-option").hidden = !(signFraming && window.speechSynthesis) || Boolean(guided?.checked);
     if (signFraming) showFramingCopy();
   }
 
@@ -427,13 +487,27 @@ window.worldLensMobile = (() => {
     const result = Boolean(state.signResult);
     const aiming = (signOn || pending) && !result;
     $("sign-state").dataset.tone = blocked ? "problem" : signTones[stage];
-    $("sign-status").lang = hint ? hint.language : "en";
+    $("sign-status").lang = signLanguage;
+    $("sign-status").setAttribute("aria-live", signStatusSpoken ? "off" : "polite");
     write("sign-status", copy);
     $("sign-result-card").hidden = $("sign-result").hidden;
     $("view-sign").dataset.result = String(result);
     $("view-sign").dataset.aiming = $("app-shell").dataset.aiming = String(aiming);
     $("sign-preview").hidden = !signOn && !pending;
     renderSignFraming(video, signOn, videoReady && state.allowed && !blocked && !state.signRead && !result && !document.hidden, stage);
+    if ($("sign-guided-capture")) {
+      const guided = $("sign-guided-capture");
+      const again = $("sign-guided-again");
+      const french = $("language").value === "fr";
+      $("sign-guided-option").hidden = !signAvailable || liveOn;
+      $("sign-guided-option").lang = again.lang = french ? "fr" : "en";
+      write("sign-guided-label", french ? "Capture guidée" : "Guided capture");
+      write("sign-guided-help", french ? "Donne des indications, puis prend une photo et lit le texte lorsqu’il est centré et stable."
+        : "Speaks directions, then takes a photo and reads the text when it is centered and steady.");
+      again.hidden = !guided.checked || !videoReady || guidedArmed || Boolean(state.signRead) || !state.allowed;
+      write("sign-guided-again", result ? (french ? "Lire un autre panneau" : "Scan another sign")
+        : (french ? "Réessayer la capture guidée" : "Try guided capture again"));
+    }
     $("open-sign-camera").hidden = signOn || pending;
     write("open-sign-camera", stage === "blocked" || stage === "retry" ? "Try again" : "Open camera");
     $("read-sign").hidden = !signOn && !pending;
@@ -536,6 +610,11 @@ window.worldLensMobile = (() => {
     write("type-question", typing ? "Record instead" : "Type instead");
     $("ask").hidden = !showDraft;
     write("ask", sending ? "Sending…" : stage === "send-error" ? "Try again" : "Send question");
+    if ($("hear-question")) {
+      $("hear-question").hidden = !review || !showDraft || !("speechSynthesis" in window);
+      $("hear-question").lang = $("language").value;
+      write("hear-question", $("language").value === "fr" ? "Écouter la question" : "Hear question");
+    }
     $("cancel-recording").hidden = !inProgress && !choiceJob;
     $("answer-card").hidden = !hasAnswer;
     $("speak").hidden = $("new-question").hidden = !hasAnswer;
@@ -742,7 +821,8 @@ window.worldLensMobile = (() => {
       return;
     }
     if (choice && !photoChoiceIsCurrent(choice)) { photoChoiceError("changed", choice); return; }
-    if (choice) { choiceNotice = ""; stopPlayback(); }
+    if (choice) choiceNotice = "";
+    stopPlayback();
     typing = false;
     micOrigin = document.activeElement;
     if (micExplained) {
@@ -777,7 +857,7 @@ window.worldLensMobile = (() => {
     answerPhoto.request.abort();
     answerPhoto.image.onerror = null;
     releasePhotoPreview(answerPhoto);
-    dashboard?.clearPhotoHighlights?.("answer-photo");
+    dashboard?.clearPhotoEvidence?.("answer-photo");
     answerPhoto = null;
     $("answer-photo").hidden = true;
   }
@@ -796,16 +876,16 @@ window.worldLensMobile = (() => {
       image.onerror = () => {
         if (answerPhoto === card && card.url) {
           missingPhotoPreview(card);
-          dashboard?.clearPhotoHighlights?.("answer-photo");
+          dashboard?.clearPhotoEvidence?.("answer-photo");
         }
       };
       const preview = loadPhotoPreview({...source, expires_at: answer.expires_at}, card);
-      if (dashboard?.showPhotoHighlights) {
+      if (dashboard?.showPhotoEvidence) {
         const generation = state.generation;
         const current = () => answerPhoto === card && card.url && generation === state.generation
           && state.allowed && !expired(answer.expires_at);
         void preview.then(() => {
-          if (current()) return dashboard.showPhotoHighlights("answer-photo", source.id, answer.answer, answer.language, card.request.signal, current);
+          if (current()) return dashboard.showPhotoEvidence("answer-photo", source.id, answer.answer, answer.language, card.request.signal, current);
         });
       }
     }
@@ -1014,6 +1094,8 @@ window.worldLensMobile = (() => {
 
   function playButtonForView() {
     if (state.view === "question" && questionStage === "choose-photo") return $("hear-choices");
+    if (state.view === "question" && $("hear-question") && !$("hear-question").hidden) return $("hear-question");
+    if (state.view === "sign" && $("repeat-sign").hidden && !$("read-sign").hidden) return $("read-sign");
     return $({sign: "repeat-sign", question: "speak", live: "listen-live"}[state.view] || "memory-latest-action");
   }
 
@@ -1087,17 +1169,50 @@ window.worldLensMobile = (() => {
     else positionTutorial();
   }
 
+  function rememberSignPreference(id) {
+    try { window.localStorage.setItem(signPreferenceKey + id, $(id).checked ? "1" : "0"); }
+    catch (_) { /* Preferences can be used for this visit when storage is unavailable. */ }
+  }
+
   function init() {
     questionMicrophoneCopy = $("microphone-copy").textContent;
     emptySigns = emptyState("No signs yet", "Use Read a sign to keep its text in this session’s temporary memory.");
     for (const button of document.querySelectorAll("[data-view]")) button.onclick = () => showView(button.dataset.view, true);
     for (const name of ["home", "memory", "settings"]) $("nav-" + name).onclick = () => showView(name, true);
     for (const kind of ["all", "signs"]) $("show-" + kind).onclick = () => showMemory(kind);
+    if (dashboard) $("show-notices").onclick = () => showMemory("notices");
     if ($("sign-framing-voice")) $("sign-framing-voice").onchange = () => {
+      rememberSignPreference("sign-framing-voice");
       if (!signFraming) return;
+      signFraming.speechFailed = false;
       showFramingCopy();
       if ($("sign-framing-voice").checked) speakFramingCue(true);
       else if (signFraming.playback === state.playback) stopPlayback();
+    };
+    for (const id of ["sign-guided-capture", "sign-framing-voice"]) {
+      if (!$(id)) continue;
+      try { $(id).checked = window.localStorage.getItem(signPreferenceKey + id) === "1"; }
+      catch (_) { /* Preferences can be used for this visit when storage is unavailable. */ }
+    }
+    if ($("sign-guided-capture")) {
+      $("sign-guided-capture").onchange = () => {
+        rememberSignPreference("sign-guided-capture");
+        if ($("sign-guided-capture").checked) armGuidedCapture();
+        else {
+          guidedArmed = false;
+          if (signFraming && signFraming.playback === state.playback) stopPlayback();
+          stopSignFraming(); renderSign();
+        }
+      };
+      $("sign-guided-again").onclick = () => {
+        const origin = document.activeElement;
+        armGuidedCapture();
+        if (origin === $("sign-guided-again")) $("sign-heading").focus({preventScroll: true});
+      };
+    }
+    if ($("hear-question")) $("hear-question").onclick = () => {
+      const transcript = $("question").value.trim();
+      if (transcript) say(transcript, $("question").lang || $("language").value);
     };
     if (!dashboard) {
       $("tutorial-open").onclick = () => openTutorial($("tutorial-open"));
@@ -1215,7 +1330,7 @@ window.worldLensMobile = (() => {
   }
 
   return {
-    init, render, showView, showMemory, openCamera, setPlaying, setSignStage, saveSign, retryHint, setQuestionStage,
+    init, render, showView, showMemory, openCamera, setPlaying, setSignStage, saveSign, retryHint, setQuestionStage, beginSignCapture,
     questionError, renderPhotoChoices, showPhotoChoices, showAnswer, clearAnswerPhoto, finishRecording,
     matchPhotoChoice, photoChoiceError, choosePhoto, announceLiveSign,
     prepareAudio(audio) {

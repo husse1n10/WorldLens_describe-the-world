@@ -71,6 +71,51 @@ function matchingTextRegions(result, answer, language, width, height) {
   return matches;
 }
 
+function drawStraightenedPhoto(image, canvas, {width, height, inverse}) {
+  if (![width, height].every(size => Number.isInteger(size) && size >= 32 && size <= 1280)
+    || !Array.isArray(inverse) || inverse.length !== 9 || !inverse.every(Number.isFinite)
+    || image.naturalWidth < 2 || image.naturalHeight < 2) return false;
+
+  const source = document.createElement("canvas");
+  const sourceScale = Math.min(1, 1440 / Math.max(image.naturalWidth, image.naturalHeight));
+  source.width = Math.max(2, Math.round(image.naturalWidth * sourceScale));
+  source.height = Math.max(2, Math.round(image.naturalHeight * sourceScale));
+  const original = source.getContext("2d", {willReadFrequently: true});
+  const output = canvas.getContext("2d");
+  if (!original || !output) return false;
+  original.drawImage(image, 0, 0, source.width, source.height);
+  const input = original.getImageData(0, 0, source.width, source.height).data;
+  const scale = Math.min(1, 720 / Math.max(width, height));
+  canvas.width = Math.round(width * scale);
+  canvas.height = Math.round(height * scale);
+  const pixels = output.createImageData(canvas.width, canvas.height);
+  const [a, b, c, d, e, f, g, h, i] = inverse;
+  const dx = (width - 1) / (canvas.width - 1), dy = (height - 1) / (canvas.height - 1);
+  const sx = (source.width - 1) / (image.naturalWidth - 1), sy = (source.height - 1) / (image.naturalHeight - 1);
+  let drawn = 0;
+  // The OCR transform maps each corrected pixel back into the protected source.
+  for (let row = 0; row < canvas.height; row++) {
+    const y = row * dy;
+    for (let col = 0; col < canvas.width; col++) {
+      const x = col * dx;
+      const denominator = g * x + h * y + i;
+      if (Math.abs(denominator) < 1e-9) continue;
+      const u = Math.round((a * x + b * y + c) * sx / denominator);
+      const v = Math.round((d * x + e * y + f) * sy / denominator);
+      if (!(u >= 0 && u < source.width && v >= 0 && v < source.height)) continue;
+      const from = (v * source.width + u) * 4, to = (row * canvas.width + col) * 4;
+      pixels.data[to] = input[from];
+      pixels.data[to + 1] = input[from + 1];
+      pixels.data[to + 2] = input[from + 2];
+      pixels.data[to + 3] = 255;
+      drawn++;
+    }
+  }
+  if (drawn < canvas.width * canvas.height * 0.95) return false;
+  output.putImageData(pixels, 0, 0);
+  return true;
+}
+
 window.worldLensDashboard = (() => {
   const preferencesKey = "worldlens.dashboard.preferences.v1";
   const speeds = [{label: "Slow", rate: 0.8}, {label: "Normal", rate: 1}, {label: "Fast", rate: 1.25}];
@@ -81,6 +126,8 @@ window.worldLensDashboard = (() => {
   let detailKey = "";
   let photoRequest = null;
   let photoURL = null;
+  let noticeRequest = null;
+  const noticeURLs = [];
   let refreshing = false;
   let signStage = "off";
   let speakingAnswer = false;
@@ -102,16 +149,32 @@ window.worldLensDashboard = (() => {
     return svg;
   }
 
-  function clearPhotoHighlights(prefix) {
+  function clearPhotoEvidence(prefix) {
     const overlay = $(prefix + "-highlights");
     const caption = $(prefix + "-matches");
     overlay.setAttribute("hidden", "");
     overlay.replaceChildren();
     caption.hidden = true;
     caption.textContent = "";
+    $(prefix + "-original-label").hidden = true;
+    $(prefix + "-straightened").hidden = true;
+    const canvas = $(prefix + "-straightened-image");
+    canvas.width = canvas.height = 1;
   }
 
-  async function showPhotoHighlights(prefix, sourceId, answer, language, signal, current) {
+  function drawTextHighlights(overlay, image, matches) {
+    if (!matches.length) return;
+    overlay.setAttribute("viewBox", `0 0 ${image.naturalWidth} ${image.naturalHeight}`);
+    const shapes = matches.map(({points}) => {
+      const polygon = document.createElementNS(overlay.namespaceURI, "polygon");
+      polygon.setAttribute("points", points.map(point => point.join(",")).join(" "));
+      return polygon;
+    });
+    overlay.replaceChildren(...shapes);
+    overlay.removeAttribute("hidden");
+  }
+
+  async function showPhotoEvidence(prefix, sourceId, answer, language, signal, current) {
     const image = $(prefix + "-image");
     let matches = [];
     try {
@@ -120,23 +183,19 @@ window.worldLensDashboard = (() => {
       await image.decode();
       if (analysis.id === sourceId && !expired(analysis.expires_at) && current()) {
         matches = matchingTextRegions(analysis.result, answer, language, image.naturalWidth, image.naturalHeight);
+        const correction = ["local", "hf_space"].includes(analysis.mode) ? analysis.result?.ocr_rectification : null;
+        if (correction && drawStraightenedPhoto(image, $(prefix + "-straightened-image"), correction)) {
+          $(prefix + "-original-label").hidden = false;
+          $(prefix + "-straightened").hidden = false;
+        }
       }
     } catch (issue) {
       if (current() && [401, 403].includes(issue.status)) void poll();
     }
-    if (!current() || image.hidden) return;
+    if (!current() || image.hidden || answer === null) return;
     const overlay = $(prefix + "-highlights");
     const caption = $(prefix + "-matches");
-    if (matches.length) {
-      overlay.setAttribute("viewBox", `0 0 ${image.naturalWidth} ${image.naturalHeight}`);
-      const shapes = matches.map(({points}) => {
-        const polygon = document.createElementNS(overlay.namespaceURI, "polygon");
-        polygon.setAttribute("points", points.map(point => point.join(",")).join(" "));
-        return polygon;
-      });
-      overlay.replaceChildren(...shapes);
-      overlay.removeAttribute("hidden");
-    }
+    drawTextHighlights(overlay, image, matches);
     const french = language === "fr";
     caption.lang = french ? "fr" : "en";
     caption.textContent = matches.length
@@ -156,9 +215,13 @@ window.worldLensDashboard = (() => {
     $("memory-detail-photo").hidden = true;
     $("memory-detail-photo-status").hidden = true;
     $("memory-detail-capture").hidden = true;
-    clearPhotoHighlights("memory-detail");
+    clearPhotoEvidence("memory-detail");
     write("memory-detail-photo-status", "");
     write("memory-detail-capture", "");
+    noticeRequest?.abort(); noticeRequest = null;
+    noticeURLs.splice(0).forEach(URL.revokeObjectURL);
+    $("notice-photos").replaceChildren();
+    $("notice-photos").hidden = true;
   }
 
   async function showPhoto(source, item) {
@@ -179,9 +242,7 @@ window.worldLensDashboard = (() => {
       image.src = photoURL = URL.createObjectURL(blob);
       image.hidden = false;
       status.hidden = true;
-      if (item.kind === "question") {
-        void showPhotoHighlights("memory-detail", source.id, item.text, item.language, request.signal, current);
-      }
+      void showPhotoEvidence("memory-detail", source.id, item.kind === "question" ? item.text : null, item.language, request.signal, current);
     } catch (issue) {
       if (!current()) return;
       write("memory-detail-photo-status", "The photo is unavailable.");
@@ -189,8 +250,56 @@ window.worldLensDashboard = (() => {
     }
   }
 
+  async function showNoticePhoto(container, source, label, signal, current) {
+    const figure = element("figure", "", "notice-photo");
+    const stage = element("div", "", "evidence-photo-stage");
+    const image = document.createElement("img");
+    image.alt = label + " · Protected session photo";
+    image.hidden = true;
+    const overlay = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    overlay.setAttribute("class", "evidence-photo-overlay");
+    overlay.setAttribute("aria-hidden", "true");
+    overlay.setAttribute("hidden", "");
+    stage.append(image, overlay);
+    const caption = element("figcaption", "");
+    const time = element("time", when(source.captured_at), "support");
+    time.dateTime = source.captured_at;
+    caption.append(element("strong", label), time);
+    const status = element("p", "Loading protected photo…", "support");
+    status.setAttribute("role", "status");
+    const changed = source.highlights.map(region => region.text).join(" · ");
+    if (changed) caption.append(element("p", changed, "notice-highlight-text"));
+    figure.append(stage, caption, status); container.append(figure);
+    try {
+      const blob = await api(`/analyses/${encodeURIComponent(source.id)}/image`, {blob: true, signal});
+      if (!current()) return;
+      const url = URL.createObjectURL(blob);
+      noticeURLs.push(url); image.src = url;
+      await image.decode();
+      if (!current()) return;
+      const matches = source.highlights.map(region => ({points: ocrRegionPoints(region.box, image.naturalWidth, image.naturalHeight)}))
+        .filter(match => match.points);
+      drawTextHighlights(overlay, image, matches);
+      image.hidden = false; status.hidden = true;
+    } catch (issue) {
+      if (!current()) return;
+      status.textContent = "The photo is unavailable.";
+      if ([401, 403].includes(issue.status)) void poll();
+    }
+  }
+
+  function showNoticePhotos(notice) {
+    const container = $("notice-photos");
+    const request = noticeRequest = new AbortController();
+    const generation = state.generation;
+    const current = () => request === noticeRequest && generation === state.generation && state.allowed && !expired(notice.expires_at);
+    container.hidden = false;
+    void showNoticePhoto(container, notice.before, "Earlier photo", request.signal, current);
+    if (notice.after) void showNoticePhoto(container, notice.after, "Later photo", request.signal, current);
+  }
+
   function showDetail(item) {
-    const key = item ? JSON.stringify([item.id, item.title, item.text, item.stamp, item.source, item.expiresAt, Boolean(item.play), Boolean(item.ask)]) : "";
+    const key = item ? JSON.stringify([item.id, item.title, item.text, item.stamp, item.source, item.expiresAt, Boolean(item.play), Boolean(item.ask), item.notice]) : "";
     if (key === detailKey) return;
     detailKey = key;
     releasePhoto();
@@ -209,6 +318,7 @@ window.worldLensDashboard = (() => {
     askPhoto.hidden = !item?.ask;
     askPhoto.onclick = item?.ask ? () => { if (!expired(item.expiresAt)) item.ask(); } : null;
     if (item?.source) void showPhoto(item.source, item);
+    if (item?.notice) showNoticePhotos(item.notice);
   }
 
   function selectItem(id) {
@@ -232,7 +342,7 @@ window.worldLensDashboard = (() => {
       id: `sign:${note.at}`, kind: "sign", at: note.at, stamp: `Sign · ${when(note.at)}`, title: note.text,
       language: note.language, expiresAt: note.expires_at, play: () => replaySign(note),
     });
-    if (filter !== "questions") for (const [id, frame] of state.frames) {
+    if (filter !== "questions" && filter !== "notices") for (const [id, frame] of state.frames) {
       const sign = Boolean(frame.readableText);
       if (filter === "signs" && !sign) continue;
       const kind = sign ? "sign" : "photo";
@@ -249,6 +359,12 @@ window.worldLensDashboard = (() => {
       title: answer.question.textContent, text: answer.answer.textContent, language: answer.answer.lang,
       expiresAt: answer.expiresAt, source: answer.source, play: () => readQuestion(id, answer.answer.lang || "en"),
     });
+    if (filter === "all" || filter === "notices") for (const notice of state.notices) {
+      const capture = (notice.after || notice.before).captured_at;
+      const status = {changed: "Text changed", same: "Same text", retake_comparison: "Retake needed", remembered: "Reference saved"}[notice.outcome];
+      items.push({id: `notice:${notice.name}`, kind: "notice", at: Date.parse(capture), stamp: `${status} · ${when(capture)}`,
+        title: notice.name, text: notice.answer, language: notice.language, expiresAt: notice.expires_at, notice});
+    }
     memoryItems = items.filter(item => !expired(item.expiresAt)).sort((a, b) => b.at - a.at);
     if (currentFilter !== filter) { selected = null; currentFilter = filter; }
     const container = $("memory-items");
@@ -261,7 +377,7 @@ window.worldLensDashboard = (() => {
         const button = element("button", "", "memory-row");
         button.type = "button";
         const icon = element("span", "", "memory-icon");
-        icon.append(symbol({sign: "scan", photo: "photo", question: "voice"}[item.kind]));
+        icon.append(symbol({sign: "scan", photo: "photo", question: "voice", notice: "scan"}[item.kind]));
         const copy = element("span", "", "memory-row-copy");
         const title = element("strong", "", "memory-row-title");
         title.dir = "auto";
@@ -279,7 +395,8 @@ window.worldLensDashboard = (() => {
     reconcile(container, buttons);
     const count = memoryItems.length;
     write("memory-overview", count ? `${count} ${count === 1 ? "item" : "items"}, newest first.`
-      : state.session ? "No recent items match this filter." : "Open a phone session or use the camera to build memory.");
+      : !state.session ? "Open a phone session or use the camera to build memory."
+        : filter === "notices" ? "Remember or compare a notice on the phone to see it here." : "No recent items match this filter.");
     if (count) selectItem(wanted.has(selected) ? selected : memoryItems[0].id);
     else { selected = null; showDetail(null); }
     if (hadFocus && !container.contains(document.activeElement)) (rows.get(selected)?.button || $("memory-heading")).focus();
@@ -294,7 +411,7 @@ window.worldLensDashboard = (() => {
   function keyboardGroup(container, previous, next) {
     container.addEventListener("keydown", event => {
       if (![previous, next, "Home", "End"].includes(event.key)) return;
-      const buttons = [...container.querySelectorAll("button")];
+      const buttons = [...container.querySelectorAll("button")].filter(button => !button.hidden);
       const index = buttons.indexOf(document.activeElement);
       if (index < 0) return;
       event.preventDefault();
@@ -405,6 +522,7 @@ window.worldLensDashboard = (() => {
     $("refresh-sessions").hidden = Boolean(state.pc);
     $("stream-detail").hidden = viewer && live;
     $("memory-phone").hidden = Boolean(state.session);
+    $("show-notices").hidden = !state.caps.notice_comparison;
     for (const id of ["home-sign", "home-question", "home-phone", "home-live", "home-photo", "question-phone"]) $(id).disabled = !available();
     $("refresh-sessions").disabled ||= refreshing;
     $("start").disabled ||= viewer && (refreshing || !$("sessions").value);
@@ -450,7 +568,7 @@ window.worldLensDashboard = (() => {
       if (!photoURL) return;
       URL.revokeObjectURL(photoURL); photoURL = null;
       $("memory-detail-image").removeAttribute("src"); $("memory-detail-image").hidden = true;
-      clearPhotoHighlights("memory-detail");
+      clearPhotoEvidence("memory-detail");
       $("memory-detail-photo-status").hidden = false;
       write("memory-detail-photo-status", "The photo is unavailable.");
     });
@@ -470,6 +588,6 @@ window.worldLensDashboard = (() => {
     });
   }
 
-  return {init, render, showSignStage, renderMemory, clearMemory: clearMemoryView, playbackChanged, speechRate, showPhotoHighlights, clearPhotoHighlights,
+  return {init, render, showSignStage, renderMemory, clearMemory: clearMemoryView, playbackChanged, speechRate, showPhotoEvidence, clearPhotoEvidence,
     cameraConstraints: () => mediaConstraint("camera-device"), microphoneConstraints: () => mediaConstraint("microphone-device")};
 })();

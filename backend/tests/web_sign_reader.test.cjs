@@ -22,10 +22,20 @@ function setup() {
   }};
   app.context.RTCPeerConnection = class { constructor() { assert.fail('Sign camera should use a local preview'); } };
   const create = app.document.createElement;
+  const video = app.get('video');
   app.document.createElement = tag => tag === 'canvas' ? {
-    getContext: () => ({drawImage() { captured++; }}),
+    getContext: () => ({
+      drawImage(source) { if (source === video) captured++; },
+      getImageData(_x, _y, width, height) {
+        return {width, height, data: new Uint8ClampedArray(width * height * 4).fill(128)};
+      },
+    }),
     toBlob: callback => callback(new Blob(['frame'], {type: 'image/jpeg'})),
   } : create(tag);
+  // Advance the gaps between frames without firing the request timeout.
+  app.context.setTimeout = (callback, delay) => {
+    if (delay === 160) queueMicrotask(callback);
+  };
   Object.assign(app.get('video'), {readyState: 2, videoWidth: 1920, videoHeight: 1080});
   app.context.fetch = async (url, options) => {
     sent.push({url, options});
@@ -47,7 +57,7 @@ async function openCamera(app) {
 test('sign camera requires separate Azure consent before opening and never uploads until asked', async () => {
   const {app, sent, cameraRequests, captured} = setup();
   const opening = app.get('open-sign-camera').onclick();
-  assert.match(app.get('cloud-copy').textContent, /each time I select Read sign/);
+  assert.match(app.get('cloud-copy').textContent, /one face-covered photo to Microsoft Azure for each sign reading/);
   app.get('everyone').checked = true;
   app.get('allow').onclick();
   assert.equal(app.get('permission-error').hidden, false);
@@ -80,7 +90,7 @@ test('a sign camera with local fallback can start without Azure consent', async 
   assert.deepEqual(JSON.parse(sent[1].options.body), {decision: 'allow', cloud_allowed: false, version: signConsent});
 });
 
-test('each tap uploads one snapshot and Repeat replays text without an upload', async () => {
+test('a tap samples three frames, uploads one photo, and replays without another upload', async () => {
   const {app, sent, captured} = setup();
   await openCamera(app);
   let finish;
@@ -90,8 +100,9 @@ test('each tap uploads one snapshot and Repeat replays text without an upload', 
   };
   const reading = app.get('read-sign').onclick();
   await app.get('read-sign').onclick();
+  await tick();
   assert.equal(app.get('read-sign')['aria-disabled'], 'true');
-  assert.equal(captured(), 1);
+  assert.equal(captured(), 3);
   assert.equal(sent.length, 3);
   assert.equal(sent[2].url, '/sessions/sign-session/read-sign');
   assert.equal(sent[2].options.body.get('image').name, 'sign.jpg');
@@ -111,11 +122,11 @@ test('missing text and network errors tell the user how to retry', async () => {
   await openCamera(app);
   app.context.fetch = async () => ok({text: ''});
   await app.get('read-sign').onclick();
-  assert.match(app.get('sign-status').textContent, /No clear text detected. Center the sign/);
+  assert.match(app.get('sign-status').textContent, /read the sign. Take another photo/);
   assert.equal(app.get('repeat-sign').hidden, true);
   app.context.fetch = async () => { throw new TypeError('Failed to fetch'); };
   await app.get('read-sign').onclick();
-  assert.match(app.get('sign-status').textContent, /Check your internet connection.*Read sign again/);
+  assert.match(app.get('sign-status').textContent, /Check your connection, then take another photo/);
   assert.equal(app.get('read-sign')['aria-disabled'], 'false');
 });
 
@@ -162,11 +173,11 @@ test('an unreadable photo shows and speaks one retry hint without another upload
     return ok({text: '', retry_hint: hint, expires_at: '2099-01-01T00:00:00Z'});
   };
   await app.get('read-sign').onclick();
-  assert.equal(captured(), 1);
+  assert.equal(captured(), 3);
   assert.equal(sent.length, 3);
   assert.equal(app.get('sign-result').textContent, hint);
   assert.equal(app.get('repeat-sign').hidden, true);
-  assert.deepEqual(app.spoken.map(({text, lang}) => [text, lang]), [[hint, 'fr-FR']]);
+  assert.deepEqual(app.spoken.map(({text, lang}) => [text, lang]), [['Texte illisible. Réessayez.', 'fr-FR']]);
 });
 
 test('blocked sign audio uses the device voice and releases the audio URL', async () => {

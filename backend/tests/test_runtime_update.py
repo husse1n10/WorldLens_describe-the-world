@@ -119,6 +119,11 @@ def test_patch_runs_in_a_fresh_python_process(updater, tmp_path, method):
     spec = importlib.util.spec_from_file_location('build_patch_test', root / 'scripts/build_runtime_patch.py')
     builder = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(builder)
+    backend = root / 'backend'
+    app_and_web_files = {path.relative_to(backend).as_posix()
+                         for pattern in ('app/*.py', 'web/*')
+                         for path in backend.glob(pattern) if path.is_file()}
+    assert app_and_web_files <= updater.RUNTIME_FILES
     if method == 'archive':
         archive = builder.build(tmp_path / 'WorldLens_v0.8.2_patch.zip')
         command = [sys.executable, str(archive)]
@@ -128,11 +133,27 @@ def test_patch_runs_in_a_fresh_python_process(updater, tmp_path, method):
     result = subprocess.run([*command, '--backend', str(tmp_path)],
                             capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
-    assert f'Updated {len(updater.RUNTIME_FILES)} runtime files to v0.8.2' in result.stdout
+    assert 'Updated WorldLens runtime files to v0.8.2' in result.stdout
     for name in old:
         assert (tmp_path / name).read_bytes() == (root / 'backend' / name).read_bytes()
     assert (tmp_path / '.env').read_text() == 'PRIVATE SETTINGS'
     assert (tmp_path / 'models-cache/model.bin').read_bytes() == b'model weights'
+
+
+def test_latest_updater_can_read_a_previous_v082_package(updater, tmp_path):
+    old, new, manifest, _ = fixture_update(updater, tmp_path)
+    manifest['files'] = {name: digest for name, digest in manifest['files'].items()
+                         if name in updater.LEGACY_RUNTIME_FILES}
+    archive = tmp_path / 'previous-v082.zip'
+    with ZipFile(archive, 'w', ZIP_DEFLATED) as target:
+        target.writestr('backend/' + updater.MANIFEST_NAME, json.dumps(manifest))
+        for name in manifest['files']:
+            target.writestr('backend/' + name, new[name])
+
+    updater.apply_update(tmp_path, archive=archive)
+    for name in updater.RUNTIME_FILES:
+        expected = new[name] if name in updater.LEGACY_RUNTIME_FILES else old[name]
+        assert (tmp_path / name).read_bytes() == expected
 
 
 @pytest.mark.parametrize('problem', [None, 'checksum', 'missing', 'escape', 'oversize'])
