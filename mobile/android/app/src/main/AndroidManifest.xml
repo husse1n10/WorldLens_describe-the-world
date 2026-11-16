@@ -6,7 +6,7 @@
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <application
-        android:label="Describe the World"
+        android:label="WorldLens"
         android:allowBackup="false"
         android:usesCleartextTraffic="false"
         android:name="${applicationName}"

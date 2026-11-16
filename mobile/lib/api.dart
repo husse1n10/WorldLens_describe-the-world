@@ -6,8 +6,9 @@ import 'package:http/http.dart' as http;
 import 'models.dart';
 
 class ApiException implements Exception {
-  ApiException(this.message);
+  ApiException(this.message, {this.status});
   final String message;
+  final int? status;
   @override
   String toString() => message;
 }
@@ -15,8 +16,9 @@ class ApiException implements Exception {
 class WorldApi {
   WorldApi(this.settings, {http.Client? client})
     : _client = client ?? http.Client();
-  final AppSettings settings;
+  AppSettings settings;
   final http.Client _client;
+  void updateSettings(AppSettings value) => settings = value;
   Map<String, String> get _headers => {
     'Authorization': 'Bearer ${settings.token}',
   };
@@ -31,7 +33,7 @@ class WorldApi {
       } catch (_) {
         /* Keep a safe generic message. */
       }
-      throw ApiException(message);
+      throw ApiException(message, status: response.statusCode);
     }
     return response.body.isEmpty
         ? null
@@ -43,16 +45,32 @@ class WorldApi {
         .get(_uri(path), headers: _headers)
         .timeout(const Duration(seconds: 15)),
   );
-  Future<Json> _post(String path, Json body) async => _decode(
-    await _client
-        .post(
-          _uri(path),
-          headers: {..._headers, 'Content-Type': 'application/json'},
-          body: jsonEncode(body),
-        )
-        .timeout(const Duration(seconds: 210)),
-  ) as Json;
+  Future<Json> _post(String path, Json body) async =>
+      _decode(
+            await _client
+                .post(
+                  _uri(path),
+                  headers: {..._headers, 'Content-Type': 'application/json'},
+                  body: jsonEncode(body),
+                )
+                .timeout(const Duration(seconds: 210)),
+          )
+          as Json;
   Future<Json> status() async => await _get('/status') as Json;
+  Future<String> signIn(String username, String password) async =>
+      (await _post('/auth/login', {
+            'username': username,
+            'password': password,
+          }))['access_token']
+          as String;
+  Future<void> signOut() async {
+    _decode(
+      await _client
+          .post(_uri('/auth/logout'), headers: _headers)
+          .timeout(const Duration(seconds: 15)),
+    );
+  }
+
   Future<String> session() async =>
       (await _post('/sessions', {}))['id'] as String;
   Future<Json> consent(String id, bool allow, bool cloud) =>
@@ -61,14 +79,36 @@ class WorldApi {
         'cloud_allowed': cloud,
         'version': '2026-10-v1',
       });
+  Future<Json> signConsent(String id, String version, bool cloud) => _post(
+    '/sessions/$id/consent',
+    {'decision': 'allow', 'cloud_allowed': cloud, 'version': version},
+  );
+  Future<Json> ice(String id) async => await _get('/sessions/$id/ice') as Json;
+
+  Future<Json> readSign(String id, Uint8List image) async {
+    final request =
+        http.MultipartRequest('POST', _uri('/sessions/$id/read-sign'))
+          ..headers.addAll(_headers)
+          ..files.add(
+            http.MultipartFile.fromBytes('image', image, filename: 'sign.jpg'),
+          );
+    final response = await _client
+        .send(request)
+        .then(http.Response.fromStream)
+        .timeout(const Duration(seconds: 90));
+    return _decode(response) as Json;
+  }
+
   Future<Json> sessionInfo(String id) async =>
       await _get('/sessions/$id') as Json;
   Future<Json> stopSession(String id) => _post('/sessions/$id/stop', {});
-  Future<Json> revokeSession(String id) async => _decode(
-    await _client
-        .delete(_uri('/sessions/$id'), headers: _headers)
-        .timeout(const Duration(seconds: 30)),
-  ) as Json;
+  Future<Json> revokeSession(String id) async =>
+      _decode(
+            await _client
+                .delete(_uri('/sessions/$id'), headers: _headers)
+                .timeout(const Duration(seconds: 30)),
+          )
+          as Json;
   Future<Json> offer(String id, String sdp, ScanRequest scan) =>
       _post('/sessions/$id/webrtc', {
         'type': 'offer',
@@ -81,9 +121,9 @@ class WorldApi {
         },
       });
   Future<List<Analysis>> recent(String sessionId) async {
-    final data = await _get(
-      '/history?session_id=$sessionId&recent=true&limit=30',
-    ) as Json;
+    final data =
+        await _get('/history?session_id=$sessionId&recent=true&limit=30')
+            as Json;
     return (data['items'] as List).map((e) => Analysis(e as Json)).toList();
   }
 
@@ -95,6 +135,11 @@ class WorldApi {
       'recent_seconds': 300,
     }),
   );
+  Future<List<Answer>> questions(String sessionId) async {
+    final data = await _get('/sessions/$sessionId/questions') as Json;
+    return (data['items'] as List).map((item) => Answer(item as Json)).toList();
+  }
+
   Future<String> speechText({
     String? analysisId,
     String? questionId,
@@ -162,10 +207,17 @@ class WorldApi {
     return Analysis(_decode(r) as Json);
   }
 
-  Future<List<Analysis>> history(String query) async {
-    final data = await _get(
-      '/history?limit=100&q=${Uri.encodeQueryComponent(query)}',
-    ) as Json;
+  Future<List<Analysis>> history(String query) =>
+      _history(query, recent: false);
+  Future<List<Analysis>> recentHistory(String query) =>
+      _history(query, recent: true);
+
+  Future<List<Analysis>> _history(String query, {required bool recent}) async {
+    final data =
+        await _get(
+              '/history?limit=100&recent=$recent&q=${Uri.encodeQueryComponent(query)}',
+            )
+            as Json;
     return (data['items'] as List).map((e) => Analysis(e as Json)).toList();
   }
 

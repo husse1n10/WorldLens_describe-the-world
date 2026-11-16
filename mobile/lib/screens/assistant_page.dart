@@ -36,13 +36,14 @@ class _AssistantPageState extends State<AssistantPage> {
       padding: const EdgeInsets.all(20),
       children: [
         Section(
-          'Ask about a moment',
+          'Ask a question',
           subtitle: 'Search recent memory or choose a specific image.',
           child: source == null
               ? const EmptyState(
                   icon: Icons.add_a_photo_outlined,
                   title: 'Ask about recent memory',
-                  detail: 'After a consented live session, ask what you saw in the last five minutes.',
+                  detail:
+                      'After a consented live session, ask what you saw in the last five minutes.',
                 )
               : InfoCard(
                   child: Column(
@@ -110,7 +111,9 @@ class _AssistantPageState extends State<AssistantPage> {
         ),
         const SizedBox(height: 8),
         Text(
-          store.voiceInput ? 'Review the transcript, then tap Ask AI.' : 'Voice input becomes available after permission is granted and local speech models are installed. You can type above.',
+          store.voiceInput
+              ? 'Review the transcript, then tap Ask AI.'
+              : 'Voice input becomes available after permission is granted and local speech models are installed. You can type above.',
           style: const TextStyle(fontSize: 13),
         ),
         if (store.asking || _voiceActive)

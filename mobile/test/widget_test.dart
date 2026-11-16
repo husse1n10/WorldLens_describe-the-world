@@ -6,6 +6,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('WorldLens starts on the account sign-in screen', (tester) async {
+    final store = AppStore();
+    await tester.pumpWidget(WorldApp(store: store));
+    expect(find.text('Sign in to WorldLens'), findsOneWidget);
+    expect(find.text('Username'), findsOneWidget);
+    expect(find.text('Password'), findsOneWidget);
+    expect(find.text('Camera is stopped'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    store.dispose();
+  });
+
   testWidgets('dashboard retains sign text omitted from readable_text', (
     tester,
   ) async {
@@ -45,7 +56,7 @@ void main() {
   });
   testWidgets('demo is labelled and camera starts paused', (tester) async {
     final store = AppStore();
-    await tester.pumpWidget(WorldApp(store: store));
+    await tester.pumpWidget(WorldApp(store: store, startInLocalMode: true));
     expect(find.text('DEMO · No live AI analysis'), findsOneWidget);
     expect(find.text('Camera is stopped'), findsOneWidget);
     expect(store.latest, isNull);
@@ -59,7 +70,7 @@ void main() {
     tester,
   ) async {
     final store = AppStore()..loadExample();
-    await tester.pumpWidget(WorldApp(store: store));
+    await tester.pumpWidget(WorldApp(store: store, startInLocalMode: true));
     await tester.tap(find.text('Ask AI').last);
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'What does the sign say?');
@@ -82,7 +93,7 @@ void main() {
     tester.platformDispatcher.textScaleFactorTestValue = 2;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     final store = AppStore();
-    await tester.pumpWidget(WorldApp(store: store));
+    await tester.pumpWidget(WorldApp(store: store, startInLocalMode: true));
     await tester.pump();
     expect(tester.takeException(), isNull);
     for (final tab in ['Ask AI', 'Saved', 'Settings']) {

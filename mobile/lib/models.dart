@@ -2,6 +2,8 @@ import 'dart:typed_data';
 
 typedef Json = Map<String, dynamic>;
 
+const worldLensUrl = 'https://worldlens-demo.francecentral.cloudapp.azure.com';
+
 class AppSettings {
   const AppSettings({
     this.demo = true,
@@ -23,6 +25,36 @@ class AppSettings {
   final String language;
   final bool briefSpeech, vibrate, trafficSignals;
   final int alertCooldownSeconds;
+
+  AppSettings copyWith({
+    bool? demo,
+    String? baseUrl,
+    String? token,
+    String? language,
+    bool? autoSpeak,
+  }) => AppSettings(
+    demo: demo ?? this.demo,
+    baseUrl: baseUrl ?? this.baseUrl,
+    token: token ?? this.token,
+    intervalSeconds: intervalSeconds,
+    autoSpeak: autoSpeak ?? this.autoSpeak,
+    language: language ?? this.language,
+    briefSpeech: briefSpeech,
+    vibrate: vibrate,
+    alertCooldownSeconds: alertCooldownSeconds,
+    trafficSignals: trafficSignals,
+  );
+}
+
+class SignReading {
+  SignReading(Json result, this.language)
+    : text = result['text'] as String,
+      provider = result['read_provider'] as String?,
+      expiresAt = DateTime.parse(result['expires_at'] as String);
+
+  final String text, language;
+  final String? provider;
+  final DateTime expiresAt;
 }
 
 enum ScanMode { describe, read, find }
@@ -72,7 +104,8 @@ class Analysis {
         'language': 'en',
         'traffic_signals': false,
       },
-      'description': 'Example only: a hallway with a door in the center and a chair on the left. A sign on the door reads “Staff only”.',
+      'description':
+          'Example only: a hallway with a door in the center and a chair on the left. A sign on the door reads “Staff only”.',
       'objects': [
         {
           'label': 'Door',
@@ -94,7 +127,8 @@ class Analysis {
           'priority': 'information',
           'detail': 'Synthetic example of a closed door.',
           'evidence': 'A rectangular door panel is shown in the illustration.',
-          'message': 'Example only: the door appears closed, in the center. Handle on the right.',
+          'message':
+              'Example only: the door appears closed, in the center. Handle on the right.',
           'fingerprint': 'aaaaaaaaaaaaaaaaaaaa',
         },
         {
@@ -130,7 +164,8 @@ class Analysis {
       ],
       'alerts': [
         {
-          'message': 'Example alert: restriction sign visible. Crossing cannot be determined from one image.',
+          'message':
+              'Example alert: restriction sign visible. Crossing cannot be determined from one image.',
         },
       ],
       'limitations': [

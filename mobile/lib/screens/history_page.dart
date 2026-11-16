@@ -10,15 +10,20 @@ class HistoryPage extends StatefulWidget {
     required this.store,
     required this.onAsk,
     required this.onSpeak,
+    this.onSpeakSign,
+    this.onSpeakAnswer,
   });
   final AppStore store;
   final void Function(Analysis) onAsk, onSpeak;
+  final void Function(SignReading)? onSpeakSign;
+  final void Function(Answer)? onSpeakAnswer;
   @override
   State<HistoryPage> createState() => _HistoryPageState();
 }
 
 class _HistoryPageState extends State<HistoryPage> {
   final _query = TextEditingController();
+  late int _filter = widget.store.cloudAccount ? 0 : 1;
   @override
   void dispose() {
     _query.dispose();
@@ -100,64 +105,121 @@ class _HistoryPageState extends State<HistoryPage> {
       physics: const AlwaysScrollableScrollPhysics(),
       children: [
         Section(
-          'Saved moments',
-          subtitle: 'Images and findings you choose to keep.',
-          child: TextField(
+          'Memory',
+          subtitle: 'Your recent signs, photos, and answers.',
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final (index, label) in [
+                'Signs',
+                'Photos',
+                'Past questions',
+              ].indexed)
+                ChoiceChip(
+                  label: Text(label),
+                  selected: index == _filter,
+                  onSelected: (_) => setState(() => _filter = index),
+                ),
+            ],
+          ),
+        ),
+        if (_filter == 0) ...[
+          if (widget.store.signs.isEmpty)
+            const EmptyState(
+              icon: Icons.document_scanner_outlined,
+              title: 'No recent signs',
+              detail: 'Use Read a sign to add a reading.',
+            ),
+          for (final reading in widget.store.signs.where(
+            (item) => item.expiresAt.isAfter(DateTime.now()),
+          ))
+            Card(
+              child: ListTile(
+                title: Text(reading.text),
+                trailing: IconButton(
+                  tooltip: 'Read sign aloud',
+                  icon: const Icon(Icons.volume_up_outlined),
+                  onPressed: () => widget.onSpeakSign?.call(reading),
+                ),
+              ),
+            ),
+        ],
+        if (_filter == 2) ...[
+          if (widget.store.questions.isEmpty)
+            const EmptyState(
+              icon: Icons.chat_bubble_outline,
+              title: 'No recent questions',
+              detail: 'Questions from the current camera session appear here.',
+            ),
+          for (final answer in widget.store.questions)
+            Card(
+              child: ListTile(
+                title: Text(answer.question),
+                subtitle: Text(answer.text),
+                trailing: IconButton(
+                  tooltip: 'Read answer aloud',
+                  icon: const Icon(Icons.volume_up_outlined),
+                  onPressed: () => widget.onSpeakAnswer?.call(answer),
+                ),
+              ),
+            ),
+        ],
+        if (_filter == 1) ...[
+          TextField(
             controller: _query,
             onSubmitted: widget.store.loadHistory,
             decoration: InputDecoration(
               labelText: 'Search descriptions, objects or text',
               suffixIcon: IconButton(
-                tooltip: 'Search saved captures',
+                tooltip: 'Search photos',
                 onPressed: () => widget.store.loadHistory(_query.text),
                 icon: const Icon(Icons.search),
               ),
             ),
           ),
-        ),
-        if (widget.store.historyLoading) const LinearProgressIndicator(),
-        if (widget.store.history.isEmpty && !widget.store.historyLoading)
-          EmptyState(
-            icon: Icons.bookmark_border,
-            title: widget.store.connected
-                ? 'No saved captures found'
-                : 'Connect to see your history',
-            detail: 'Tap Save capture on a completed result. Unsaved server captures expire automatically.',
-          ),
-        for (final item in widget.store.history)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: Card(
-              margin: EdgeInsets.zero,
-              color: Colors.white,
-              child: ListTile(
-                contentPadding: const EdgeInsets.all(16),
-                minVerticalPadding: 16,
-                leading: Icon(
-                  item.isDemo ? Icons.science_outlined : Icons.photo_outlined,
-                  color: teal,
-                ),
-                title: Text(
-                  item.description,
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                subtitle: Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text(
-                    '${item.isDemo ? 'DEMO · ' : ''}${captureTime(item.capturedAt)}',
+          if (widget.store.historyLoading) const LinearProgressIndicator(),
+          if (widget.store.history.isEmpty && !widget.store.historyLoading)
+            EmptyState(
+              icon: Icons.bookmark_border,
+              title: widget.store.connected
+                  ? 'No recent photos found'
+                  : 'Connect to see your history',
+              detail:
+                  'Photos from a camera session appear here and expire with session memory.',
+            ),
+          for (final item in widget.store.history.where(
+            (item) => item.status == 'completed',
+          ))
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Card(
+                margin: EdgeInsets.zero,
+                color: Colors.white,
+                child: ListTile(
+                  contentPadding: const EdgeInsets.all(16),
+                  minVerticalPadding: 16,
+                  leading: Icon(
+                    item.isDemo ? Icons.science_outlined : Icons.photo_outlined,
+                    color: teal,
                   ),
+                  title: Text(
+                    item.description,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  subtitle: Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(
+                      '${item.isDemo ? 'DEMO · ' : ''}${captureTime(item.capturedAt)}',
+                    ),
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => _details(item),
                 ),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => _details(item),
               ),
             ),
-          ),
-        const SizedBox(height: 16),
-        const Text(
-          'Latest 100 matching captures. Search is text-based in this version.',
-          style: TextStyle(fontSize: 13),
-        ),
+        ],
       ],
     ),
   );

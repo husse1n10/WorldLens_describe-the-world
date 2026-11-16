@@ -140,6 +140,10 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
         await store.stopSession();
         return;
       }
+      final ice = store.capabilities['webrtc_turn'] == true
+          ? await store.api.ice(store.sessionId!)
+          : <String, dynamic>{'iceServers': []};
+      if (!mounted || !_foreground || ticket != _generation) return;
       if (!_rendererReady) {
         await _renderer.initialize();
         _rendererReady = true;
@@ -162,7 +166,11 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
       }
       _media = media;
       _renderer.srcObject = media;
-      final peer = await createPeerConnection({'iceServers': []});
+      final peer = await createPeerConnection(ice);
+      if (!mounted || !_foreground || ticket != _generation) {
+        await peer.close();
+        return;
+      }
       _peer = peer;
       peer.onConnectionState = (connection) {
         if (!mounted || _peer != peer) return;
@@ -171,7 +179,7 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
                 RTCPeerConnectionState.RTCPeerConnectionStateDisconnected) {
           setState(
             () => _issue =
-                'Stream disconnected. Use the same Wi-Fi and start again.',
+                'Live camera disconnected. Check your connection and start again.',
           );
           unawaited(_stop());
         }
@@ -207,6 +215,7 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
           answer['type'] as String,
         ),
       );
+      if (!mounted || !_foreground || ticket != _generation) return;
       store.streaming = true;
       if (mounted) setState(() {});
     } catch (e) {
@@ -247,7 +256,9 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    _foreground = state == AppLifecycleState.resumed;
+    _foreground =
+        state == AppLifecycleState.resumed ||
+        state == AppLifecycleState.inactive;
     if (!_foreground) unawaited(_stop());
   }
 
@@ -272,7 +283,7 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
       padding: const EdgeInsets.all(20),
       children: [
         Section(
-          'Your world, described',
+          'Describe surroundings',
           subtitle:
               'Live video with permission. Short answers from recent memory.',
           child: Column(
@@ -303,7 +314,7 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
               ),
               const SizedBox(height: 10),
               const Text(
-                'The phone preview is local. Detected faces are covered on the laptop before AI, memory and dashboard display. Detection can miss people.',
+                'The phone preview is local. The server covers detected faces before AI analysis, memory and dashboard display. Detection can miss people.',
               ),
               if (_issue != null)
                 Text(_issue!, style: const TextStyle(color: Colors.red)),
@@ -320,7 +331,9 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
                         ? _stop
                         : _start,
                     icon: Icon(live ? Icons.stop : Icons.videocam_outlined),
-                    label: Text(live ? 'Stop stream' : 'Start with permission'),
+                    label: Text(
+                      live ? 'Stop live camera' : 'Start live camera',
+                    ),
                   ),
                   OutlinedButton(
                     onPressed: store.sessionId == null ? null : _revoke,
@@ -382,7 +395,8 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
               ? const EmptyState(
                   icon: Icons.image_outlined,
                   title: 'Waiting for a useful frame',
-                  detail: 'Aim at a well-lit sign or object and hold the camera steady. AI can take several seconds.',
+                  detail:
+                      'Aim at a well-lit sign or object and hold the camera steady. AI can take several seconds.',
                 )
               : ResultCard(
                   analysis: store.latest!,

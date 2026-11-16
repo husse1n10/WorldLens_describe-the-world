@@ -214,32 +214,35 @@ void main() {
       active.dispose();
     },
   );
-  test('new settings persist across app reload without exposing token to preferences', () async {
-    final store = AppStore();
-    await store.configure(
-      const AppSettings(
-        language: 'fr',
-        briefSpeech: false,
-        vibrate: true,
-        alertCooldownSeconds: 60,
-        trafficSignals: true,
-        token: 'private-token',
-      ),
-    );
-    final reopened = AppStore();
-    await reopened.load();
-    expect(reopened.settings.language, 'fr');
-    expect(reopened.settings.briefSpeech, isFalse);
-    expect(reopened.settings.vibrate, isTrue);
-    expect(reopened.settings.trafficSignals, isTrue);
-    expect(reopened.settings.alertCooldownSeconds, 60);
-    expect(
-      (await SharedPreferences.getInstance()).getKeys(),
-      isNot(contains('app_token')),
-    );
-    store.dispose();
-    reopened.dispose();
-  });
+  test(
+    'new settings persist across app reload without exposing token to preferences',
+    () async {
+      final store = AppStore();
+      await store.configure(
+        const AppSettings(
+          language: 'fr',
+          briefSpeech: false,
+          vibrate: true,
+          alertCooldownSeconds: 60,
+          trafficSignals: true,
+          token: 'private-token',
+        ),
+      );
+      final reopened = AppStore();
+      await reopened.load();
+      expect(reopened.settings.language, 'fr');
+      expect(reopened.settings.briefSpeech, isFalse);
+      expect(reopened.settings.vibrate, isTrue);
+      expect(reopened.settings.trafficSignals, isTrue);
+      expect(reopened.settings.alertCooldownSeconds, 60);
+      expect(
+        (await SharedPreferences.getInstance()).getKeys(),
+        isNot(contains('app_token')),
+      );
+      store.dispose();
+      reopened.dispose();
+    },
+  );
   testWidgets('Arabic finding evidence renders in RTL with uncertainty', (
     tester,
   ) async {
@@ -286,7 +289,7 @@ void main() {
         'Recorded scene with a possible object.',
       ).join(' ');
       store.announceText(message);
-      await tester.pumpWidget(WorldApp(store: store));
+      await tester.pumpWidget(WorldApp(store: store, startInLocalMode: true));
       await tester.pumpAndSettle();
       final announcement = find.byWidgetPredicate(
         (widget) =>

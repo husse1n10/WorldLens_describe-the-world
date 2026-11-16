@@ -48,6 +48,7 @@ class AppStore extends ChangeNotifier {
     consented = true;
     latest = selected = null;
     answer = null;
+    questions = [];
     _notify();
   }
 
@@ -68,6 +69,8 @@ class AppStore extends ChangeNotifier {
     latest = selected = null;
     answer = null;
     history = [];
+    signs.clear();
+    questions = [];
     _notify();
   }
 
@@ -145,6 +148,10 @@ class AppStore extends ChangeNotifier {
   Answer? answer;
   Json capabilities = {};
   List<Analysis> history = [];
+  final List<SignReading> signs = [];
+  List<Answer> questions = [];
+  bool signingIn = false;
+  bool get cloudAccount => !settings.demo && settings.baseUrl == worldLensUrl;
   bool get busy => gate.busy;
   bool get connected => _session != null;
   bool get voiceInput =>
@@ -154,6 +161,65 @@ class AppStore extends ChangeNotifier {
       _api ?? (throw ApiException('Connect your backend in Settings first.'));
   void _notify() {
     if (_alive) notifyListeners();
+  }
+
+  Future<void> signIn(String username, String password) async {
+    if (signingIn || connecting) return;
+    signingIn = true;
+    error = null;
+    _notify();
+    final client = _apiFactory(
+      settings.copyWith(baseUrl: worldLensUrl, token: ''),
+    );
+    try {
+      final token = await client.signIn(username.trim(), password);
+      if (!_alive) return;
+      await configure(
+        settings.copyWith(demo: false, baseUrl: worldLensUrl, token: token),
+      );
+    } catch (e) {
+      error = friendly(e);
+    } finally {
+      client.close();
+      signingIn = false;
+      _notify();
+    }
+  }
+
+  Future<void> signOut() async {
+    if (!cloudAccount || busy || asking || connecting || streaming) return;
+    try {
+      await api.signOut();
+    } on ApiException catch (e) {
+      if (e.status != 401) rethrow;
+    }
+    await configure(settings.copyWith(demo: true, baseUrl: '', token: ''));
+  }
+
+  Future<void> updateVoicePreferences({
+    String? language,
+    bool? autoSpeak,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (language != null) await prefs.setString('language', language);
+    if (autoSpeak != null) await prefs.setBool('auto_speak', autoSpeak);
+    final updated = settings.copyWith(language: language, autoSpeak: autoSpeak);
+    settings = updated;
+    _api?.updateSettings(updated);
+    _notify();
+  }
+
+  void rememberSign(SignReading sign) {
+    signs.insert(0, sign);
+    if (signs.length > 50) signs.removeLast();
+    _notify();
+  }
+
+  void expireSigns() {
+    final before = signs.length;
+    final now = DateTime.now();
+    signs.removeWhere((sign) => !sign.expiresAt.isAfter(now));
+    if (before != signs.length) _notify();
   }
 
   Future<void> load() async {
@@ -216,6 +282,8 @@ class AppStore extends ChangeNotifier {
     latest = selected = null;
     answer = null;
     history = [];
+    signs.clear();
+    questions = [];
     capabilities = {};
     connectionIssue = false;
     notice = null;
@@ -285,7 +353,8 @@ class AppStore extends ChangeNotifier {
     ScanRequest scan = const ScanRequest(),
   }) async {
     if (settings.demo || !connected || !consented) {
-      error = 'Connect your backend to analyze the camera. Demo mode only displays examples.';
+      error =
+          'Connect your backend to analyze the camera. Demo mode only displays examples.';
       _notify();
       return;
     }
@@ -375,8 +444,15 @@ class AppStore extends ChangeNotifier {
       if (connectionIssue) notice = words.get('restored');
       connectionIssue = false;
       lastContactAt = DateTime.now();
-    } catch (_) {
+    } catch (e) {
       if (!_current(ticket)) return;
+      if (cloudAccount && e is ApiException && e.status == 401) {
+        clearPrivateMemory();
+        _session = null;
+        error = 'Your session expired. Sign in again.';
+        _notify();
+        return;
+      }
       if (!connectionIssue) notice = words.get('connectionLost');
       connectionIssue = true;
     } finally {
@@ -412,8 +488,16 @@ class AppStore extends ChangeNotifier {
     error = null;
     _notify();
     try {
-      final items = await client.history(query);
+      final items = cloudAccount
+          ? await client.recentHistory(query)
+          : await client.history(query);
       if (_current(ticket) && search == _historyGeneration) history = items;
+      if (cloudAccount && consented && _session != null) {
+        final answers = await client.questions(_session!);
+        if (_current(ticket) && search == _historyGeneration) {
+          questions = answers;
+        }
+      }
     } catch (e) {
       if (_current(ticket) && search == _historyGeneration) error = friendly(e);
     } finally {
@@ -485,7 +569,8 @@ class AppStore extends ChangeNotifier {
           'id': 'demo',
           'analysis_id': source!.id,
           'question': question,
-          'answer': 'Example only: the illustrated sign says “Staff only”. No AI inspected your surroundings. Connect a backend for answers about a captured image.',
+          'answer':
+              'Example only: the illustrated sign says “Staff only”. No AI inspected your surroundings. Connect a backend for answers about a captured image.',
         });
       } else {
         final value = source == null
