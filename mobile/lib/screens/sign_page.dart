@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:path_provider/path_provider.dart';
@@ -12,6 +13,7 @@ import '../api.dart';
 import '../live_page.dart';
 import '../models.dart';
 import '../sign_framing.dart';
+import '../reading_voice.dart';
 import '../store.dart';
 import '../widgets.dart';
 
@@ -33,10 +35,14 @@ class _SignPageState extends State<SignPage> with WidgetsBindingObserver {
   String? _session;
   SignReading? _reading;
   SignFrame? _previous;
-  SignCue? _cue;
-  DateTime? _readyAt, _lastCueAt;
-  int _generation = 0, _readyFrames = 0, _speechGeneration = 0;
-  bool _initialized = false, _guided = false, _sampling = false;
+  SignCue? _cue, _pendingCue, _spokenCue;
+  int _failedFrames = 0;
+  final _shutter = GuidedShutter();
+  final _clock = Stopwatch()..start();
+  bool _preferencesReady = false, _foreground = true;
+  DateTime? _lastCueAt;
+  int _generation = 0, _speechGeneration = 0;
+  bool _initialized = false, _guided = true, _sampling = false;
   bool _opening = false,
       _readingFrame = false,
       _speaking = false,
@@ -52,9 +58,19 @@ class _SignPageState extends State<SignPage> with WidgetsBindingObserver {
   }
 
   Future<void> _loadPreference() async {
-    final prefs = await SharedPreferences.getInstance();
-    if (mounted)
-      setState(() => _guided = prefs.getBool('guided_capture') ?? false);
+    var guided = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      guided = prefs.getBool('guided_capture') ?? true;
+    } catch (_) {
+      // The camera also works when preferences are unavailable.
+    } finally {
+      if (mounted)
+        setState(() {
+          _guided = guided;
+          _preferencesReady = true;
+        });
+    }
   }
 
   Future<bool?> _consent() async {
@@ -159,17 +175,26 @@ class _SignPageState extends State<SignPage> with WidgetsBindingObserver {
       _renderer.srcObject = camera;
       widget.onCamera(true);
       _previous = null;
-      _cue = null;
-      _readyAt = null;
+      _cue = _pendingCue = _spokenCue = null;
+      _failedFrames = 0;
+      _shutter.reset();
       _lastCueAt = null;
-      _readyFrames = 0;
-      _status = 'Center the sign and hold still.';
+
+      _status = _guided
+          ? 'Aim your phone toward the sign.'
+          : 'Camera ready. Tap Take photo.';
       _timer = Timer.periodic(
         const Duration(milliseconds: 420),
         (_) => _sample(),
       );
     } catch (e) {
-      if (_current(ticket)) _status = AppStore.friendly(e);
+      if (_current(ticket)) {
+        final message = e.toString().toLowerCase();
+        _status =
+            message.contains('permission') || message.contains('notallowed')
+            ? 'Allow camera access for WorldLens in Android settings, then open the sign camera again.'
+            : AppStore.friendly(e);
+      }
     } finally {
       if (client != null && session != null)
         await _deleteSession(client, session);
@@ -204,9 +229,8 @@ class _SignPageState extends State<SignPage> with WidgetsBindingObserver {
     final ticket = _generation;
     _sampling = true;
     try {
-      final bytes = await _frame(
-        tracks.first,
-      ).timeout(const Duration(seconds: 4));
+      final bytes = await _frame(tracks.first)
+          .timeout(const Duration(seconds: 4));
       if (!_current(ticket)) return;
       if (_manualRequested) {
         _manualRequested = false;
@@ -217,45 +241,27 @@ class _SignPageState extends State<SignPage> with WidgetsBindingObserver {
       if (!_current(ticket) || !_guided) return;
       final cue = frame.cueSince(_previous);
       _previous = frame;
-      if (cue != SignCue.ready) {
-        _readyAt = null;
-        _readyFrames = 0;
-      } else {
-        _readyAt ??= DateTime.now();
-        ++_readyFrames;
-      }
-      if (_cue != cue) {
-        _cue = cue;
-        final french = widget.store.settings.language == 'fr';
-        final message = switch (cue) {
-          SignCue.dark =>
-            french ? 'Cherchez plus de lumière.' : 'Find brighter light.',
-          SignCue.aim =>
-            french ? 'Centrez le texte du panneau.' : 'Center the sign text.',
-          SignCue.steady =>
-            french
-                ? 'Gardez le téléphone immobile.'
-                : 'Hold the camera steady.',
-          SignCue.ready =>
-            french
-                ? 'Texte détecté. Ne bougez plus.'
-                : 'Text detected. Hold still.',
-        };
-        setState(() => _status = message);
-        final now = DateTime.now();
-        final last = _lastCueAt;
-        if (cue == SignCue.ready ||
-            (last == null || now.difference(last).inSeconds >= 3)) {
-          _lastCueAt = now;
-          unawaited(_say(message, french ? 'fr' : 'en'));
+      _failedFrames = 0;
+      // Ignore a single noisy direction. Retry a throttled prompt on later frames.
+      if (cue == SignCue.ready || _pendingCue == cue) {
+        final language = widget.store.settings.language;
+        final message = framingMessage(cue, language);
+        if (cue != _cue) {
+          _cue = cue;
+          setState(() => _status = message);
+        }
+        if (widget.store.settings.autoSpeak &&
+            _spokenCue != cue &&
+            (cue == SignCue.ready ||
+                _lastCueAt == null ||
+                DateTime.now().difference(_lastCueAt!).inSeconds >= 3)) {
+          _lastCueAt = DateTime.now();
+          _spokenCue = cue;
+          unawaited(_say(message, language));
         }
       }
-      final wait = _readyAt == null
-          ? Duration.zero
-          : DateTime.now().difference(_readyAt!);
-      if (_readyFrames >= 3 &&
-          wait.inMilliseconds >= 900 &&
-          (!_speaking || wait.inMilliseconds >= 2600)) {
+      _pendingCue = cue;
+      if (_shutter.observe(cue, frame, _clock.elapsed, speaking: _speaking)) {
         await _read(bytes, ticket);
       }
     } on TimeoutException {
@@ -267,12 +273,12 @@ class _SignPageState extends State<SignPage> with WidgetsBindingObserver {
         await _closeCamera();
       }
     } catch (_) {
-      if (_current(ticket) && _manualRequested) {
+      if (_current(ticket) && (_manualRequested || ++_failedFrames >= 3)) {
         _manualRequested = false;
         setState(
-          () =>
-              _status = 'Could not take the photo. Hold steady and try again.',
+          () => _status = 'Could not read the camera. Reopen it and try again.',
         );
+        await _closeCamera();
       }
     } finally {
       _sampling = false;
@@ -285,9 +291,20 @@ class _SignPageState extends State<SignPage> with WidgetsBindingObserver {
     final language = widget.store.settings.language;
     setState(() {
       _readingFrame = true;
-      _status = 'Reading the sign…';
+      _status = 'Photo taken. Reading the sign…';
     });
+    unawaited(HapticFeedback.mediumImpact().catchError((Object _) {}));
+    ++_speechGeneration;
+    _speaking = false;
+    unawaited(_tts.stop().catchError((Object _) => 0));
+    _timer?.cancel();
+    final camera = _camera;
+    _camera = null;
+    if (_initialized) _renderer.srcObject = null;
+    widget.onCamera(false);
     try {
+      if (camera != null) await _release(camera);
+      if (!_current(ticket)) return;
       final image = await compute(prepareCapture, bytes);
       if (!_current(ticket)) return;
       final reading = SignReading(
@@ -309,7 +326,11 @@ class _SignPageState extends State<SignPage> with WidgetsBindingObserver {
         _status = 'Sign read.';
       });
       await _closeCamera();
-      if (mounted && identical(_reading, reading))
+      if (mounted &&
+          _foreground &&
+          ticket + 1 == _generation &&
+          identical(_reading, reading) &&
+          widget.store.settings.autoSpeak)
         unawaited(_say(reading.text, language));
     } catch (e) {
       if (_current(ticket)) {
@@ -323,18 +344,28 @@ class _SignPageState extends State<SignPage> with WidgetsBindingObserver {
 
   Future<void> _say(String text, String language) async {
     final ticket = ++_speechGeneration;
-    _speaking = true;
+    setState(() => _speaking = true);
+    bool active() =>
+        mounted && !_disposing && _foreground && ticket == _speechGeneration;
     try {
       await _tts.stop();
-      await _tts.setLanguage(language == 'fr' ? 'fr-FR' : 'en-US');
-      await _tts.awaitSpeakCompletion(true);
-      if (mounted && ticket == _speechGeneration)
-        await _tts.speak(text).timeout(const Duration(seconds: 8));
-    } catch (_) {
-      // The text remains available when the device voice is unavailable.
+      if (active()) await speakReading(_tts, text, language, active);
+    } catch (e) {
+      if (active())
+        setState(
+          () => _status = e is ReadingVoiceUnavailable
+              ? e.toString()
+              : 'Audio unavailable. You can try Read aloud again.',
+        );
     } finally {
-      if (ticket == _speechGeneration) _speaking = false;
+      if (active()) setState(() => _speaking = false);
     }
+  }
+
+  void _stopReading() {
+    ++_speechGeneration;
+    setState(() => _speaking = false);
+    unawaited(_tts.stop().catchError((Object _) => 0));
   }
 
   Future<void> _release(MediaStream camera) async {
@@ -378,11 +409,13 @@ class _SignPageState extends State<SignPage> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached ||
         state == AppLifecycleState.hidden) {
-      unawaited(_tts.stop().catchError((Object _) => 0));
-      if (_camera != null || _opening) unawaited(_closeCamera());
+      _stopReading();
+      if (_camera != null || _opening || _readingFrame)
+        unawaited(_closeCamera());
     }
   }
 
@@ -402,14 +435,21 @@ class _SignPageState extends State<SignPage> with WidgetsBindingObserver {
     final result = reading != null && reading.expiresAt.isAfter(DateTime.now())
         ? reading
         : null;
-    final busy = _opening || _readingFrame;
+    final busy = !_preferencesReady || _opening || _readingFrame;
     return ListView(
       padding: const EdgeInsets.all(20),
       children: [
         Section(
           'Read a sign',
           child: InfoCard(
-            child: Semantics(liveRegion: true, child: Text(_status)),
+            child: Semantics(
+              liveRegion:
+                  _camera == null ||
+                  _readingFrame ||
+                  !widget.store.settings.autoSpeak ||
+                  _status.startsWith('Audio unavailable'),
+              child: Text(_status),
+            ),
           ),
         ),
         if (_camera != null)
@@ -449,13 +489,27 @@ class _SignPageState extends State<SignPage> with WidgetsBindingObserver {
                 const SizedBox(height: 8),
                 SelectableText(
                   result.text,
+                  textDirection:
+                      readingParts(
+                            result.text,
+                            result.language,
+                          ).firstOrNull?.language ==
+                          'ar'
+                      ? TextDirection.rtl
+                      : TextDirection.ltr,
                   style: Theme.of(context).textTheme.headlineSmall,
                 ),
                 const SizedBox(height: 12),
                 FilledButton.icon(
-                  onPressed: () => _say(result.text, result.language),
-                  icon: const Icon(Icons.volume_up_outlined),
-                  label: const Text('Read aloud'),
+                  onPressed: _speaking
+                      ? _stopReading
+                      : () => _say(result.text, result.language),
+                  icon: Icon(
+                    _speaking
+                        ? Icons.stop_circle_outlined
+                        : Icons.volume_up_outlined,
+                  ),
+                  label: Text(_speaking ? 'Stop reading' : 'Read aloud'),
                 ),
               ],
             ),
@@ -463,7 +517,7 @@ class _SignPageState extends State<SignPage> with WidgetsBindingObserver {
         SwitchListTile(
           title: const Text('Guided capture'),
           subtitle: const Text(
-            'Takes a photo when text is centered and steady.',
+            'Follows the text and takes one photo when you hold still.',
           ),
           value: _guided,
           onChanged: busy
@@ -472,10 +526,11 @@ class _SignPageState extends State<SignPage> with WidgetsBindingObserver {
                   setState(() {
                     _guided = value;
                     _previous = null;
-                    _readyAt = null;
-                    _readyFrames = 0;
-                    _cue = null;
+                    _shutter.reset();
+
+                    _cue = _pendingCue = _spokenCue = null;
                   });
+                  if (!value) _stopReading();
                   final prefs = await SharedPreferences.getInstance();
                   await prefs.setBool('guided_capture', value);
                 },
@@ -484,7 +539,13 @@ class _SignPageState extends State<SignPage> with WidgetsBindingObserver {
           FilledButton(
             onPressed: busy ? null : _open,
             child: Text(
-              result == null ? 'Open sign camera' : 'Scan another sign',
+              _readingFrame
+                  ? 'Reading the sign…'
+                  : _opening
+                  ? 'Opening camera…'
+                  : result == null
+                  ? 'Open sign camera'
+                  : 'Scan another sign',
             ),
           )
         else ...[

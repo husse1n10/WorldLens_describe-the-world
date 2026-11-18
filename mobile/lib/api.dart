@@ -45,17 +45,15 @@ class WorldApi {
         .get(_uri(path), headers: _headers)
         .timeout(const Duration(seconds: 15)),
   );
-  Future<Json> _post(String path, Json body) async =>
-      _decode(
-            await _client
-                .post(
-                  _uri(path),
-                  headers: {..._headers, 'Content-Type': 'application/json'},
-                  body: jsonEncode(body),
-                )
-                .timeout(const Duration(seconds: 210)),
-          )
-          as Json;
+  Future<Json> _post(String path, Json body) async => _decode(
+    await _client
+        .post(
+          _uri(path),
+          headers: {..._headers, 'Content-Type': 'application/json'},
+          body: jsonEncode(body),
+        )
+        .timeout(const Duration(seconds: 210)),
+  ) as Json;
   Future<Json> status() async => await _get('/status') as Json;
   Future<String> signIn(String username, String password) async =>
       (await _post('/auth/login', {
@@ -102,13 +100,11 @@ class WorldApi {
   Future<Json> sessionInfo(String id) async =>
       await _get('/sessions/$id') as Json;
   Future<Json> stopSession(String id) => _post('/sessions/$id/stop', {});
-  Future<Json> revokeSession(String id) async =>
-      _decode(
-            await _client
-                .delete(_uri('/sessions/$id'), headers: _headers)
-                .timeout(const Duration(seconds: 30)),
-          )
-          as Json;
+  Future<Json> revokeSession(String id) async => _decode(
+    await _client
+        .delete(_uri('/sessions/$id'), headers: _headers)
+        .timeout(const Duration(seconds: 30)),
+  ) as Json;
   Future<Json> offer(String id, String sdp, ScanRequest scan) =>
       _post('/sessions/$id/webrtc', {
         'type': 'offer',
@@ -121,9 +117,9 @@ class WorldApi {
         },
       });
   Future<List<Analysis>> recent(String sessionId) async {
-    final data =
-        await _get('/history?session_id=$sessionId&recent=true&limit=30')
-            as Json;
+    final data = await _get(
+      '/history?session_id=$sessionId&recent=true&limit=30',
+    ) as Json;
     return (data['items'] as List).map((e) => Analysis(e as Json)).toList();
   }
 
@@ -186,6 +182,30 @@ class WorldApi {
     return Analysis(_decode(response) as Json);
   }
 
+  Future<Analysis?> waitForAnalysis(
+    Analysis job, {
+    required bool Function() active,
+    void Function(String)? onProgress,
+  }) async {
+    final deadline = DateTime.now().add(const Duration(minutes: 4));
+    while (active() && (job.status == 'queued' || job.status == 'running')) {
+      onProgress?.call(
+        job.status == 'queued'
+            ? 'Waiting for analysis…'
+            : 'Analyzing the photo…',
+      );
+      if (DateTime.now().isAfter(deadline))
+        throw ApiException('Analysis timed out. Try the photo again.');
+      await Future<void>.delayed(const Duration(seconds: 2));
+      if (!active()) return null;
+      job = await analysis(job.id);
+    }
+    if (!active()) return null;
+    if (job.status != 'completed')
+      throw ApiException(job.json['error'] as String? ?? 'Analysis failed.');
+    return job;
+  }
+
   Future<Analysis> analysis(String id) async =>
       Analysis(await _get('/analyses/$id') as Json);
   Future<Uint8List> image(String id) async {
@@ -213,11 +233,9 @@ class WorldApi {
       _history(query, recent: true);
 
   Future<List<Analysis>> _history(String query, {required bool recent}) async {
-    final data =
-        await _get(
-              '/history?limit=100&recent=$recent&q=${Uri.encodeQueryComponent(query)}',
-            )
-            as Json;
+    final data = await _get(
+      '/history?limit=100&recent=$recent&q=${Uri.encodeQueryComponent(query)}',
+    ) as Json;
     return (data['items'] as List).map((e) => Analysis(e as Json)).toList();
   }
 

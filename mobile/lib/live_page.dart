@@ -178,8 +178,7 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
             connection ==
                 RTCPeerConnectionState.RTCPeerConnectionStateDisconnected) {
           setState(
-            () => _issue =
-                'Live camera disconnected. Check your connection and start again.',
+            () => _issue = 'Live camera disconnected. Check your connection and start again.',
           );
           unawaited(_stop());
         }
@@ -289,33 +288,41 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Container(
-                height: 240,
-                clipBehavior: Clip.antiAlias,
-                decoration: BoxDecoration(
-                  color: ink,
-                  borderRadius: BorderRadius.circular(24),
-                ),
-                child: live && _rendererReady
-                    ? RTCVideoView(
+              if (live && _rendererReady)
+                AspectRatio(
+                  aspectRatio: 4 / 3,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(22),
+                    child: ColoredBox(
+                      color: ink,
+                      child: RTCVideoView(
                         _renderer,
                         objectFit:
                             RTCVideoViewObjectFit.RTCVideoViewObjectFitContain,
-                      )
-                    : Center(
+                      ),
+                    ),
+                  ),
+                )
+              else
+                InfoCard(
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.videocam_off_outlined,
+                        size: 28,
+                        color: teal,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
                         child: Text(
                           _opening ? 'Connecting…' : 'Camera is stopped',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 20,
-                          ),
+                          style: Theme.of(context).textTheme.titleMedium,
                         ),
                       ),
-              ),
-              const SizedBox(height: 10),
-              const Text(
-                'The phone preview is local. The server covers detected faces before AI analysis, memory and dashboard display. Detection can miss people.',
-              ),
+                    ],
+                  ),
+                ),
+              const SizedBox(height: 12),
               if (_issue != null)
                 Text(_issue!, style: const TextStyle(color: Colors.red)),
               const SizedBox(height: 12),
@@ -343,6 +350,10 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
                     ),
                   ),
                 ],
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'The phone preview is local. The server covers detected faces before analysis and storage. Detection can miss people.',
               ),
               if (store.settings.demo)
                 OutlinedButton(
@@ -395,8 +406,7 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
               ? const EmptyState(
                   icon: Icons.image_outlined,
                   title: 'Waiting for a useful frame',
-                  detail:
-                      'Aim at a well-lit sign or object and hold the camera steady. AI can take several seconds.',
+                  detail: 'Aim at a well-lit sign or object and hold the camera steady. AI can take several seconds.',
                 )
               : ResultCard(
                   analysis: store.latest!,

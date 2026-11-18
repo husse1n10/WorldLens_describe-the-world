@@ -122,7 +122,10 @@ class AppStore extends ChangeNotifier {
       } else if (completed.isEmpty) {
         latest = null;
       }
-      if (selected != null && !items.any((a) => a.id == selected!.id)) {
+      if (selected != null &&
+          (selected!.json['session_id'] == null ||
+              selected!.json['session_id'] == _session) &&
+          !items.any((a) => a.id == selected!.id)) {
         selected = null;
         answer = null;
       }
@@ -215,11 +218,22 @@ class AppStore extends ChangeNotifier {
     _notify();
   }
 
-  void expireSigns() {
+  void expireMemory() {
     final before = signs.length;
     final now = DateTime.now();
     signs.removeWhere((sign) => !sign.expiresAt.isAfter(now));
-    if (before != signs.length) _notify();
+    final source = selected;
+    final expires = DateTime.tryParse(
+      source?.json['expires_at']?.toString() ?? '',
+    );
+    if (expires != null && !expires.isAfter(now)) {
+      ++_selectionGeneration;
+      selected = null;
+      answer = null;
+      _notify();
+    } else if (before != signs.length) {
+      _notify();
+    }
   }
 
   Future<void> load() async {
@@ -353,8 +367,7 @@ class AppStore extends ChangeNotifier {
     ScanRequest scan = const ScanRequest(),
   }) async {
     if (settings.demo || !connected || !consented) {
-      error =
-          'Connect your backend to analyze the camera. Demo mode only displays examples.';
+      error = 'Connect your backend to analyze the camera. Demo mode only displays examples.';
       _notify();
       return;
     }
@@ -381,25 +394,16 @@ class AppStore extends ChangeNotifier {
         capturedAt: capturedAt,
         scan: scan,
       );
-      final deadline = DateTime.now().add(const Duration(minutes: 4));
-      while (job.status == 'queued' || job.status == 'running') {
-        if (!gate.isCurrent(ticket)) return;
-        phase = job.status == 'queued'
-            ? 'Waiting for AI'
-            : 'Analyzing captured image';
-        _notify();
-        if (DateTime.now().isAfter(deadline)) {
-          throw ApiException(
-            'Analysis is taking too long. The last successful result remains visible.',
-          );
-        }
-        await Future<void>.delayed(const Duration(seconds: 2));
-        if (!gate.isCurrent(ticket)) return;
-        job = await api.analysis(job.id);
-      }
-      if (job.status != 'completed') {
-        throw ApiException(job.json['error'] as String? ?? 'Analysis failed.');
-      }
+      final completed = await api.waitForAnalysis(
+        job,
+        active: () => gate.isCurrent(ticket),
+        onProgress: (value) {
+          phase = value;
+          _notify();
+        },
+      );
+      if (completed == null) return;
+      job = completed;
       if (!gate.isCurrent(ticket)) return;
       try {
         job.image = await api.image(job.id);
@@ -569,8 +573,7 @@ class AppStore extends ChangeNotifier {
           'id': 'demo',
           'analysis_id': source!.id,
           'question': question,
-          'answer':
-              'Example only: the illustrated sign says “Staff only”. No AI inspected your surroundings. Connect a backend for answers about a captured image.',
+          'answer': 'Example only: the illustrated sign says “Staff only”. No AI inspected your surroundings. Connect a backend for answers about a captured image.',
         });
       } else {
         final value = source == null

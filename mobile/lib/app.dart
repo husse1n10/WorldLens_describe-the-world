@@ -10,6 +10,9 @@ import 'store.dart';
 import 'widgets.dart';
 import 'feedback_policy.dart';
 import 'screens/assistant_page.dart';
+import 'screens/photo_page.dart';
+import 'api.dart';
+import 'reading_voice.dart';
 import 'screens/history_page.dart';
 import 'screens/settings_page.dart';
 import 'screens/sign_page.dart';
@@ -29,6 +32,8 @@ class WorldApp extends StatelessWidget {
     debugShowCheckedModeBanner: false,
     theme: ThemeData(
       useMaterial3: true,
+      fontFamily: 'Roboto',
+      materialTapTargetSize: MaterialTapTargetSize.padded,
       scaffoldBackgroundColor: canvas,
       colorScheme: ColorScheme.fromSeed(
         seedColor: teal,
@@ -38,13 +43,32 @@ class WorldApp extends StatelessWidget {
       ),
       appBarTheme: const AppBarTheme(
         backgroundColor: canvas,
+        surfaceTintColor: Colors.transparent,
         foregroundColor: ink,
         centerTitle: false,
       ),
-      textTheme: ThemeData.light().textTheme.apply(
-        bodyColor: ink,
-        displayColor: ink,
-      ),
+      textTheme: ThemeData.light().textTheme
+          .apply(fontFamily: 'Roboto', bodyColor: ink, displayColor: ink)
+          .copyWith(
+            bodyMedium: const TextStyle(
+              fontFamily: 'Roboto',
+              fontSize: 16,
+              height: 1.45,
+              color: ink,
+            ),
+            titleLarge: const TextStyle(
+              fontFamily: 'Roboto',
+              fontSize: 22,
+              height: 1.24,
+              fontWeight: FontWeight.w700,
+              color: ink,
+            ),
+            labelLarge: const TextStyle(
+              fontFamily: 'Roboto',
+              fontSize: 16,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           minimumSize: const Size(48, 52),
@@ -95,12 +119,13 @@ class _WorldHomeState extends State<WorldHome> with WidgetsBindingObserver {
       question = 2,
       memory = 3,
       settings = 4,
-      sign = 5;
+      sign = 5,
+      photo = 6;
   int _tab = home, _speechGeneration = 0;
   final FlutterTts _tts = FlutterTts();
   bool _speaking = false, _foreground = true;
   bool _localMode = false, _signCamera = false;
-  bool _wasConnected = false;
+  bool _wasConnected = false, _wasConsented = false;
   String? _lastSpoken, _lastAnswerSpoken;
   AppSettings? _lastSettings;
   final _feedback = FeedbackPolicy();
@@ -116,12 +141,13 @@ class _WorldHomeState extends State<WorldHome> with WidgetsBindingObserver {
         (!store.settings.demo && !store.cloudAccount);
     if (_localMode) _tab = live;
     _wasConnected = store.connected;
+    _wasConsented = store.consented;
     WidgetsBinding.instance.addObserver(this);
     store.addListener(_changed);
     _lastSettings = store.settings;
     _statusTimer = Timer.periodic(const Duration(seconds: 15), (_) {
       if (!mounted || !_foreground) return;
-      store.expireSigns();
+      store.expireMemory();
       unawaited(store.checkConnection());
       final result = store.latest;
       if (result != null &&
@@ -138,6 +164,10 @@ class _WorldHomeState extends State<WorldHome> with WidgetsBindingObserver {
 
   void _changed() {
     if (!mounted) return;
+    if ((!store.connected && _wasConnected) ||
+        (!store.consented && _wasConsented))
+      _stopSpeech();
+    _wasConsented = store.consented;
     if (store.connected && !_wasConnected && !_localMode) _tab = home;
     _wasConnected = store.connected;
     if (!identical(_lastSettings, store.settings)) {
@@ -146,7 +176,6 @@ class _WorldHomeState extends State<WorldHome> with WidgetsBindingObserver {
       _feedback.reset();
       _feedbackId = _staleAnnounced = null;
     }
-    if (!store.consented && store.latest == null) _stopSpeech();
     setState(() {});
     final latest = store.latest, answer = store.answer;
     if (latest != null && latest.id != _feedbackId) {
@@ -161,6 +190,7 @@ class _WorldHomeState extends State<WorldHome> with WidgetsBindingObserver {
       }
     }
     if (_foreground &&
+        _tab == live &&
         store.settings.autoSpeak &&
         store.voiceOutput &&
         !_speaking &&
@@ -179,6 +209,7 @@ class _WorldHomeState extends State<WorldHome> with WidgetsBindingObserver {
         ),
       );
     } else if (_foreground &&
+        _tab == question &&
         store.settings.autoSpeak &&
         store.voiceOutput &&
         !_speaking &&
@@ -223,19 +254,21 @@ class _WorldHomeState extends State<WorldHome> with WidgetsBindingObserver {
                   excludeFingerprints: exclude,
                 ));
       if (!mounted || !_foreground || ticket != _speechGeneration) return;
-      await _tts.setLanguage(
-        (language ?? store.settings.language) == 'fr' ? 'fr-FR' : 'en-US',
+      await speakReading(
+        _tts,
+        text,
+        language ?? store.settings.language,
+        () => mounted && _foreground && ticket == _speechGeneration,
       );
-      await _tts.awaitSpeakCompletion(true);
-      if (!mounted || !_foreground || ticket != _speechGeneration) return;
-      await _tts.speak(text);
       if (mounted && ticket == _speechGeneration) {
         setState(() => _speaking = false);
       }
     } catch (e) {
       if (mounted && ticket == _speechGeneration) {
         setState(() => _speaking = false);
-        store.report(e);
+        store.report(
+          e is ReadingVoiceUnavailable ? ApiException(e.toString()) : e,
+        );
       }
     }
   }
@@ -290,18 +323,27 @@ class _WorldHomeState extends State<WorldHome> with WidgetsBindingObserver {
         !store.connected &&
         !_localMode &&
         (store.cloudAccount || store.settings.demo);
+    final mediaReady =
+        store.connected &&
+        !store.streaming &&
+        store.capabilities['privacy_ready'] == true;
+    final signReady =
+        mediaReady &&
+        (store.capabilities['sign_consent_version'] != null ||
+            store.capabilities['azure_sign_consent_version'] != null);
+    final unavailable = store.streaming
+        ? 'Stop the live camera to use this action.'
+        : !store.connected
+        ? 'Connect to WorldLens in Settings.'
+        : 'Image processing is unavailable on the server.';
     final pages = [
       WorldLensActions(
-        readSign:
-            store.connected &&
-                !store.streaming &&
-                store.capabilities['privacy_ready'] == true &&
-                (store.capabilities['sign_consent_version'] != null ||
-                    store.capabilities['azure_sign_consent_version'] != null)
-            ? () => _navigate(sign)
-            : null,
+        readSign: signReady ? () => _navigate(sign) : null,
+        signHint: signReady ? null : unavailable,
         ask: () => _navigate(question),
         live: () => _navigate(live),
+        photo: mediaReady ? () => _navigate(photo) : null,
+        photoHint: mediaReady ? null : unavailable,
       ),
       LivePage(
         store: store,
@@ -311,6 +353,9 @@ class _WorldHomeState extends State<WorldHome> with WidgetsBindingObserver {
         onStopSpeech: () => _stopSpeech(announce: true),
       ),
       AssistantPage(
+        active: _tab == question && !showLogin,
+        openLive: () => _navigate(live),
+        openPhoto: mediaReady ? () => _navigate(photo) : null,
         store: store,
         onStopSpeech: () => _stopSpeech(),
         onSpeak: (a) => _speak(questionId: a.id),
@@ -333,194 +378,241 @@ class _WorldHomeState extends State<WorldHome> with WidgetsBindingObserver {
         )
       else
         const SizedBox.shrink(),
+      if (_tab == photo)
+        PhotoPage(
+          store: store,
+          onAsk: _askAbout,
+          onSpeak: (text) => _speak(textOverride: text),
+        )
+      else
+        const SizedBox.shrink(),
     ];
     final cameraOn = store.streaming || _signCamera;
-    return Scaffold(
-      appBar: AppBar(
-        toolbarHeight:
-            64 +
-            (MediaQuery.textScalerOf(context).scale(18) - 18).clamp(0, 72) * 2,
-        leading: !showLogin && _tab != home && _tab != memory
-            ? IconButton(
-                tooltip: 'Home',
-                icon: const Icon(Icons.arrow_back),
-                onPressed: () => _navigate(home),
-              )
-            : null,
-        title: const Row(
-          children: [
-            CircleAvatar(
-              radius: 16,
-              backgroundColor: worldLensYellow,
-              foregroundColor: ink,
-              child: Icon(Icons.visibility_outlined, size: 20),
-            ),
-            SizedBox(width: 8),
-            Flexible(
-              child: Text(
-                'WorldLens',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+    final rootPage = _localMode ? live : home;
+    return PopScope(
+      canPop: showLogin || _tab == rootPage,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && !showLogin) _navigate(rootPage);
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          toolbarHeight:
+              64 +
+              (MediaQuery.textScalerOf(context).scale(18) - 18).clamp(0, 72) *
+                  2,
+          leading: !showLogin && _tab != home && _tab != memory
+              ? IconButton(
+                  tooltip: 'Home',
+                  icon: const Icon(Icons.arrow_back),
+                  onPressed: () => _navigate(home),
+                )
+              : null,
+          title: const Row(
+            children: [
+              CircleAvatar(
+                radius: 16,
+                backgroundColor: worldLensYellow,
+                foregroundColor: ink,
+                child: Icon(Icons.visibility_outlined, size: 20),
               ),
-            ),
+              SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  'WorldLens',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            if (_speaking)
+              IconButton(
+                tooltip: 'Stop spoken audio',
+                onPressed: () => _stopSpeech(announce: true),
+                icon: const Icon(Icons.volume_off_outlined),
+              ),
+            if (!showLogin)
+              IconButton(
+                tooltip: 'Settings',
+                icon: const Icon(Icons.tune),
+                onPressed: () => _navigate(settings),
+              ),
           ],
         ),
-        actions: [
-          if (_speaking)
-            IconButton(
-              tooltip: 'Stop spoken audio',
-              onPressed: () => _stopSpeech(announce: true),
-              icon: const Icon(Icons.volume_off_outlined),
-            ),
-          if (!showLogin)
-            IconButton(
-              tooltip: 'Settings',
-              icon: const Icon(Icons.tune),
-              onPressed: () => _navigate(settings),
-            ),
-        ],
-      ),
-      body: SafeArea(
-        child: Column(
-          children: [
-            if (!showLogin)
-              Container(
-                width: double.infinity,
-                color: demo ? const Color(0xFFFFF0D1) : const Color(0xFFF0F4FA),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 20,
-                  vertical: 9,
-                ),
-                child: Text(
-                  demo
-                      ? 'DEMO · No live AI analysis'
-                      : store.connectionIssue
-                      ? store.words.get('connectionLost')
-                      : store.connected
-                      ? (cameraOn ? 'Camera on' : 'Camera off')
-                      : store.connecting
-                      ? 'Connecting to your backend…'
-                      : 'OFFLINE · Check Settings',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
+        body: SafeArea(
+          child: Column(
+            children: [
+              if (!showLogin && store.streaming && _tab != live)
+                SizedBox(
+                  width: double.infinity,
+                  child: TextButton.icon(
+                    onPressed: () => _navigate(live),
+                    icon: const Icon(Icons.videocam),
+                    label: const Text('Camera on · Open live controls'),
                   ),
-                ),
-              ),
-            if (!showLogin &&
-                store.notice != null &&
-                (_tab == live || _tab == question))
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 6,
-                ),
-                child: Semantics(
-                  liveRegion: true,
-                  label: store.notice!,
-                  excludeSemantics: true,
+                )
+              else if (!showLogin)
+                Container(
+                  width: double.infinity,
+                  color: demo
+                      ? const Color(0xFFFFF0D1)
+                      : const Color(0xFFF0F4FA),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 9,
+                  ),
                   child: Text(
-                    store.notice!,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    textDirection: store.settings.language == 'ar'
-                        ? TextDirection.rtl
-                        : TextDirection.ltr,
-                    style: const TextStyle(fontSize: 13),
+                    demo
+                        ? 'DEMO · No live AI analysis'
+                        : store.connectionIssue
+                        ? store.words.get('connectionLost')
+                        : store.connected
+                        ? (cameraOn ? 'Camera on' : 'Camera off')
+                        : store.connecting
+                        ? 'Connecting to your backend…'
+                        : 'OFFLINE · Check Settings',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
-              ),
-            if (store.error != null)
-              Container(
-                color: const Color(0xFFFFE5E0),
-                padding: const EdgeInsets.only(left: 16),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Semantics(
-                        liveRegion: true,
-                        label: store.error!,
-                        excludeSemantics: true,
-                        child: Text(
-                          store.error!,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(color: Color(0xFF802319)),
+              if (!showLogin &&
+                  store.notice != null &&
+                  (_tab == live || _tab == question))
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 6,
+                  ),
+                  child: Semantics(
+                    liveRegion: true,
+                    label: store.notice!,
+                    excludeSemantics: true,
+                    child: Text(
+                      store.notice!,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      textDirection: store.settings.language == 'ar'
+                          ? TextDirection.rtl
+                          : TextDirection.ltr,
+                      style: const TextStyle(fontSize: 13),
+                    ),
+                  ),
+                ),
+              if (store.error != null)
+                Container(
+                  color: const Color(0xFFFFE5E0),
+                  padding: const EdgeInsets.only(left: 16),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Semantics(
+                          liveRegion: true,
+                          label: store.error!,
+                          excludeSemantics: true,
+                          child: Text(
+                            store.error!,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: Color(0xFF802319)),
+                          ),
                         ),
                       ),
-                    ),
-                    IconButton(
-                      tooltip: 'Dismiss message',
-                      onPressed: store.clearError,
-                      icon: const Icon(Icons.close),
-                    ),
-                  ],
+                      IconButton(
+                        tooltip: 'Dismiss message',
+                        onPressed: store.clearError,
+                        icon: const Icon(Icons.close),
+                      ),
+                    ],
+                  ),
                 ),
+              if (_speaking)
+                const LinearProgressIndicator(
+                  semanticsLabel: 'Spoken audio active',
+                ),
+              Expanded(
+                child: showLogin
+                    ? WorldLensSignIn(
+                        store: store,
+                        onLocal: () {
+                          setState(() => _localMode = true);
+                          _navigate(settings);
+                        },
+                      )
+                    : IndexedStack(
+                        index: _tab,
+                        children: [
+                          for (final (index, page) in pages.indexed)
+                            Semantics(
+                              scopesRoute: true,
+                              namesRoute: true,
+                              explicitChildNodes: true,
+                              label: const [
+                                'Home',
+                                'Describe surroundings',
+                                'Ask a question',
+                                'Memory',
+                                'Settings',
+                                'Read a sign',
+                                'Analyze a photo',
+                              ][index],
+                              child: page,
+                            ),
+                        ],
+                      ),
               ),
-            if (_speaking)
-              const LinearProgressIndicator(
-                semanticsLabel: 'Spoken audio active',
-              ),
-            Expanded(
-              child: showLogin
-                  ? WorldLensSignIn(
-                      store: store,
-                      onLocal: () {
-                        setState(() => _localMode = true);
-                        _navigate(settings);
-                      },
-                    )
-                  : IndexedStack(index: _tab, children: pages),
-            ),
-          ],
+            ],
+          ),
         ),
+        bottomNavigationBar: showLogin
+            ? null
+            : _localMode
+            ? NavigationBar(
+                selectedIndex: switch (_tab) {
+                  question => 1,
+                  memory => 2,
+                  settings => 3,
+                  _ => 0,
+                },
+                onDestinationSelected: (value) =>
+                    _navigate([live, question, memory, settings][value]),
+                destinations: const [
+                  NavigationDestination(
+                    icon: Icon(Icons.videocam_outlined),
+                    label: 'Live',
+                  ),
+                  NavigationDestination(
+                    icon: Icon(Icons.chat_bubble_outline),
+                    label: 'Ask AI',
+                  ),
+                  NavigationDestination(
+                    icon: Icon(Icons.bookmark_border),
+                    label: 'Saved',
+                  ),
+                  NavigationDestination(
+                    icon: Icon(Icons.tune),
+                    label: 'Settings',
+                  ),
+                ],
+              )
+            : NavigationBar(
+                selectedIndex: _tab == memory ? 1 : 0,
+                onDestinationSelected: (value) =>
+                    _navigate(value == 1 ? memory : home),
+                destinations: const [
+                  NavigationDestination(
+                    icon: Icon(Icons.home_outlined),
+                    selectedIcon: Icon(Icons.home),
+                    label: 'Home',
+                  ),
+                  NavigationDestination(
+                    icon: Icon(Icons.history),
+                    label: 'Memory',
+                  ),
+                ],
+              ),
       ),
-      bottomNavigationBar: showLogin
-          ? null
-          : _localMode
-          ? NavigationBar(
-              selectedIndex: switch (_tab) {
-                question => 1,
-                memory => 2,
-                settings => 3,
-                _ => 0,
-              },
-              onDestinationSelected: (value) =>
-                  _navigate([live, question, memory, settings][value]),
-              destinations: const [
-                NavigationDestination(
-                  icon: Icon(Icons.videocam_outlined),
-                  label: 'Live',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.chat_bubble_outline),
-                  label: 'Ask AI',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.bookmark_border),
-                  label: 'Saved',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.tune),
-                  label: 'Settings',
-                ),
-              ],
-            )
-          : NavigationBar(
-              selectedIndex: _tab == memory ? 1 : 0,
-              onDestinationSelected: (value) =>
-                  _navigate(value == 1 ? memory : home),
-              destinations: const [
-                NavigationDestination(
-                  icon: Icon(Icons.home_outlined),
-                  selectedIcon: Icon(Icons.home),
-                  label: 'Home',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.history),
-                  label: 'Memory',
-                ),
-              ],
-            ),
     );
   }
 
@@ -548,6 +640,9 @@ class _WorldHomeState extends State<WorldHome> with WidgetsBindingObserver {
               ),
               SwitchListTile(
                 title: const Text('Automatic speech'),
+                subtitle: const Text(
+                  'Speak camera cues and new results. Read aloud is always available for sign readings.',
+                ),
                 value: store.settings.autoSpeak,
                 onChanged: (value) =>
                     store.updateVoicePreferences(autoSpeak: value),
