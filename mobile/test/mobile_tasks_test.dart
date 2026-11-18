@@ -92,13 +92,15 @@ void main() {
           ),
         ),
       );
-      expect(find.bySemanticsLabel('Read a sign'), findsOneWidget);
-      await tester.tap(find.bySemanticsLabel('Read a sign'));
-      await tester.pump();
+      for (final label in ['Read a sign', 'Analyze a photo']) {
+        expect(find.bySemanticsLabel(label), findsOneWidget);
+        final title = find.text(label);
+        await Scrollable.ensureVisible(tester.element(title), alignment: 0.5);
+        await tester.pumpAndSettle();
+        await tester.tap(title.hitTestable());
+        await tester.pump();
+      }
       expect(signTaps, 1);
-      await tester.scrollUntilVisible(find.text('Analyze a photo'), 200);
-      await tester.ensureVisible(find.bySemanticsLabel('Analyze a photo'));
-      await tester.tap(find.bySemanticsLabel('Analyze a photo'));
       expect(photoTaps, 1);
       expect(tester.takeException(), isNull);
     },
