@@ -71,8 +71,6 @@ void main() {
   testWidgets(
     'Home exposes a single named action per card at 200 percent text',
     (tester) async {
-      final handle = tester.ensureSemantics();
-      addTearDown(handle.dispose);
       tester.view.physicalSize = const Size(320, 640);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
