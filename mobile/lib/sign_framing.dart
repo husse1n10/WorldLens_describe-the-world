@@ -187,12 +187,7 @@ class GuidedShutter {
     _taken = false;
   }
 
-  bool observe(
-    SignCue cue,
-    SignFrame frame,
-    Duration elapsed, {
-    required bool speaking,
-  }) {
+  bool observe(SignCue cue, SignFrame frame, Duration elapsed) {
     if (_taken) return false;
     if (cue != SignCue.ready) {
       _since = null;
@@ -209,7 +204,7 @@ class GuidedShutter {
     }
     ++_frames;
     final hold = (elapsed - _since!).inMilliseconds;
-    _taken = _frames >= 3 && hold >= 900 && (!speaking || hold >= 2600);
+    _taken = _frames >= 3 && hold >= 800;
     return _taken;
   }
 }
@@ -244,10 +239,7 @@ String framingMessage(SignCue cue, String language) {
       'Hold still for a moment.',
       'Gardez le téléphone immobile un instant.',
     ),
-    SignCue.ready => (
-      'Text detected. Hold still.',
-      'Texte détecté. Ne bougez plus.',
-    ),
+    SignCue.ready => ('Text in frame.', 'Texte dans le cadre.'),
   };
   return language == 'fr' ? fr : en;
 }

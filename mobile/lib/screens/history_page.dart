@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../models.dart';
+import 'notice_controls.dart';
 import '../store.dart';
 import '../widgets.dart';
 
@@ -62,6 +63,8 @@ class _HistoryPageState extends State<HistoryPage> {
                 widget.onAsk(item);
               },
             ),
+            if (widget.store.capabilities['notice_comparison'] == true && item.json['session_id'] is String && !item.isDemo)
+              NoticeControls(store: widget.store, photo: item),
             OutlinedButton.icon(
               onPressed: () async {
                 final approved = await showDialog<bool>(

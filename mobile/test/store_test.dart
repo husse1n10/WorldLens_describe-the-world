@@ -35,7 +35,7 @@ class FakeApi extends WorldApi {
   @override
   Future<String> session() async => 'session';
   @override
-  Future<Json> consent(String id, bool allow, bool cloud) async => {
+  Future<Json> consent(String id, bool allow, bool cloud, {bool shareWithAdmin = false}) async => {
     'consent': 'allowed',
   };
   @override

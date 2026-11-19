@@ -32,7 +32,7 @@ class WorldApp extends StatelessWidget {
     debugShowCheckedModeBanner: false,
     theme: ThemeData(
       useMaterial3: true,
-      fontFamily: 'Roboto',
+      fontFamily: 'Atkinson Next',
       materialTapTargetSize: MaterialTapTargetSize.padded,
       scaffoldBackgroundColor: canvas,
       colorScheme: ColorScheme.fromSeed(
@@ -48,23 +48,23 @@ class WorldApp extends StatelessWidget {
         centerTitle: false,
       ),
       textTheme: ThemeData.light().textTheme
-          .apply(fontFamily: 'Roboto', bodyColor: ink, displayColor: ink)
+          .apply(fontFamily: 'Atkinson Next', bodyColor: ink, displayColor: ink)
           .copyWith(
             bodyMedium: const TextStyle(
-              fontFamily: 'Roboto',
+              fontFamily: 'Atkinson Next',
               fontSize: 16,
               height: 1.45,
               color: ink,
             ),
             titleLarge: const TextStyle(
-              fontFamily: 'Roboto',
+              fontFamily: 'Atkinson Next',
               fontSize: 22,
               height: 1.24,
               fontWeight: FontWeight.w700,
               color: ink,
             ),
             labelLarge: const TextStyle(
-              fontFamily: 'Roboto',
+              fontFamily: 'Atkinson Next',
               fontSize: 16,
               fontWeight: FontWeight.w700,
             ),
@@ -90,6 +90,10 @@ class WorldApp extends StatelessWidget {
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: Colors.white,
+        focusedBorder: OutlineInputBorder(
+          borderSide: const BorderSide(color: Color(0xFF175DA1), width: 3),
+          borderRadius: BorderRadius.circular(14),
+        ),
         border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
       ),
       navigationBarTheme: const NavigationBarThemeData(
@@ -122,11 +126,12 @@ class _WorldHomeState extends State<WorldHome> with WidgetsBindingObserver {
       sign = 5,
       photo = 6;
   int _tab = home, _speechGeneration = 0;
+  final _livePage = GlobalKey<LivePageState>();
   final FlutterTts _tts = FlutterTts();
   bool _speaking = false, _foreground = true;
   bool _localMode = false, _signCamera = false;
   bool _wasConnected = false, _wasConsented = false;
-  String? _lastSpoken, _lastAnswerSpoken;
+  String? _lastSpoken, _lastAnswerSpoken, _finderKey, _finderSession;
   AppSettings? _lastSettings;
   final _feedback = FeedbackPolicy();
   FeedbackDecision? _latestFeedback;
@@ -189,6 +194,10 @@ class _WorldHomeState extends State<WorldHome> with WidgetsBindingObserver {
         unawaited(HapticFeedback.mediumImpact().catchError((Object _) {}));
       }
     }
+    final finder = _livePage.currentState;
+    final cue = finder?.currentCue;
+    if (cue == null || _finderSession != store.sessionId) _finderKey = null;
+    _finderSession = store.sessionId;
     if (_foreground &&
         _tab == live &&
         store.settings.autoSpeak &&
@@ -200,6 +209,12 @@ class _WorldHomeState extends State<WorldHome> with WidgetsBindingObserver {
         !latest.isStaleAt(DateTime.now()) &&
         latest.id != _lastSpoken) {
       _lastSpoken = latest.id;
+      if (finder?.finding == true && latest.scanOptions['mode'] == 'find') {
+        if (cue == null || _finderKey == cue.key) return;
+        _finderKey = cue.key;
+        unawaited(_speak(textOverride: cue.text, language: latest.language));
+        return;
+      }
       unawaited(
         _speak(
           analysisId: latest.id,
@@ -274,6 +289,13 @@ class _WorldHomeState extends State<WorldHome> with WidgetsBindingObserver {
   }
 
   void _repeat() {
+    if (_livePage.currentState?.finding == true && store.streaming) {
+      final cue = _livePage.currentState?.currentCue;
+      if (cue == null) {store.announceText('Waiting for a fresh view.'); return;}
+      _stopSpeech();
+      unawaited(_speak(textOverride: cue.text, language: store.latest?.language));
+      return;
+    }
     final result = store.latest;
     if (result == null) {
       store.announce('noRepeat');
@@ -288,6 +310,11 @@ class _WorldHomeState extends State<WorldHome> with WidgetsBindingObserver {
   void _askAbout(Analysis item) {
     unawaited(store.select(item));
     _navigate(question);
+  }
+
+  void _openLiveMode(ScanMode mode) {
+    _livePage.currentState?.selectMode(mode);
+    _navigate(live);
   }
 
   void _navigate(int page) {
@@ -341,11 +368,16 @@ class _WorldHomeState extends State<WorldHome> with WidgetsBindingObserver {
         readSign: signReady ? () => _navigate(sign) : null,
         signHint: signReady ? null : unavailable,
         ask: () => _navigate(question),
-        live: () => _navigate(live),
+        live: () => _openLiveMode(ScanMode.describe),
+        find: store.streaming ? null : () => _openLiveMode(ScanMode.find),
+        findHint: store.streaming
+            ? 'Stop the live camera to change modes.'
+            : null,
         photo: mediaReady ? () => _navigate(photo) : null,
         photoHint: mediaReady ? null : unavailable,
       ),
       LivePage(
+        key: _livePage,
         store: store,
         onAsk: _askAbout,
         onSpeak: (a) => _speak(analysisId: a.id, language: a.language),
@@ -550,7 +582,7 @@ class _WorldHomeState extends State<WorldHome> with WidgetsBindingObserver {
                               explicitChildNodes: true,
                               label: const [
                                 'Home',
-                                'Describe surroundings',
+                                'Live camera',
                                 'Ask a question',
                                 'Memory',
                                 'Settings',

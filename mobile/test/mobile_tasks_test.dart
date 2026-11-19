@@ -1,4 +1,5 @@
 import 'package:ai_describes_world/api.dart';
+import 'package:ai_describes_world/app.dart';
 import 'package:ai_describes_world/models.dart';
 import 'package:ai_describes_world/screens/photo_page.dart';
 import 'package:ai_describes_world/screens/sign_page.dart';
@@ -67,6 +68,18 @@ class _PhotoStore extends AppStore {
   WorldApi get api => client;
 }
 
+class _LiveStore extends AppStore {
+  _LiveStore() {
+    settings = const AppSettings(demo: false, baseUrl: worldLensUrl);
+  }
+
+  @override
+  bool get connected => true;
+
+  @override
+  Future<void> connect() async {}
+}
+
 void main() {
   testWidgets(
     'Home exposes a single named action per card at 200 percent text',
@@ -77,7 +90,7 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       tester.platformDispatcher.textScaleFactorTestValue = 2;
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-      var signTaps = 0, photoTaps = 0;
+      var signTaps = 0, findTaps = 0, photoTaps = 0;
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
@@ -85,12 +98,17 @@ void main() {
               readSign: () => signTaps++,
               ask: () {},
               live: () {},
+              find: () => findTaps++,
               photo: () => photoTaps++,
             ),
           ),
         ),
       );
-      for (final label in ['Read a sign', 'Analyze a photo']) {
+      for (final label in [
+        'Read a sign',
+        'Find an object',
+        'Analyze a photo',
+      ]) {
         expect(find.bySemanticsLabel(label), findsOneWidget);
         final title = find.text(label);
         await Scrollable.ensureVisible(tester.element(title), alignment: 0.5);
@@ -99,10 +117,57 @@ void main() {
         await tester.pump();
       }
       expect(signTaps, 1);
+      expect(findTaps, 1);
       expect(photoTaps, 1);
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('Home Find opens object search with the camera off', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final store = _LiveStore();
+    await tester.pumpWidget(WorldApp(store: store));
+
+    final findAction = find.text('Find an object');
+    await tester.ensureVisible(findAction);
+    await tester.pumpAndSettle();
+    await tester.tap(findAction);
+    await tester.pumpAndSettle();
+
+    final captureMode = find.byType(DropdownButtonFormField<ScanMode>);
+    expect(
+      tester.state<FormFieldState<ScanMode>>(captureMode).value,
+      ScanMode.find,
+    );
+    expect(
+      find.widgetWithText(TextField, 'Object to find').hitTestable(),
+      findsOneWidget,
+    );
+    expect(find.text('Camera is stopped'), findsOneWidget);
+    expect(store.streaming, isFalse);
+    expect(store.consented, isFalse);
+
+    await tester.tap(find.widgetWithIcon(IconButton, Icons.arrow_back));
+    await tester.pumpAndSettle();
+    final describe = find.text('Describe surroundings');
+    await tester.ensureVisible(describe);
+    await tester.pumpAndSettle();
+    await tester.tap(describe);
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.state<FormFieldState<ScanMode>>(captureMode).value,
+      ScanMode.describe,
+    );
+    expect(find.widgetWithText(TextField, 'Object to find'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    store.dispose();
+  });
 
   for (final stored in [null, false]) {
     testWidgets('Guided capture initial preference $stored', (tester) async {

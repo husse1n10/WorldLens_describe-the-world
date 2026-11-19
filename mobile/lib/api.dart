@@ -54,6 +54,28 @@ class WorldApi {
         )
         .timeout(const Duration(seconds: 210)),
   ) as Json;
+  Future<List<List<double>>> depthBoxes(String session, String target, int rotation, List<Uint8List> images) async {
+    final request = http.MultipartRequest('POST', _uri('/sessions/$session/depth-target'))
+      ..headers.addAll(_headers)
+      ..fields.addAll({'target': target, 'rotation': rotation.toString()});
+    for (final image in images) {
+      request.files.add(http.MultipartFile.fromBytes('images', image, filename: 'frame.jpg'));
+    }
+    final response = await _client.send(request).then(http.Response.fromStream).timeout(const Duration(seconds: 8));
+    final result = _decode(response) as Json;
+    return (result['boxes'] as List).map((b) => (b as List).map((n) => (n as num).toDouble()).toList()).toList();
+  }
+
+  Future<bool> signupAvailable() async => (await _get('/auth/mode'))['signup_enabled'] == true;
+
+  Future<void> register(String username, String password) async {
+    await _post('/auth/register', {'username': username, 'password': password});
+  }
+
+  Future<String> compareNotice(String session, String id, String key, String action, String language) async =>
+      (await _post('/sessions/$session/notices', {'analysis_id': id, 'name': key, 'action': action,
+          'language': language == 'fr' ? 'fr' : 'en'}))['answer'] as String;
+
   Future<Json> status() async => await _get('/status') as Json;
   Future<String> signIn(String username, String password) async =>
       (await _post('/auth/login', {
@@ -71,9 +93,10 @@ class WorldApi {
 
   Future<String> session() async =>
       (await _post('/sessions', {}))['id'] as String;
-  Future<Json> consent(String id, bool allow, bool cloud) =>
+  Future<Json> consent(String id, bool allow, bool cloud, {bool shareWithAdmin = false}) =>
       _post('/sessions/$id/consent', {
         'decision': allow ? 'allow' : 'deny',
+        if (shareWithAdmin) 'admin_view_allowed': true,
         'cloud_allowed': cloud,
         'version': '2026-10-v1',
       });

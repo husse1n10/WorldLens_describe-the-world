@@ -6,6 +6,8 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 import httpx
+from .cloud_budget import Throttled, read_budget, retry_seconds
+import sqlite3
 
 API_VERSION = "2024-11-30"
 AZURE_READ_CONSENT_VERSION = "2026-11-azure-read-v1"
@@ -65,10 +67,7 @@ def confident_lines(result: dict) -> list[str]:
 
 
 def _poll_delay(response: httpx.Response) -> float:
-    try:
-        return max(1.0, float(response.headers.get("retry-after", 1)))
-    except ValueError:
-        return 1.0
+    return retry_seconds(response.headers.get("retry-after", "1"))
 
 
 async def read_frame(endpoint: str, key: str, image: bytes, *, transport=None) -> list[str]:
@@ -91,13 +90,22 @@ async def read_frame(endpoint: str, key: str, image: bytes, *, transport=None) -
                     headers={"Content-Type": "application/octet-stream"},
                     content=image,
                 )
+                if response.status_code == 429:
+                    raise Throttled(response)
                 if response.status_code != 202:
                     raise AzureReadError("Azure did not accept the snapshot.")
                 operation = result_url(endpoint, response.headers.get("operation-location", ""))
                 while True:
                     await asyncio.sleep(_poll_delay(response))
+                    budget = read_budget.get()
+                    if budget:
+                        with suppress(sqlite3.Error):
+                            await asyncio.to_thread(budget.count_poll)
                     response = await client.get(operation, params=params)
                     if response.status_code == 429:
+                        if budget:
+                            with suppress(sqlite3.Error):
+                                await asyncio.to_thread(budget.pause, "read", _poll_delay(response))
                         continue
                     response.raise_for_status()
                     payload = response.json()

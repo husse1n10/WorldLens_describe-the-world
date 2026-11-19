@@ -52,32 +52,32 @@ void main() {
     final stripes = SignFrame.fromGray(pixels, 100, 100);
     expect(stripes.cueSince(stripes), SignCue.aim);
   });
-  test(
-    'shutter needs steady text, waits briefly for speech and fires once',
-    () {
-      final latch = GuidedShutter();
-      final frame = letters(60, 44);
-      bool tick(int ms, {SignCue cue = SignCue.ready, bool talking = false}) =>
-          latch.observe(
-            cue,
-            frame,
-            Duration(milliseconds: ms),
-            speaking: talking,
-          );
-      expect(tick(0), isFalse);
-      expect(tick(420), isFalse);
-      expect(tick(840, cue: SignCue.aim), isFalse);
-      expect(tick(1260), isFalse);
-      expect(tick(1680), isFalse);
-      expect(tick(2310, talking: true), isFalse);
-      expect(tick(4000, talking: true), isTrue);
-      expect(tick(4500), isFalse);
-      latch.reset();
-      expect(tick(5000), isFalse);
-      expect(tick(5500), isFalse);
-      expect(tick(6000), isTrue);
-    },
-  );
+  test('shutter captures on the third steady sample at the normal cadence', () {
+    final latch = GuidedShutter();
+    final frame = letters(60, 44);
+    bool tick(int ms) =>
+        latch.observe(SignCue.ready, frame, Duration(milliseconds: ms));
+    expect(tick(0), isFalse);
+    expect(tick(420), isFalse);
+    expect(tick(840), isTrue);
+    expect(tick(1260), isFalse);
+    latch.reset();
+    expect(tick(1680), isFalse);
+    expect(tick(2100), isFalse);
+    expect(tick(2520), isTrue);
+  });
+  test('shutter restarts the steady interval after movement', () {
+    final latch = GuidedShutter();
+    final frame = letters(60, 44);
+    bool tick(int ms, [SignCue cue = SignCue.ready]) =>
+        latch.observe(cue, frame, Duration(milliseconds: ms));
+    expect(tick(0), isFalse);
+    expect(tick(420), isFalse);
+    expect(tick(840, SignCue.steady), isFalse);
+    expect(tick(1260), isFalse);
+    expect(tick(1680), isFalse);
+    expect(tick(2100), isTrue);
+  });
   test('measures encoded camera images', () {
     final source = imaging.Image(width: 320, height: 180)
       ..clear(imaging.ColorRgb8(15, 15, 15));

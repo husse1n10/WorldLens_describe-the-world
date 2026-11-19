@@ -10,12 +10,50 @@ import java.io.ByteArrayOutputStream
 import kotlin.concurrent.thread
 
 class MainActivity : FlutterActivity() {
+    private val depth by lazy { DepthCapture(this) }
+    private var depthPermission: MethodChannel.Result? = null
+
+    override fun onStop() {
+        depth.cancel()
+        super.onStop()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != 5022) return
+        val request = depthPermission ?: return
+        depthPermission = null
+        if (grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) depth.start(request)
+        else request.error("permission", "Allow camera access to measure distance.", null)
+    }
+
     private val photoRequest = 5021
     private val imageTypes = arrayOf("image/jpeg", "image/png", "image/webp")
     private var pending: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "worldlens/depth")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "cancel" -> {
+                        depthPermission?.error("cancelled", "Measurement stopped.", null)
+                        depthPermission = null
+                        depth.cancel()
+                        result.success(null)
+                    }
+                    "capture" -> {
+                        if (depthPermission != null) result.error("busy", "A measurement is already open.", null)
+                        else if (checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED)
+                            depth.start(result)
+                        else {
+                            depthPermission = result
+                            requestPermissions(arrayOf(android.Manifest.permission.CAMERA), 5022)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "worldlens/photos")
             .setMethodCallHandler { call, result ->
                 if (call.method != "choosePhoto") {

@@ -9,7 +9,7 @@ MAX_AUDIO_BYTES = 4 * 1024 * 1024
 Image.MAX_IMAGE_PIXELS = 20_000_000
 
 
-def normalize_image(data: bytes) -> bytes:
+def normalize_image(data: bytes, clockwise: int = 0) -> bytes:
     if not data or len(data) > MAX_IMAGE_BYTES:
         raise ValueError("Image must be between 1 byte and 6 MB.")
     try:
@@ -20,6 +20,8 @@ def normalize_image(data: bytes) -> bytes:
                     raise ValueError("Use a JPEG, PNG or WebP image.")
                 original.load()
                 image = ImageOps.exif_transpose(original).convert("RGB")
+                if clockwise:
+                    image = image.rotate(-clockwise, expand=True)
                 image.thumbnail((1280, 1280))
                 output = io.BytesIO()
                 image.save(output, format="JPEG", quality=85)

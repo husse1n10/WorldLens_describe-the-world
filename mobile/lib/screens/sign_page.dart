@@ -242,6 +242,10 @@ class _SignPageState extends State<SignPage> with WidgetsBindingObserver {
       final cue = frame.cueSince(_previous);
       _previous = frame;
       _failedFrames = 0;
+      if (_shutter.observe(cue, frame, _clock.elapsed)) {
+        await _read(bytes, ticket);
+        return;
+      }
       // Ignore a single noisy direction. Retry a throttled prompt on later frames.
       if (cue == SignCue.ready || _pendingCue == cue) {
         final language = widget.store.settings.language;
@@ -251,9 +255,9 @@ class _SignPageState extends State<SignPage> with WidgetsBindingObserver {
           setState(() => _status = message);
         }
         if (widget.store.settings.autoSpeak &&
+            cue != SignCue.ready &&
             _spokenCue != cue &&
-            (cue == SignCue.ready ||
-                _lastCueAt == null ||
+            (_lastCueAt == null ||
                 DateTime.now().difference(_lastCueAt!).inSeconds >= 3)) {
           _lastCueAt = DateTime.now();
           _spokenCue = cue;
@@ -261,9 +265,6 @@ class _SignPageState extends State<SignPage> with WidgetsBindingObserver {
         }
       }
       _pendingCue = cue;
-      if (_shutter.observe(cue, frame, _clock.elapsed, speaking: _speaking)) {
-        await _read(bytes, ticket);
-      }
     } on TimeoutException {
       if (_current(ticket)) {
         setState(
@@ -323,7 +324,9 @@ class _SignPageState extends State<SignPage> with WidgetsBindingObserver {
       widget.store.rememberSign(reading);
       setState(() {
         _reading = reading;
-        _status = 'Sign read.';
+        _status = reading.provider == 'local_fallback'
+            ? 'Sign read on the server. Azure was unavailable.'
+            : 'Sign read.';
       });
       await _closeCamera();
       if (mounted &&
