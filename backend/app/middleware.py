@@ -18,7 +18,7 @@ PUBLIC_PATHS.update({
     "/", "/app", "/dashboard", "/static/app.js", "/static/styles.css",
     "/static/dashboard.css", "/static/dashboard.js",
     "/static/mobile.css", "/static/mobile.js", "/static/worldlens.svg",
-    "/static/worldlens.webmanifest",
+    "/static/worldlens.webmanifest", "/static/atkinson-next.ttf", "/static/atkinson-license.txt",
 })
 
 

@@ -24,7 +24,7 @@ class AppStore extends ChangeNotifier {
   bool streaming = false;
   bool _pollingMemory = false;
   String? get sessionId => _session;
-  Future<void> grantSession() async {
+  Future<void> grantSession({bool shareWithAdmin = false}) async {
     if (settings.demo || !connected) {
       throw ApiException('Connect the backend first.');
     }
@@ -40,6 +40,7 @@ class AppStore extends ChangeNotifier {
       identifier,
       true,
       capabilities['cloud_processing'] == true,
+      shareWithAdmin: shareWithAdmin,
     );
     if (!_current(ticket)) {
       await client.revokeSession(identifier);
@@ -101,22 +102,23 @@ class AppStore extends ChangeNotifier {
   Future<void> pollMemory() async {
     if (!consented || _session == null || _pollingMemory) return;
     _pollingMemory = true;
-    final ticket = _generation;
+    final ticket = _generation, session = _session!;
+    bool current() => _current(ticket) && session == _session && consented;
     try {
-      final status = await api.sessionInfo(_session!);
-      if (!_current(ticket)) return;
+      final status = await api.sessionInfo(session);
+      if (!current()) return;
       if (status['consent'] != 'allowed') {
         clearPrivateMemory();
         return;
       }
       streaming = status['streaming'] == true;
-      final items = await api.recent(_session!);
-      if (!_current(ticket)) return;
+      final items = await api.recent(session);
+      if (!current()) return;
       final completed = items.where((a) => a.status == 'completed');
       if (completed.isNotEmpty && completed.first.id != latest?.id) {
         final item = completed.first;
         item.image = await api.image(item.id);
-        if (!_current(ticket)) return;
+        if (!current()) return;
         latest = item;
         phase = 'Result ready';
       } else if (completed.isEmpty) {
@@ -131,7 +133,7 @@ class AppStore extends ChangeNotifier {
       }
       notice = status['message'] as String?;
     } catch (e) {
-      if (_current(ticket)) error = friendly(e);
+      if (current()) error = friendly(e);
     } finally {
       _pollingMemory = false;
       _notify();
@@ -164,6 +166,25 @@ class AppStore extends ChangeNotifier {
       _api ?? (throw ApiException('Connect your backend in Settings first.'));
   void _notify() {
     if (_alive) notifyListeners();
+  }
+
+  Future<bool> signupAvailable() async {
+    final client = _apiFactory(settings.copyWith(baseUrl: worldLensUrl, token: ''));
+    try { return await client.signupAvailable(); } catch (_) {return false;} finally {client.close();}
+  }
+  Future<bool> register(String username, String password) async {
+    if (signingIn || connecting) return false;
+    final client = _apiFactory(settings.copyWith(baseUrl: worldLensUrl, token: ''));
+    signingIn = true;
+    error = null;
+    _notify();
+    try {
+      await client.register(username.trim(), password);
+      return true;
+    } catch(e) {
+      error = friendly(e);
+      return false;
+    } finally { client.close(); signingIn = false; _notify(); }
   }
 
   Future<void> signIn(String username, String password) async {

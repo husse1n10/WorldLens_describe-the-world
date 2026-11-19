@@ -65,11 +65,12 @@ class _SignPageState extends State<SignPage> with WidgetsBindingObserver {
     } catch (_) {
       // The camera also works when preferences are unavailable.
     } finally {
-      if (mounted)
+      if (mounted) {
         setState(() {
           _guided = guided;
           _preferencesReady = true;
         });
+      }
     }
   }
 
@@ -135,8 +136,9 @@ class _SignPageState extends State<SignPage> with WidgetsBindingObserver {
     final version =
         store.capabilities['sign_consent_version'] ??
         store.capabilities['azure_sign_consent_version'];
-    if (version is! String || store.capabilities['privacy_ready'] != true)
+    if (version is! String || store.capabilities['privacy_ready'] != true) {
       return;
+    }
     setState(() {
       _opening = true;
       _reading = null;
@@ -196,8 +198,9 @@ class _SignPageState extends State<SignPage> with WidgetsBindingObserver {
             : AppStore.friendly(e);
       }
     } finally {
-      if (client != null && session != null)
+      if (client != null && session != null) {
         await _deleteSession(client, session);
+      }
       if (_current(ticket)) setState(() => _opening = false);
     }
   }
@@ -224,8 +227,9 @@ class _SignPageState extends State<SignPage> with WidgetsBindingObserver {
         tracks.isEmpty ||
         _sampling ||
         _readingFrame ||
-        (!_manualRequested && !_guided))
+        (!_manualRequested && !_guided)) {
       return;
+    }
     final ticket = _generation;
     _sampling = true;
     try {
@@ -242,6 +246,10 @@ class _SignPageState extends State<SignPage> with WidgetsBindingObserver {
       final cue = frame.cueSince(_previous);
       _previous = frame;
       _failedFrames = 0;
+      if (_shutter.observe(cue, frame, _clock.elapsed)) {
+        await _read(bytes, ticket);
+        return;
+      }
       // Ignore a single noisy direction. Retry a throttled prompt on later frames.
       if (cue == SignCue.ready || _pendingCue == cue) {
         final language = widget.store.settings.language;
@@ -251,9 +259,9 @@ class _SignPageState extends State<SignPage> with WidgetsBindingObserver {
           setState(() => _status = message);
         }
         if (widget.store.settings.autoSpeak &&
+            cue != SignCue.ready &&
             _spokenCue != cue &&
-            (cue == SignCue.ready ||
-                _lastCueAt == null ||
+            (_lastCueAt == null ||
                 DateTime.now().difference(_lastCueAt!).inSeconds >= 3)) {
           _lastCueAt = DateTime.now();
           _spokenCue = cue;
@@ -261,9 +269,6 @@ class _SignPageState extends State<SignPage> with WidgetsBindingObserver {
         }
       }
       _pendingCue = cue;
-      if (_shutter.observe(cue, frame, _clock.elapsed, speaking: _speaking)) {
-        await _read(bytes, ticket);
-      }
     } on TimeoutException {
       if (_current(ticket)) {
         setState(
@@ -323,15 +328,18 @@ class _SignPageState extends State<SignPage> with WidgetsBindingObserver {
       widget.store.rememberSign(reading);
       setState(() {
         _reading = reading;
-        _status = 'Sign read.';
+        _status = reading.provider == 'local_fallback'
+            ? 'Sign read on the server. Azure was unavailable.'
+            : 'Sign read.';
       });
       await _closeCamera();
       if (mounted &&
           _foreground &&
           ticket + 1 == _generation &&
           identical(_reading, reading) &&
-          widget.store.settings.autoSpeak)
+          widget.store.settings.autoSpeak) {
         unawaited(_say(reading.text, language));
+      }
     } catch (e) {
       if (_current(ticket)) {
         setState(() => _status = AppStore.friendly(e));
@@ -351,12 +359,13 @@ class _SignPageState extends State<SignPage> with WidgetsBindingObserver {
       await _tts.stop();
       if (active()) await speakReading(_tts, text, language, active);
     } catch (e) {
-      if (active())
+      if (active()) {
         setState(
           () => _status = e is ReadingVoiceUnavailable
               ? e.toString()
               : 'Audio unavailable. You can try Read aloud again.',
         );
+      }
     } finally {
       if (active()) setState(() => _speaking = false);
     }
@@ -402,8 +411,9 @@ class _SignPageState extends State<SignPage> with WidgetsBindingObserver {
     try {
       if (camera != null) await _release(camera);
     } finally {
-      if (client != null && session != null)
+      if (client != null && session != null) {
         await _deleteSession(client, session);
+      }
     }
   }
 
@@ -414,8 +424,9 @@ class _SignPageState extends State<SignPage> with WidgetsBindingObserver {
         state == AppLifecycleState.detached ||
         state == AppLifecycleState.hidden) {
       _stopReading();
-      if (_camera != null || _opening || _readingFrame)
+      if (_camera != null || _opening || _readingFrame) {
         unawaited(_closeCamera());
+      }
     }
   }
 

@@ -6,14 +6,15 @@
   <meta name="theme-color" content="#ffffff">
   <title>WorldLens · Laptop dashboard</title>
   <link rel="icon" href="/static/worldlens.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/static/dashboard.css?v=notice-comparison-1">
-  <script src="/static/dashboard.js?v=notice-comparison-1" defer></script>
-  <script src="/static/mobile.js?v=guided-capture-2" defer></script>
-  <script src="/static/app.js?v=guided-capture-2" defer></script>
+  <link rel="stylesheet" href="/static/dashboard.css?v=accessible-tasks-1">
+  <script src="/static/dashboard.js?v=accessible-tasks-1" defer></script>
+  <script src="/static/mobile.js?v=accessible-tasks-1" defer></script>
+  <script src="/static/app.js?v=accessible-tasks-1" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to main content</a>
 <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="i-find" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></symbol>
   <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
   <symbol id="i-scan" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m8 0h3a2 2 0 0 0 2-2v-3M7 9h10M7 12h10m-10 3h6"/></symbol>
   <symbol id="i-voice" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"/></symbol>
@@ -78,6 +79,7 @@
       <div class="home-tools">
         <button id="home-phone" class="button secondary" type="button"><svg aria-hidden="true"><use href="#i-phone"/></svg>Phone session</button>
         <button id="home-live" class="button text-button" type="button"><svg aria-hidden="true"><use href="#i-camera"/></svg>Describe surroundings</button>
+        <button id="home-find" class="button secondary" type="button"><svg aria-hidden="true"><use href="#i-find"/></svg>Find an object</button>
         <button id="home-photo" class="button text-button" type="button"><svg aria-hidden="true"><use href="#i-photo"/></svg>Analyze a photo</button>
       </div>
     </section>
@@ -339,6 +341,11 @@
         <button id="sign-out" class="button secondary" type="button" hidden>Sign out</button>
         <button id="edit-connection" class="button secondary" type="button" hidden>Change access token</button>
         <section id="admin-accounts" class="stack" hidden><h2>Registered accounts</h2><button id="load-accounts" class="button secondary" type="button">List accounts</button><ul id="account-list" aria-live="polite"></ul></section>
+        <div id="cloud-usage" class="stack" hidden>
+          <h2>Azure image usage</h2>
+          <button class="button secondary" id="refresh-usage" type="button">Check monthly usage</button>
+          <p id="usage-report" role="status"></p>
+        </div>
         <p id="processing-badge" class="support"></p><p id="model-status" class="support"></p><p id="inference-status" class="support"></p>
         <dl class="readiness">
           <div><dt>Face protection</dt><dd id="privacy-status">Not checked</dd></div><div><dt>Voice input</dt><dd id="voice-status">Not checked</dd></div>

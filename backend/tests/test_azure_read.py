@@ -531,3 +531,46 @@ def test_vision_image_analysis_request_and_result():
         ENDPOINT, "vision-key", b"protected image bytes", transport=httpx.MockTransport(handler),
     ))
     assert result == ("A cup on a desk.", ["cup"])
+
+
+def test_depth_matches_only_protected_frames_inside_active_local_consent(azure_app, image_bytes, monkeypatch):
+    from app.consent import CONSENT_VERSION
+
+    app, client = azure_app
+    local = app.state.provider.local
+    expected = [0.2, 0.1, 0.6, 0.85]
+    seen = []
+
+    async def run(fn, frame, label, *, priority):
+        assert priority == 0
+        return fn(frame, label)
+
+    def match(frame, label):
+        assert frame == b"protected image bytes"
+        assert label == "chair"
+        seen.append(label)
+        return expected
+
+    monkeypatch.setattr(local, "run", run, raising=False)
+    monkeypatch.setattr(local, "unique_target_box", match, raising=False)
+
+    def measure(owner, count=3):
+        return client.post(
+            f"/sessions/{owner}/depth-target",
+            data={"target": "chair", "rotation": "90"},
+            files=[("images", ("image.jpg", image_bytes, "image/jpeg")) for _ in range(count)],
+        )
+
+    assert measure(session(client)).status_code == 403
+    owner = session(client, version=CONSENT_VERSION, cloud=False)
+    assert measure(owner, count=2).status_code == 422
+    assert seen == []
+    result = measure(owner)
+    assert result.status_code == 200, result.text
+    assert result.json() == {"boxes": [expected, expected, expected]}
+    assert seen == ["chair"] * 3
+    assert client.get(f"/history?session_id={owner}").json()["items"] == []
+    monkeypatch.setattr(local, "unique_target_box", lambda *_: None)
+    assert measure(owner).json() == {"boxes": []}
+    client.post(f"/sessions/{owner}/stop")
+    assert measure(owner).status_code == 409

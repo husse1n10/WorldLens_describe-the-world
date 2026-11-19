@@ -511,6 +511,9 @@ window.worldLensDashboard = (() => {
 
   function render() {
     $("dashboard-nav").hidden = !state.caps;
+    const showUsage = Boolean(state.caps && (state.account?.role === "admin" || state.authMode === "legacy"));
+    $("cloud-usage").hidden = !showUsage;
+    if (!showUsage) write("usage-report", "");
     if (!state.caps) return;
     const viewer = $("role").value === "viewer";
     const live = state.pc?.connectionState === "connected";
@@ -557,10 +560,28 @@ window.worldLensDashboard = (() => {
     navigator.mediaDevices?.addEventListener("devicechange", updateDevices);
     $("home-phone").onclick = $("question-phone").onclick = $("memory-phone").onclick = openPhone;
     $("home-sign").onclick = $("question-read-sign").onclick = () => openLocal("sign", "sign");
-    $("home-live").onclick = () => openLocal("live", "live");
+    $("home-live").onclick = () => {
+      if (!state.media && !state.pc && !state.busy) {
+        $("mode").value = "describe";
+        $("mode").onchange();
+      }
+      openLocal("live", "live");
+    };
     $("home-photo").onclick = () => openLocal("photo");
     $("home-question").onclick = () => showView("question");
     $("question-camera").onclick = () => openLocal("question", "live");
+    $("refresh-usage").onclick = async () => {
+      const generation = state.generation;
+      try {
+        const report = await api("/admin/cloud-usage");
+        if (generation !== state.generation) return;
+        const {read, vision} = report.resources;
+        write("usage-report", report.month + " UTC · Read " + read.submissions + " of " + read.limit
+          + " · Vision " + vision.submissions + " of " + vision.limit + " · Read status checks " + report.polls);
+      } catch (issue) {
+        if (generation === state.generation) write("usage-report", issue.message);
+      }
+    };
     $("refresh-sessions").onclick = reloadSessions;
     $("sessions").onchange = controls;
     $("read-camera-help").onclick = () => say($("camera-blocked-help").querySelector("ol").innerText, "en");
@@ -588,6 +609,6 @@ window.worldLensDashboard = (() => {
     });
   }
 
-  return {init, render, showSignStage, renderMemory, clearMemory: clearMemoryView, playbackChanged, speechRate, showPhotoEvidence, clearPhotoEvidence,
+  return {init, render, changeRole, showSignStage, renderMemory, clearMemory: clearMemoryView, playbackChanged, speechRate, showPhotoEvidence, clearPhotoEvidence,
     cameraConstraints: () => mediaConstraint("camera-device"), microphoneConstraints: () => mediaConstraint("microphone-device")};
 })();

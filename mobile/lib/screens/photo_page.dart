@@ -56,10 +56,11 @@ class _PhotoPageState extends State<PhotoPage> with WidgetsBindingObserver {
         _status = 'Photo selected. Choose what to do, then tap Analyze photo.';
       });
     } on PlatformException catch (e) {
-      if (mounted)
+      if (mounted) {
         setState(
           () => _status = e.message ?? 'Could not open the photo. Try again.',
         );
+      }
     } finally {
       if (mounted) setState(() => _picking = false);
     }
@@ -138,8 +139,9 @@ class _PhotoPageState extends State<PhotoPage> with WidgetsBindingObserver {
               minutes: store.capabilities['retention_minutes'] as int? ?? 15,
             ),
           );
-      if (!expires.isAfter(DateTime.now()))
+      if (!expires.isAfter(DateTime.now())) {
         throw ApiException('This result expired. Choose the photo again.');
+      }
       keepResult = true;
       setState(() {
         _bytes = null;
@@ -148,8 +150,9 @@ class _PhotoPageState extends State<PhotoPage> with WidgetsBindingObserver {
         _status = 'Photo analyzed.';
       });
       _expiry = Timer(expires.difference(DateTime.now()), _clearExpired);
-      if (store.settings.autoSpeak && _resultText.isNotEmpty)
+      if (store.settings.autoSpeak && _resultText.isNotEmpty) {
         widget.onSpeak(_resultText);
+      }
     } catch (e) {
       if (_current(ticket)) setState(() => _status = AppStore.friendly(e));
     } finally {

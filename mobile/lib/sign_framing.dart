@@ -17,14 +17,14 @@ enum SignCue {
   ready,
 }
 
-typedef _Band = ({int left, int right, int top, int bottom});
+typedef SignTextBand = ({int left, int right, int top, int bottom});
 
 class SignFrame {
   SignFrame._(this.pixels, this.width, this.height, this.light, this.band);
   final Uint8List pixels;
   final int width, height;
   final double light;
-  final _Band? band;
+  final SignTextBand? band;
   double get centerX => (band!.left + band!.right) / (2 * width);
   double get centerY => (band!.top + band!.bottom) / (2 * height);
 
@@ -54,7 +54,7 @@ class SignFrame {
     final light = gray.fold<int>(0, (sum, p) => sum + p) / gray.length;
     // Group repeated strokes into lines; reject plain borders and vertical stripes.
     final gap = math.max(8, (math.min(w, h) * .12).round());
-    _Band? best, active;
+    SignTextBand? best, active;
     double bestScore = 0;
     var strength = 0;
     void finish() {
@@ -105,8 +105,9 @@ class SignFrame {
       if (count == 0 ||
           (old != null &&
               math.min(old.right, right) - math.max(old.left, left) <
-                  (right - left) * .5))
+                  (right - left) * .5)) {
         finish();
+      }
       if (count == 0) continue;
       final prev = active;
       active = (
@@ -126,8 +127,9 @@ class SignFrame {
     final b = band;
     if (b == null) return light >= 238 ? SignCue.glare : SignCue.aim;
     if (b.bottom - b.top + 1 <
-        math.max(5, (math.min(width, height) * .036).round()))
+        math.max(5, (math.min(width, height) * .036).round())) {
       return SignCue.closer;
+    }
     if (b.right - b.left > width * .9) return SignCue.wider;
     final x = centerX, y = centerY;
     final horizontal = x < .31 || b.left < width * .045
@@ -141,13 +143,15 @@ class SignFrame {
         ? SignCue.down
         : null;
     if (horizontal != null &&
-        (vertical == null || (x - .5).abs() >= (y - .5).abs()))
+        (vertical == null || (x - .5).abs() >= (y - .5).abs())) {
       return horizontal;
+    }
     if (vertical != null) return vertical;
     if (previous?.band == null ||
         previous!.width != width ||
-        previous.height != height)
+        previous.height != height) {
       return SignCue.steady;
+    }
     final dx = ((x - previous.centerX) * width).round(),
         dy = ((y - previous.centerY) * height).round();
     final drift = math.max(4, math.min(width, height) * .035);
@@ -159,8 +163,9 @@ class SignFrame {
         if (col - dx < 0 ||
             col - dx >= width ||
             row - dy < 0 ||
-            row - dy >= height)
+            row - dy >= height) {
           continue;
+        }
         difference +=
             (pixels[row * width + col] -
                     previous.pixels[(row - dy) * width + col - dx] -
@@ -187,12 +192,7 @@ class GuidedShutter {
     _taken = false;
   }
 
-  bool observe(
-    SignCue cue,
-    SignFrame frame,
-    Duration elapsed, {
-    required bool speaking,
-  }) {
+  bool observe(SignCue cue, SignFrame frame, Duration elapsed) {
     if (_taken) return false;
     if (cue != SignCue.ready) {
       _since = null;
@@ -209,7 +209,7 @@ class GuidedShutter {
     }
     ++_frames;
     final hold = (elapsed - _since!).inMilliseconds;
-    _taken = _frames >= 3 && hold >= 900 && (!speaking || hold >= 2600);
+    _taken = _frames >= 3 && hold >= 800;
     return _taken;
   }
 }
@@ -244,10 +244,7 @@ String framingMessage(SignCue cue, String language) {
       'Hold still for a moment.',
       'Gardez le téléphone immobile un instant.',
     ),
-    SignCue.ready => (
-      'Text detected. Hold still.',
-      'Texte détecté. Ne bougez plus.',
-    ),
+    SignCue.ready => ('Text in frame.', 'Texte dans le cadre.'),
   };
   return language == 'fr' ? fr : en;
 }

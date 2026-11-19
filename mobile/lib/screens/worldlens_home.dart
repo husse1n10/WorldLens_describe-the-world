@@ -23,13 +23,27 @@ class _WorldLensSignInState extends State<WorldLensSignIn> {
   final _form = GlobalKey<FormState>();
   final _username = TextEditingController();
   final _password = TextEditingController();
-  bool _showPassword = false;
+  bool _showPassword = false, _signupAvailable = false, _creating = false;
+  String _status = '';
+
+  @override
+  void initState() {
+    super.initState();
+    widget.store.signupAvailable().then((value) {if (mounted) setState(() => _signupAvailable = value);});
+  }
 
   Future<void> _submit() async {
     if (_form.currentState?.validate() != true) return;
     FocusScope.of(context).unfocus();
     final password = _password.text;
-    await widget.store.signIn(_username.text, password);
+    if (_creating) {
+      if (await widget.store.register(_username.text, password) && mounted) {
+        _password.clear();
+        setState(() { _creating = false; _status = 'Account created. Sign in with your password.'; });
+      }
+    } else {
+      await widget.store.signIn(_username.text, password);
+    }
   }
 
   @override
@@ -46,7 +60,7 @@ class _WorldLensSignInState extends State<WorldLensSignIn> {
       padding: const EdgeInsets.all(20),
       children: [
         Section(
-          'Sign in to WorldLens',
+          _creating ? 'Create your account' : 'Sign in to WorldLens',
           subtitle:
               'Read signs, ask questions, and revisit what your camera saw.',
           child: InfoCard(
@@ -80,7 +94,7 @@ class _WorldLensSignInState extends State<WorldLensSignIn> {
                       obscureText: !_showPassword,
                       autocorrect: false,
                       enableSuggestions: false,
-                      autofillHints: const [AutofillHints.password],
+                      autofillHints: [_creating ? AutofillHints.newPassword : AutofillHints.password],
                       onFieldSubmitted: (_) => _submit(),
                       decoration: InputDecoration(
                         labelText: 'Password',
@@ -103,18 +117,23 @@ class _WorldLensSignInState extends State<WorldLensSignIn> {
                       ),
                       validator: (value) => value == null || value.isEmpty
                           ? 'Enter your password.'
-                          : null,
+                          : _creating && value.length < 15 ? 'Use at least 15 characters.' : null,
                     ),
                     const SizedBox(height: 16),
                     FilledButton(
                       onPressed: busy ? null : _submit,
-                      child: Text(busy ? 'Connecting…' : 'Sign in'),
+                      child: Text(busy ? 'Connecting…' : _creating ? 'Create account' : 'Sign in'),
                     ),
                   ],
                 ),
               ),
             ),
           ),
+        ),
+        if (_status.isNotEmpty) Semantics(liveRegion: true, child: Text(_status)),
+        if (_signupAvailable) TextButton(
+          onPressed: busy ? null : () { _password.clear(); setState(() { _creating = !_creating; _status = ''; }); },
+          child: Text(_creating ? 'Back to sign in' : 'Create an account'),
         ),
         if (widget.store.cloudAccount && widget.store.settings.token.isNotEmpty)
           OutlinedButton.icon(
@@ -137,13 +156,15 @@ class WorldLensActions extends StatelessWidget {
     required this.readSign,
     required this.ask,
     required this.live,
+    required this.find,
     required this.photo,
     this.signHint,
+    this.findHint,
     this.photoHint,
   });
-  final VoidCallback? readSign, photo;
+  final VoidCallback? readSign, find, photo;
   final VoidCallback ask, live;
-  final String? signHint, photoHint;
+  final String? signHint, findHint, photoHint;
 
   @override
   Widget build(BuildContext context) => ListView(
@@ -175,6 +196,12 @@ class WorldLensActions extends StatelessWidget {
               action: live,
             ),
             _HomeAction(
+              icon: Icons.search,
+              title: 'Find an object',
+              detail: findHint ?? 'Choose an object and hear where it appears.',
+              action: find,
+            ),
+            _HomeAction(
               icon: Icons.photo_library_outlined,
               title: 'Analyze a photo',
               detail: photoHint ?? 'Choose a picture already on your phone.',
@@ -203,12 +230,18 @@ class _HomeAction extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final large = MediaQuery.textScalerOf(context).scale(16) >= 24;
+    final tint = switch (icon) {
+      Icons.graphic_eq => const Color(0xFFEDE5FB),
+      Icons.search => const Color(0xFFDDF2E8),
+      Icons.photo_library_outlined => const Color(0xFFFBE8D6),
+      _ => const Color(0xFFE1ECFA),
+    };
     final accent = primary ? worldLensYellow : teal;
     final foreground = primary ? Colors.white : ink;
     final symbol = ExcludeSemantics(
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: primary ? worldLensYellow : const Color(0xFFE7EEFA),
+          color: primary ? worldLensYellow : tint,
           borderRadius: BorderRadius.circular(14),
         ),
         child: Padding(
@@ -251,7 +284,7 @@ class _HomeAction extends StatelessWidget {
         onTap: action,
         child: ExcludeSemantics(
           child: Material(
-            color: primary ? teal : Colors.white,
+            color: primary ? const Color(0xFF112D47) : Colors.white,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(primary ? 24 : 18),
               side: BorderSide(color: primary ? teal : const Color(0xFFB8C6D5)),

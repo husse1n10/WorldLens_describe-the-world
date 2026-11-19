@@ -16,8 +16,9 @@ List<({String text, String language})> readingParts(
     var buffer = StringBuffer();
     void flush() {
       final value = buffer.toString().trim();
-      if (value.isNotEmpty)
+      if (value.isNotEmpty) {
         parts.add((text: value, language: current ?? fallback));
+      }
       buffer = StringBuffer();
     }
 

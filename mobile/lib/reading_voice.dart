@@ -42,7 +42,8 @@ Future<void> speakReading(
     if (!active()) return;
     if (selected == 0) throw ReadingVoiceUnavailable(part.language == 'ar');
     final spoken = await tts.speak(part.text);
-    if (active() && spoken == 0)
+    if (active() && spoken == 0) {
       throw ReadingVoiceUnavailable(part.language == 'ar');
+    }
   }
 }

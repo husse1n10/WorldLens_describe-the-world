@@ -2,6 +2,7 @@
 
 import httpx
 
+from .cloud_budget import Throttled
 from .azure_read import ENDPOINT, MAX_IMAGE_BYTES
 
 AZURE_VISION_CONSENT_VERSION = "2026-11-azure-vision-v1"
@@ -39,6 +40,8 @@ async def describe_frame(endpoint, key, image, *, transport=None):
                 headers={"Ocp-Apim-Subscription-Key": key, "Content-Type": "application/octet-stream"},
                 content=image,
             )
+            if response.status_code == 429:
+                raise Throttled(response)
             response.raise_for_status()
             data = response.json()
             caption = _label(data.get("captionResult", {}), "text", 400)

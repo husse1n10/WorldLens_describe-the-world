@@ -1125,6 +1125,7 @@ window.worldLensMobile = (() => {
     const connected = Boolean(state.caps);
     $("connection-panel").hidden = connected;
     $("nav-settings").hidden = $("phone-dock").hidden = !connected;
+    $("home-find").disabled = !connected || !state.caps?.privacy_ready || Boolean(state.media || state.pc || state.busy || state.audio || state.deletePending);
     const sign = state.view === "sign";
     const cameraOn = Boolean(state.media || state.pc);
     const live = state.pc?.connectionState === "connected";
@@ -1237,6 +1238,15 @@ window.worldLensMobile = (() => {
     $("home-question").onclick = () => {
       showView("question", true);
       if (!$("question-gate").hidden) void openCamera("live");
+    };
+    $("home-find").onclick = () => {
+      if (state.media || state.pc || state.busy || !state.caps || state.deletePending) return;
+      if (dashboard) dashboard.changeRole("publisher");
+      showView("live", true);
+      $("mode").value = "find";
+      $("mode").onchange();
+      $("camera-options").open = true;
+      $("target").focus();
     };
     $("home-live").onclick = () => {
       showView("live", true);

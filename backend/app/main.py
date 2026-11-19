@@ -26,6 +26,7 @@ from .accounts import AccountAuth, check_session, session_access, session_scope
 from .answer_policy import MESSAGES, question_intent, refers_to_past_photo
 from .assistance import question_guard
 from .audit import AuditLog
+from .cloud_budget import CloudBudget
 from .azure_read import (
     AZURE_QUESTION_CONSENT_VERSION,
     AZURE_READ_CONSENT_VERSION,
@@ -52,6 +53,7 @@ from .media import MAX_AUDIO_BYTES, MAX_IMAGE_BYTES, normalize_audio, normalize_
 from .memory import needs_selection, retrieve
 from .middleware import RequestMiddleware
 from .models import Account, AccountLogin, Analysis, CaptureSession, NoticeReference, Question, utcnow
+from .object_detection import target_class
 from .notices import NoticeRequest, list_notices, update_notice
 from .privacy import FaceRedactor, PrivacyError
 from .providers import InferenceProvider, ProviderError
@@ -107,6 +109,7 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
     hub = StreamHub(factory, cfg, protector, accounts=accounts)
 
     audit = AuditLog(cfg.audit_dir)
+    budget = CloudBudget(cfg)
     chirp_voice = ChirpVoice(
         cfg.chirp_project_id, cfg.chirp_credentials_file, cfg.chirp_speaker,
         cfg.audit_dir / "chirp-usage.sqlite3", cfg.chirp_monthly_limit,
@@ -145,6 +148,7 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
         try:
             yield
         finally:
+            budget.forget()
             await hub.close()
             # Stop both loops before closing the database or audit writer.
             if task:
@@ -314,6 +318,8 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             "privacy_ready": (cfg.model_cache / "face_detection_yunet.onnx").is_file(),
             "arabic_text_enabled": bool(local_models and cfg.arabic_text_enabled),
             "object_detection_enabled": bool(local_models and cfg.object_detection_enabled),
+            "depth_target_matching": bool(local_read_enabled and cfg.object_detection_enabled and
+                                          (cfg.model_cache / "object_detection_yolox_2022nov.onnx").is_file()),
             "object_model_available": (cfg.model_cache / 'object_detection_yolox_2022nov.onnx').is_file(),
             "image_enhancement_enabled": bool(local_models and cfg.image_enhancement_enabled),
             "inference": {
@@ -322,6 +328,12 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
                 "stages": local_models.telemetry.snapshot(),
             } if local_models else None,
         }
+
+    @app.get("/admin/cloud-usage", dependencies=auth)
+    def cloud_usage(actor=Depends(authorize)):
+        if actor.role not in ("admin", "legacy"):
+            raise HTTPException(403, "Administrator access required.")
+        return budget.summary()
 
     @app.post("/sessions", status_code=201, dependencies=auth)
     def create_session(actor=Depends(authorize), db=Depends(get_db)):
@@ -375,6 +387,7 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
         if bus:
             bus.closed = True
         value = await asyncio.to_thread(revoke, factory, cfg, identifier)
+        budget.forget(identifier)
         await hub.stop(identifier)
         return value
 
@@ -419,6 +432,7 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
                 row.stopped_at = utcnow()
 
         await asyncio.to_thread(mark_stopped)
+        budget.forget(identifier)
         await hub.stop(identifier)
         return {"stopped": True}
 
@@ -426,6 +440,46 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
     async def webrtc(identifier: UUID, body: WebRTCOffer, actor=Depends(authorize)):
         await asyncio.to_thread(check_session, factory, identifier, actor, shared=body.role == "viewer")
         return await hub.offer(identifier, body, actor=actor)
+
+    @app.post("/sessions/{identifier}/depth-target", dependencies=auth)
+    async def depth_target(identifier: UUID, images: list[UploadFile] = File(),
+                           target: str = Form(max_length=80), rotation: int = Form(), actor=Depends(authorize)):
+        if not local_read_enabled or not cfg.object_detection_enabled:
+            raise HTTPException(503, "Object matching is unavailable.")
+        label = target_class(target)
+        if not label or rotation not in (0, 90, 180, 270) or len(images) != 3:
+            raise HTTPException(422, "Choose a supported object such as a chair or backpack.")
+        if interactive_lock.locked():
+            raise HTTPException(429, "Image processing is busy. Try again.")
+
+        def permitted():
+            with LIFECYCLE_LOCK, factory() as db:
+                session_access(db, identifier, actor)
+                row = require_allowed(db, identifier, capture=True)
+                if row.consent_version != CONSENT_VERSION or row.cloud_allowed:
+                    raise HTTPException(403, "Start a local-only measurement with permission.")
+
+        async with interactive_lock:
+            await asyncio.to_thread(permitted)
+            boxes = []
+            for upload in images:
+                data = await upload.read(1_000_001)
+                if len(data) > 1_000_000:
+                    raise HTTPException(413, "The camera frame is too large.")
+                try:
+                    normalized = await asyncio.to_thread(normalize_image, data, rotation)
+                except ValueError as exc:
+                    raise HTTPException(422, str(exc)) from exc
+                # Orient BEFORE redaction so the face detector receives an upright image.
+                protected = await asyncio.to_thread(protector.apply, normalized)
+                await asyncio.to_thread(permitted)
+                box = await local_models.run(local_models.unique_target_box, protected.jpeg, label, priority=0)
+                if box is None:
+                    await asyncio.to_thread(permitted)
+                    return {"boxes": []}
+                boxes.append(box)
+            await asyncio.to_thread(permitted)
+            return {"boxes": boxes}
 
     @app.get("/sessions/{identifier}/ice", dependencies=auth)
     def stream_ice(identifier: UUID, actor=Depends(authorize), db=Depends(get_db)):
@@ -595,10 +649,14 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             image = read_snapshot(path, row.image_sha256, AZURE_MAX_BYTES)
             return image, path, mode, captured_at
 
-    async def read_protected_photo(image, allow_azure):
+    async def cloud_read(image, actor, scope):
+        return await budget.submit("read", actor, scope, image, lambda: read_frame(
+            cfg.azure_read_endpoint, cfg.azure_read_key.get_secret_value(), image), AzureReadError)
+
+    async def read_protected_photo(image, allow_azure, actor, scope):
         if allow_azure:
             try:
-                lines = await read_frame(cfg.azure_read_endpoint, cfg.azure_read_key.get_secret_value(), image)
+                lines = await cloud_read(image, actor, scope)
                 return lines, "azure"
             except AzureReadError:
                 return await local_models.read_photo(image), "local_fallback"
@@ -684,7 +742,7 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
                 raise HTTPException(422, str(exc)) from exc
             protected = await asyncio.to_thread(protector.apply, normalized)
             allow_azure = await asyncio.to_thread(check_read_permission)
-            lines, read_provider = await read_protected_photo(protected.jpeg, allow_azure)
+            lines, read_provider = await read_protected_photo(protected.jpeg, allow_azure, actor, identifier)
             await asyncio.to_thread(check_read_permission)
             expires_at = utcnow() + timedelta(minutes=cfg.capture_retention_minutes)
             text_value = "\n".join(lines)
@@ -712,7 +770,7 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             )
             question = "Read the visible text in this frame." if body.language == "en" else "Lisez le texte visible dans cette image."
             try:
-                lines = await read_frame(cfg.azure_read_endpoint, cfg.azure_read_key.get_secret_value(), image)
+                lines = await cloud_read(image, actor, body.session_id)
                 if not lines:
                     raise AzureReadError("Azure found no confident text.")
                 answer = await local_models.render_reading(lines, body.language)
@@ -732,15 +790,18 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
         if interactive_lock.locked():
             raise HTTPException(429, "Another voice or question request is running.")
         async with interactive_lock:
-            image, _, mode, captured_at = await asyncio.to_thread(
+            image, path, mode, captured_at = await asyncio.to_thread(
                 azure_snapshot, identifier, body.session_id, actor, "describe", AZURE_VISION_CONSENT_VERSION,
             )
+            question = "Describe this image." if body.language == "en" else "Décrivez cette image."
             try:
-                caption, objects = await describe_frame(
-                    cfg.azure_vision_endpoint, cfg.azure_vision_key.get_secret_value(), image,
-                )
-            except AzureVisionError as exc:
-                raise HTTPException(503, str(exc)) from exc
+                caption, objects = await budget.submit("vision", actor, body.session_id, image, lambda: describe_frame(
+                    cfg.azure_vision_endpoint, cfg.azure_vision_key.get_secret_value(), image), AzureVisionError)
+            except AzureVisionError:
+                answer = await answer_source(path, identifier, question, body.language)
+                response = await asyncio.to_thread(
+                    save_answer, factory, identifier, question, answer, mode, captured_at, body.language)
+                return response | {"description_provider": "local_fallback"}
             answer = caption + (" Possible objects: " + ", ".join(objects) + "." if objects else "")
             if body.language == "fr":
                 try:
@@ -749,7 +810,6 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
                     raise HTTPException(503, "The laptop could not translate the Azure description.") from exc
                 if not answer.strip():
                     raise HTTPException(503, "The laptop could not translate the Azure description.")
-            question = "Describe this image." if body.language == "en" else "Décrivez cette image."
             response = await asyncio.to_thread(
                 save_answer, factory, identifier, question, answer, mode, captured_at, body.language,
             )
@@ -766,7 +826,7 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             image = None
             if read_text and question_azure_allowed(session):
                 image = read_snapshot(path, row.image_sha256, MAX_IMAGE_BYTES)
-            return path, mode, captured_at, image
+            return path, mode, captured_at, image, row.session_id
 
     def current_read_permission(session_id, actor):
         with LIFECYCLE_LOCK, factory() as db:
@@ -777,7 +837,7 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
         await asyncio.to_thread(current_read_permission, session_id, actor)
         photo, captured_at = await hub.capture_photo(session_id)
         allow_azure = await asyncio.to_thread(current_read_permission, session_id, actor)
-        lines, read_provider = await read_protected_photo(photo.jpeg, allow_azure)
+        lines, read_provider = await read_protected_photo(photo.jpeg, allow_azure, actor, session_id)
         answer = await render_photo_reading(lines, language)
         response = await asyncio.to_thread(
             save_photo_answer, factory, cfg, session_id, photo, captured_at, question, answer, lines, language,
@@ -830,10 +890,10 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
                                                for candidate in candidates]
                     return response
                 identifier = candidates[0]["id"]
-            path, mode, captured_at, image = await asyncio.to_thread(question_snapshot, identifier, actor, read_text)
+            path, mode, captured_at, image, source_session = await asyncio.to_thread(question_snapshot, identifier, actor, read_text)
             read_provider = None
             if image is not None:
-                lines, read_provider = await read_protected_photo(image, allow_azure=True)
+                lines, read_provider = await read_protected_photo(image, True, actor, source_session)
                 answer = await render_photo_reading(lines, body.language)
             else:
                 answer = await answer_source(path, identifier, question, body.language)

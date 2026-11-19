@@ -206,6 +206,13 @@ class LocalModels:
             self.object_detector = ObjectDetector(self.settings.model_cache)
         return self.object_detector.detect(image)
 
+    def unique_target_box(self, jpeg, label):
+        with Image.open(io.BytesIO(jpeg)) as image:
+            rows = [r for r in self._detect_objects(image) if r["label"] == label]
+        if len(rows) == 1 and rows[0]["score"] >= 0.65:
+            return rows[0]["box"]
+        return None
+
     def _visual_evidence(self, prepared, language):
         if not getattr(self.settings, 'object_detection_enabled', False):
             return [], False
