@@ -217,15 +217,17 @@ class WorldApi {
             ? 'Waiting for analysis…'
             : 'Analyzing the photo…',
       );
-      if (DateTime.now().isAfter(deadline))
+      if (DateTime.now().isAfter(deadline)) {
         throw ApiException('Analysis timed out. Try the photo again.');
+      }
       await Future<void>.delayed(const Duration(seconds: 2));
       if (!active()) return null;
       job = await analysis(job.id);
     }
     if (!active()) return null;
-    if (job.status != 'completed')
+    if (job.status != 'completed') {
       throw ApiException(job.json['error'] as String? ?? 'Analysis failed.');
+    }
     return job;
   }
 

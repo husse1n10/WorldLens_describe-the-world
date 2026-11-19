@@ -30,13 +30,14 @@ class _DistancePageState extends State<DistancePage>
     final ticket = generation;
     try {
       await voice.stop();
-      if (mounted && ticket == generation)
+      if (mounted && ticket == generation) {
         await speakReading(
           voice,
           message,
           'en',
           () => mounted && ticket == generation,
         );
+      }
     } catch (_) {
       /* The message remains available to TalkBack. */
     }
@@ -56,8 +57,9 @@ class _DistancePageState extends State<DistancePage>
 
   void _connectionChanged() {
     if (busy &&
-        (!widget.store.connected || !identical(client, widget.store.api)))
+        (!widget.store.connected || !identical(client, widget.store.api))) {
       _cancel();
+    }
   }
 
   Future<void> _remove(WorldApi api, String id) async {
@@ -75,11 +77,12 @@ class _DistancePageState extends State<DistancePage>
     final id = session, api = client;
     session = null;
     if (id != null && api != null) unawaited(_remove(api, id));
-    if (mounted && busy)
+    if (mounted && busy) {
       setState(() {
         busy = false;
         message = 'Measurement stopped.';
       });
+    }
   }
 
   Future<void> _measure() async {
@@ -95,8 +98,9 @@ class _DistancePageState extends State<DistancePage>
     });
     String? id;
     try {
-      if (version is! String)
+      if (version is! String) {
         throw ApiException('Reconnect to WorldLens and try again.');
+      }
       id = await api.session();
       if (!current()) return;
       session = id;
@@ -127,25 +131,28 @@ class _DistancePageState extends State<DistancePage>
             : 'In this capture, the ${widget.target} was about ${meters == meters.truncate() ? meters.toInt() : meters} ${meters == 1 ? "metre" : "metres"} away.',
       );
     } on PlatformException catch (e) {
-      if (current())
+      if (current()) {
         setState(
           () => message = e.message ?? 'Depth unavailable on this phone.',
         );
+      }
     } catch (e) {
-      if (current())
+      if (current()) {
         setState(
           () => message = e is ApiException
               ? e.message
               : 'Distance unavailable. Check the connection and try again.',
         );
+      }
     } finally {
       if (session == id) session = null;
       if (id != null) await _remove(api, id);
-      if (current()) {
+      if (mounted && ticket == generation) {
         setState(() => busy = false);
         if (widget.store.settings.autoSpeak &&
-            !MediaQuery.accessibleNavigationOf(context))
+            !MediaQuery.accessibleNavigationOf(context)) {
           unawaited(_readMessage());
+        }
       }
     }
   }

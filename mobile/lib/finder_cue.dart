@@ -6,14 +6,16 @@ class FinderCue {
   final String key, text;
 
   static FinderCue? from(Analysis? frame, String target, DateTime now) {
-    if (frame == null || frame.isDemo || frame.scanOptions['mode'] != 'find')
+    if (frame == null || frame.isDemo || frame.scanOptions['mode'] != 'find') {
       return null;
+    }
     final age = now.difference(frame.capturedAt);
     if (age.isNegative || age > const Duration(seconds: 8)) return null;
     final found = frame.findResult;
     final name = (found['target'] as String? ?? '').trim();
-    if (name.isEmpty || name.toLowerCase() != target.trim().toLowerCase())
+    if (name.isEmpty || name.toLowerCase() != target.trim().toLowerCase()) {
       return null;
+    }
     final positions = found['positions'];
     final direction =
         found['status'] == 'found' &&

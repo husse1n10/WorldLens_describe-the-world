@@ -1,8 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 
-import '../lib/depth_reading.dart';
-import '../lib/finder_cue.dart';
-import '../lib/models.dart';
+import 'package:ai_describes_world/depth_reading.dart';
+import 'package:ai_describes_world/finder_cue.dart';
+import 'package:ai_describes_world/models.dart';
 
 void main() {
   test('fresh, matching detector evidence gives one repeatable direction', () {

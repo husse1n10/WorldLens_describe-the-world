@@ -13,8 +13,9 @@ double? stableTargetMetres(
     final box = boxes[n], grid = grids[n];
     if (box.length != 4 ||
         grid.length != side * side ||
-        box.any((v) => !v.isFinite || v < 0 || v > 1))
+        box.any((v) => !v.isFinite || v < 0 || v > 1)) {
       return null;
+    }
     final w = box[2] - box[0], h = box[3] - box[1];
     if (w <= 0 || h <= 0) return null;
     if (previous != null) {
@@ -41,8 +42,9 @@ double? stableTargetMetres(
       if (x < box[0] + .25 * w ||
           x > box[2] - .25 * w ||
           y < box[1] + .25 * h ||
-          y > box[3] - .25 * h)
+          y > box[3] - .25 * h) {
         continue;
+      }
       candidates++;
       if (grid[i] >= 450 && grid[i] <= 4500) pixels.add(grid[i]);
     }
@@ -51,12 +53,14 @@ double? stableTargetMetres(
     final middle = pixels[pixels.length ~/ 2].toDouble();
     if (pixels[(pixels.length * .9).floor()] -
             pixels[(pixels.length * .1).floor()] >
-        math.max(180, middle * .15))
+        math.max(180, middle * .15)) {
       return null;
+    }
     readings.add(middle);
   }
   readings.sort();
-  if (readings.last - readings.first > math.max(150, readings[1] * .12))
+  if (readings.last - readings.first > math.max(150, readings[1] * .12)) {
     return null;
+  }
   return (readings[1] / 500).round() / 2;
 }

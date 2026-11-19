@@ -172,7 +172,7 @@ void main() {
   for (final stored in [null, false]) {
     testWidgets('Guided capture initial preference $stored', (tester) async {
       SharedPreferences.setMockInitialValues({
-        if (stored != null) 'guided_capture': stored,
+        'guided_capture': ?stored,
       });
       final store = AppStore();
       await tester.pumpWidget(

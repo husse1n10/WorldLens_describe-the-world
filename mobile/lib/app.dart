@@ -170,8 +170,9 @@ class _WorldHomeState extends State<WorldHome> with WidgetsBindingObserver {
   void _changed() {
     if (!mounted) return;
     if ((!store.connected && _wasConnected) ||
-        (!store.consented && _wasConsented))
+        (!store.consented && _wasConsented)) {
       _stopSpeech();
+    }
     _wasConsented = store.consented;
     if (store.connected && !_wasConnected && !_localMode) _tab = home;
     _wasConnected = store.connected;
@@ -666,8 +667,9 @@ class _WorldHomeState extends State<WorldHome> with WidgetsBindingObserver {
                   DropdownMenuItem(value: 'fr', child: Text('Français')),
                 ],
                 onChanged: (value) {
-                  if (value != null)
+                  if (value != null) {
                     unawaited(store.updateVoicePreferences(language: value));
+                  }
                 },
               ),
               SwitchListTile(
@@ -685,11 +687,12 @@ class _WorldHomeState extends State<WorldHome> with WidgetsBindingObserver {
                     : () async {
                         try {
                           await store.signOut();
-                          if (mounted)
+                          if (mounted) {
                             setState(() {
                               _localMode = false;
                               _tab = home;
                             });
+                          }
                         } catch (e) {
                           store.report(e);
                         }
