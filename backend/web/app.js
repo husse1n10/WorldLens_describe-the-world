@@ -1049,7 +1049,7 @@ async function analyzeWithAzure(pending) {
     }});
     if (generation !== state.generation || document.hidden || !state.imageResult) return;
     if (expired(answer.expires_at)) { clearImageResult("This image result has expired."); return; }
-    $("image-status").textContent = describe ? "Described with Azure" : answer.read_provider === "azure" ? "Read with Azure" : "Read on laptop · Azure was unavailable or unsure";
+    $("image-status").textContent = describe ? (answer.description_provider === "local_fallback" ? "Described on the server · Azure unavailable" : "Described with Azure") : answer.read_provider === "azure" ? "Read with Azure" : "Read on laptop · Azure was unavailable or unsure";
     $("image-result").textContent = answer.answer;
     $("image-result").lang = answer.language;
     if ($("auto-speak").checked) void speakAnswer(answer);

@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     arabic_text_enabled: bool = False
     azure_read_endpoint: str = ""
     azure_read_key: SecretStr = SecretStr("")
+    azure_read_monthly_limit: int = Field(default=300, ge=0)
+    azure_vision_monthly_limit: int = Field(default=300, ge=0)
+    azure_user_monthly_limit: int = Field(default=100, ge=0)
     piper_sign_dir: Path | None = None
     chirp_project_id: str = ""
     chirp_credentials_file: Path | None = None

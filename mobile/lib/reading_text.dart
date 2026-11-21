@@ -1,0 +1,39 @@
+// Keep bilingual signs in reading order. Punctuation and digits follow the
+// surrounding words; an English/French lead-in keeps the user's chosen voice.
+final _arabic = RegExp(
+  r'[\u0620-\u063F\u0641-\u064A\u066E-\u066F\u0671-\u06D3\u0750-\u077F\u08A0-\u08C9\uFB50-\uFDFF\uFE70-\uFEFC]',
+);
+final _latin = RegExp(r'[A-Za-z\u00C0-\u024F]');
+
+List<({String text, String language})> readingParts(
+  String text,
+  String language,
+) {
+  final parts = <({String text, String language})>[];
+  final fallback = language == 'fr' ? 'fr-FR' : 'en-US';
+  for (final line in text.split('\n')) {
+    String? current;
+    var buffer = StringBuffer();
+    void flush() {
+      final value = buffer.toString().trim();
+      if (value.isNotEmpty) {
+        parts.add((text: value, language: current ?? fallback));
+      }
+      buffer = StringBuffer();
+    }
+
+    for (final rune in line.runes) {
+      final c = String.fromCharCode(rune);
+      final next = _arabic.hasMatch(c)
+          ? 'ar'
+          : _latin.hasMatch(c)
+          ? fallback
+          : null;
+      if (next != null && current != null && current != next) flush();
+      if (next != null) current = next;
+      buffer.write(c);
+    }
+    flush();
+  }
+  return parts;
+}

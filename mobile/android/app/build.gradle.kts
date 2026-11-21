@@ -43,6 +43,10 @@ kotlin {
     }
 }
 
+dependencies {
+    implementation("com.google.ar:core:1.48.0")
+}
+
 flutter {
     source = "../.."
 }

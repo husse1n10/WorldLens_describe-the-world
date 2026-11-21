@@ -24,7 +24,7 @@ class AppStore extends ChangeNotifier {
   bool streaming = false;
   bool _pollingMemory = false;
   String? get sessionId => _session;
-  Future<void> grantSession() async {
+  Future<void> grantSession({bool shareWithAdmin = false}) async {
     if (settings.demo || !connected) {
       throw ApiException('Connect the backend first.');
     }
@@ -40,6 +40,7 @@ class AppStore extends ChangeNotifier {
       identifier,
       true,
       capabilities['cloud_processing'] == true,
+      shareWithAdmin: shareWithAdmin,
     );
     if (!_current(ticket)) {
       await client.revokeSession(identifier);
@@ -48,6 +49,7 @@ class AppStore extends ChangeNotifier {
     consented = true;
     latest = selected = null;
     answer = null;
+    questions = [];
     _notify();
   }
 
@@ -68,6 +70,8 @@ class AppStore extends ChangeNotifier {
     latest = selected = null;
     answer = null;
     history = [];
+    signs.clear();
+    questions = [];
     _notify();
   }
 
@@ -98,34 +102,38 @@ class AppStore extends ChangeNotifier {
   Future<void> pollMemory() async {
     if (!consented || _session == null || _pollingMemory) return;
     _pollingMemory = true;
-    final ticket = _generation;
+    final ticket = _generation, session = _session!;
+    bool current() => _current(ticket) && session == _session && consented;
     try {
-      final status = await api.sessionInfo(_session!);
-      if (!_current(ticket)) return;
+      final status = await api.sessionInfo(session);
+      if (!current()) return;
       if (status['consent'] != 'allowed') {
         clearPrivateMemory();
         return;
       }
       streaming = status['streaming'] == true;
-      final items = await api.recent(_session!);
-      if (!_current(ticket)) return;
+      final items = await api.recent(session);
+      if (!current()) return;
       final completed = items.where((a) => a.status == 'completed');
       if (completed.isNotEmpty && completed.first.id != latest?.id) {
         final item = completed.first;
         item.image = await api.image(item.id);
-        if (!_current(ticket)) return;
+        if (!current()) return;
         latest = item;
         phase = 'Result ready';
       } else if (completed.isEmpty) {
         latest = null;
       }
-      if (selected != null && !items.any((a) => a.id == selected!.id)) {
+      if (selected != null &&
+          (selected!.json['session_id'] == null ||
+              selected!.json['session_id'] == _session) &&
+          !items.any((a) => a.id == selected!.id)) {
         selected = null;
         answer = null;
       }
       notice = status['message'] as String?;
     } catch (e) {
-      if (_current(ticket)) error = friendly(e);
+      if (current()) error = friendly(e);
     } finally {
       _pollingMemory = false;
       _notify();
@@ -145,6 +153,10 @@ class AppStore extends ChangeNotifier {
   Answer? answer;
   Json capabilities = {};
   List<Analysis> history = [];
+  final List<SignReading> signs = [];
+  List<Answer> questions = [];
+  bool signingIn = false;
+  bool get cloudAccount => !settings.demo && settings.baseUrl == worldLensUrl;
   bool get busy => gate.busy;
   bool get connected => _session != null;
   bool get voiceInput =>
@@ -154,6 +166,95 @@ class AppStore extends ChangeNotifier {
       _api ?? (throw ApiException('Connect your backend in Settings first.'));
   void _notify() {
     if (_alive) notifyListeners();
+  }
+
+  Future<bool> signupAvailable() async {
+    final client = _apiFactory(settings.copyWith(baseUrl: worldLensUrl, token: ''));
+    try { return await client.signupAvailable(); } catch (_) {return false;} finally {client.close();}
+  }
+  Future<bool> register(String username, String password) async {
+    if (signingIn || connecting) return false;
+    final client = _apiFactory(settings.copyWith(baseUrl: worldLensUrl, token: ''));
+    signingIn = true;
+    error = null;
+    _notify();
+    try {
+      await client.register(username.trim(), password);
+      return true;
+    } catch(e) {
+      error = friendly(e);
+      return false;
+    } finally { client.close(); signingIn = false; _notify(); }
+  }
+
+  Future<void> signIn(String username, String password) async {
+    if (signingIn || connecting) return;
+    signingIn = true;
+    error = null;
+    _notify();
+    final client = _apiFactory(
+      settings.copyWith(baseUrl: worldLensUrl, token: ''),
+    );
+    try {
+      final token = await client.signIn(username.trim(), password);
+      if (!_alive) return;
+      await configure(
+        settings.copyWith(demo: false, baseUrl: worldLensUrl, token: token),
+      );
+    } catch (e) {
+      error = friendly(e);
+    } finally {
+      client.close();
+      signingIn = false;
+      _notify();
+    }
+  }
+
+  Future<void> signOut() async {
+    if (!cloudAccount || busy || asking || connecting || streaming) return;
+    try {
+      await api.signOut();
+    } on ApiException catch (e) {
+      if (e.status != 401) rethrow;
+    }
+    await configure(settings.copyWith(demo: true, baseUrl: '', token: ''));
+  }
+
+  Future<void> updateVoicePreferences({
+    String? language,
+    bool? autoSpeak,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (language != null) await prefs.setString('language', language);
+    if (autoSpeak != null) await prefs.setBool('auto_speak', autoSpeak);
+    final updated = settings.copyWith(language: language, autoSpeak: autoSpeak);
+    settings = updated;
+    _api?.updateSettings(updated);
+    _notify();
+  }
+
+  void rememberSign(SignReading sign) {
+    signs.insert(0, sign);
+    if (signs.length > 50) signs.removeLast();
+    _notify();
+  }
+
+  void expireMemory() {
+    final before = signs.length;
+    final now = DateTime.now();
+    signs.removeWhere((sign) => !sign.expiresAt.isAfter(now));
+    final source = selected;
+    final expires = DateTime.tryParse(
+      source?.json['expires_at']?.toString() ?? '',
+    );
+    if (expires != null && !expires.isAfter(now)) {
+      ++_selectionGeneration;
+      selected = null;
+      answer = null;
+      _notify();
+    } else if (before != signs.length) {
+      _notify();
+    }
   }
 
   Future<void> load() async {
@@ -216,6 +317,8 @@ class AppStore extends ChangeNotifier {
     latest = selected = null;
     answer = null;
     history = [];
+    signs.clear();
+    questions = [];
     capabilities = {};
     connectionIssue = false;
     notice = null;
@@ -312,25 +415,16 @@ class AppStore extends ChangeNotifier {
         capturedAt: capturedAt,
         scan: scan,
       );
-      final deadline = DateTime.now().add(const Duration(minutes: 4));
-      while (job.status == 'queued' || job.status == 'running') {
-        if (!gate.isCurrent(ticket)) return;
-        phase = job.status == 'queued'
-            ? 'Waiting for AI'
-            : 'Analyzing captured image';
-        _notify();
-        if (DateTime.now().isAfter(deadline)) {
-          throw ApiException(
-            'Analysis is taking too long. The last successful result remains visible.',
-          );
-        }
-        await Future<void>.delayed(const Duration(seconds: 2));
-        if (!gate.isCurrent(ticket)) return;
-        job = await api.analysis(job.id);
-      }
-      if (job.status != 'completed') {
-        throw ApiException(job.json['error'] as String? ?? 'Analysis failed.');
-      }
+      final completed = await api.waitForAnalysis(
+        job,
+        active: () => gate.isCurrent(ticket),
+        onProgress: (value) {
+          phase = value;
+          _notify();
+        },
+      );
+      if (completed == null) return;
+      job = completed;
       if (!gate.isCurrent(ticket)) return;
       try {
         job.image = await api.image(job.id);
@@ -375,8 +469,15 @@ class AppStore extends ChangeNotifier {
       if (connectionIssue) notice = words.get('restored');
       connectionIssue = false;
       lastContactAt = DateTime.now();
-    } catch (_) {
+    } catch (e) {
       if (!_current(ticket)) return;
+      if (cloudAccount && e is ApiException && e.status == 401) {
+        clearPrivateMemory();
+        _session = null;
+        error = 'Your session expired. Sign in again.';
+        _notify();
+        return;
+      }
       if (!connectionIssue) notice = words.get('connectionLost');
       connectionIssue = true;
     } finally {
@@ -412,8 +513,16 @@ class AppStore extends ChangeNotifier {
     error = null;
     _notify();
     try {
-      final items = await client.history(query);
+      final items = cloudAccount
+          ? await client.recentHistory(query)
+          : await client.history(query);
       if (_current(ticket) && search == _historyGeneration) history = items;
+      if (cloudAccount && consented && _session != null) {
+        final answers = await client.questions(_session!);
+        if (_current(ticket) && search == _historyGeneration) {
+          questions = answers;
+        }
+      }
     } catch (e) {
       if (_current(ticket) && search == _historyGeneration) error = friendly(e);
     } finally {

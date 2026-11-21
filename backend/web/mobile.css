@@ -1,3 +1,9 @@
+@font-face {
+  font-family: "Atkinson Next";
+  src: url("./atkinson-next.ttf") format("truetype");
+  font-weight: 200 800;
+  font-display: swap;
+}
 :root {
   color-scheme: light;
   --ink: #0b1626;
@@ -9,7 +15,7 @@
   --danger: #a81d1d;
   --focus: #0059b8;
   --radius: 1rem;
-  font: 100%/1.45 system-ui, -apple-system, sans-serif;
+  font: 100%/1.45 "Atkinson Next", system-ui, sans-serif;
   scroll-padding-block: 1rem 9rem;
 }
 
@@ -444,3 +450,10 @@ html:has(.tutorial-dialog[open]) { overflow: hidden; }
   .chevron { display: none; }
   .task-card { grid-template-columns: auto minmax(0, 1fr); }
 }
+
+#home-sign { background: #142d4d; color: #fff; border-color: #142d4d; }
+#home-sign .task-icon { color: #142d4d; background: #ffd60a; }
+#home-sign .task-description, #home-sign .chevron, #home-sign .task-arrow { color: #fff; }
+#home-sign:hover { background: #203f61; }
+#home-question .task-icon { background: #ede5fb; }
+#home-find { background: #e5f4eb; color: #173e33; text-decoration: none; }

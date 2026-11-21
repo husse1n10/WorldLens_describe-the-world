@@ -42,7 +42,7 @@ class ObservationPanel extends StatelessWidget {
                 ),
               ),
             ),
-          if (focus.isNotEmpty)
+          if (focus.isNotEmpty && focus.trim() != analysis.description.trim())
             Section(
               words.get('findResult'),
               child: InfoCard(child: Text(focus)),

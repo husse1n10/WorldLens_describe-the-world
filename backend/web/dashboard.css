@@ -1,6 +1,12 @@
+@font-face {
+  font-family: "Atkinson Next";
+  src: url("./atkinson-next.ttf") format("truetype");
+  font-weight: 200 800;
+  font-display: swap;
+}
 :root {
   color-scheme: light;
-  font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family: "Atkinson Next", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   color: #101c2e;
   background: #fff;
   --ink: #101c2e;
@@ -248,3 +254,10 @@ dialog > * + * { margin-top: .9rem; }
   .setting input[role="switch"] { justify-self: start; }
   .question-idle, .recording-visual { min-height: 9rem; }
 }
+
+#home-sign { background: #142d4d; color: #fff; border-color: #142d4d; }
+#home-sign .task-icon { color: #142d4d; background: #ffd60a; }
+#home-sign .task-description, #home-sign .chevron, #home-sign .task-arrow { color: #fff; }
+#home-sign:hover { background: #203f61; }
+#home-question .task-icon { background: #ede5fb; }
+#home-find { background: #e5f4eb; color: #173e33; text-decoration: none; }

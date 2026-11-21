@@ -7,6 +7,8 @@ import 'package:image/image.dart' as imaging;
 
 import 'api.dart';
 import 'models.dart';
+import 'finder_cue.dart';
+import 'screens/distance_page.dart';
 import 'store.dart';
 import 'widgets.dart';
 
@@ -36,10 +38,10 @@ class LivePage extends StatefulWidget {
   final void Function(Analysis) onAsk, onSpeak;
   final VoidCallback onRepeat, onStopSpeech;
   @override
-  State<LivePage> createState() => _LivePageState();
+  State<LivePage> createState() => LivePageState();
 }
 
-class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
+class LivePageState extends State<LivePage> with WidgetsBindingObserver {
   final _renderer = RTCVideoRenderer();
   final _target = TextEditingController();
   RTCPeerConnection? _peer;
@@ -53,6 +55,9 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
   String? _issue;
   ScanMode _mode = ScanMode.describe;
   AppStore get store => widget.store;
+  bool get finding => _mode == ScanMode.find;
+  FinderCue? get currentCue => !finding || _media == null || !store.streaming || !store.consented
+      ? null : FinderCue.from(store.latest, _target.text, DateTime.now());
 
   @override
   void initState() {
@@ -66,7 +71,17 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
     });
   }
 
+  void selectMode(ScanMode mode) {
+    if (_opening || _media != null || store.streaming || mode == _mode) return;
+    setState(() {
+      _mode = mode;
+      _issue = null;
+    });
+  }
+
+  bool _shareWithAdmin = false;
   Future<bool> _permission() async {
+    _shareWithAdmin = false;
     bool everyone = false, cloud = false;
     final needsCloud = store.capabilities['cloud_processing'] == true;
     return await showDialog<bool>(
@@ -88,6 +103,13 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
                       title: const Text('Everyone present explicitly agrees.'),
                       value: everyone,
                       onChanged: (v) => change(() => everyone = v!),
+                    ),
+                    if (store.cloudAccount) CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Also share this session with a dashboard administrator'),
+                      subtitle: const Text('Includes the protected live view and its recent memory.'),
+                      value: _shareWithAdmin,
+                      onChanged: (v) => change(() => _shareWithAdmin = v == true),
                     ),
                     if (needsCloud)
                       CheckboxListTile(
@@ -121,6 +143,7 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
 
   Future<void> _start() async {
     if (_opening || _peer != null) return;
+    FocusManager.instance.primaryFocus?.unfocus();
     final ticket = ++_generation;
     setState(() {
       _opening = true;
@@ -135,11 +158,15 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
         return;
       }
       if (!mounted || !_foreground || ticket != _generation) return;
-      await store.grantSession();
+      await store.grantSession(shareWithAdmin: _shareWithAdmin);
       if (!mounted || !_foreground || ticket != _generation) {
         await store.stopSession();
         return;
       }
+      final ice = store.capabilities['webrtc_turn'] == true
+          ? await store.api.ice(store.sessionId!)
+          : <String, dynamic>{'iceServers': []};
+      if (!mounted || !_foreground || ticket != _generation) return;
       if (!_rendererReady) {
         await _renderer.initialize();
         _rendererReady = true;
@@ -162,7 +189,11 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
       }
       _media = media;
       _renderer.srcObject = media;
-      final peer = await createPeerConnection({'iceServers': []});
+      final peer = await createPeerConnection(ice);
+      if (!mounted || !_foreground || ticket != _generation) {
+        await peer.close();
+        return;
+      }
       _peer = peer;
       peer.onConnectionState = (connection) {
         if (!mounted || _peer != peer) return;
@@ -170,8 +201,7 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
             connection ==
                 RTCPeerConnectionState.RTCPeerConnectionStateDisconnected) {
           setState(
-            () => _issue =
-                'Stream disconnected. Use the same Wi-Fi and start again.',
+            () => _issue = 'Live camera disconnected. Check your connection and start again.',
           );
           unawaited(_stop());
         }
@@ -207,6 +237,7 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
           answer['type'] as String,
         ),
       );
+      if (!mounted || !_foreground || ticket != _generation) return;
       store.streaming = true;
       if (mounted) setState(() {});
     } catch (e) {
@@ -247,7 +278,9 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    _foreground = state == AppLifecycleState.resumed;
+    _foreground =
+        state == AppLifecycleState.resumed ||
+        state == AppLifecycleState.inactive;
     if (!_foreground) unawaited(_stop());
   }
 
@@ -268,43 +301,85 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final live = _media != null;
+    final finding = _mode == ScanMode.find;
     return ListView(
       padding: const EdgeInsets.all(20),
       children: [
         Section(
-          'Your world, described',
-          subtitle:
-              'Live video with permission. Short answers from recent memory.',
+          finding ? 'Find an object' : 'Describe surroundings',
+          subtitle: finding
+              ? 'Hear where an object appears in the camera view.'
+              : 'Live video with permission. Short answers from recent memory.',
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Container(
-                height: 240,
-                clipBehavior: Clip.antiAlias,
-                decoration: BoxDecoration(
-                  color: ink,
-                  borderRadius: BorderRadius.circular(24),
+              if (finding) ...[
+                TextField(
+                  controller: _target,
+                  enabled: !live && !_opening,
+                  maxLength: 80,
+                  decoration: const InputDecoration(
+                    labelText: 'Object to find',
+                  ),
                 ),
-                child: live && _rendererReady
-                    ? RTCVideoView(
+                if (!live && !_opening) Wrap(spacing: 8, children: [
+                  for (final name in ['Chair', 'Backpack', 'Cup'])
+                    ActionChip(label: Text(name), onPressed: () => setState(() => _target.text = name.toLowerCase())),
+                ]),
+                if (defaultTargetPlatform == TargetPlatform.android &&
+                    store.capabilities['depth_target_matching'] == true && !live && !_opening)
+                  OutlinedButton.icon(icon: const Icon(Icons.straighten),
+                    label: const Text('Measure distance · experimental'),
+                    onPressed: () {
+                      final name = _target.text.trim();
+                      if (name.isEmpty) {setState(() => _issue = 'Choose an object first.'); return;}
+                      Navigator.push(context, MaterialPageRoute<void>(
+                        builder: (_) => DistancePage(store: store, target: name)));
+                    }),
+                const SizedBox(height: 12),
+              ],
+              if (live && finding)
+                InfoCard(color: const Color(0xFFE5F4EB), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Semantics(header: true, child: const Text('Object position', style: TextStyle(fontWeight: FontWeight.bold))),
+                  Semantics(liveRegion: !store.settings.autoSpeak, child: Text(currentCue?.text ?? 'Waiting for a fresh view.', style: Theme.of(context).textTheme.titleLarge)),
+                  OutlinedButton.icon(onPressed: currentCue == null ? null : widget.onRepeat,
+                    icon: const Icon(Icons.replay), label: const Text('Repeat position')),
+                ])),
+              if (live && _rendererReady)
+                AspectRatio(
+                  aspectRatio: 4 / 3,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(22),
+                    child: ColoredBox(
+                      color: ink,
+                      child: RTCVideoView(
                         _renderer,
                         objectFit:
                             RTCVideoViewObjectFit.RTCVideoViewObjectFitContain,
-                      )
-                    : Center(
+                      ),
+                    ),
+                  ),
+                )
+              else
+                InfoCard(
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.videocam_off_outlined,
+                        size: 28,
+                        color: teal,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
                         child: Text(
                           _opening ? 'Connecting…' : 'Camera is stopped',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 20,
-                          ),
+                          style: Theme.of(context).textTheme.titleMedium,
                         ),
                       ),
-              ),
-              const SizedBox(height: 10),
-              const Text(
-                'The phone preview is local. Detected faces are covered on the laptop before AI, memory and dashboard display. Detection can miss people.',
-              ),
+                    ],
+                  ),
+                ),
+              const SizedBox(height: 12),
               if (_issue != null)
                 Text(_issue!, style: const TextStyle(color: Colors.red)),
               const SizedBox(height: 12),
@@ -320,7 +395,9 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
                         ? _stop
                         : _start,
                     icon: Icon(live ? Icons.stop : Icons.videocam_outlined),
-                    label: Text(live ? 'Stop stream' : 'Start with permission'),
+                    label: Text(
+                      live ? 'Stop live camera' : 'Start live camera',
+                    ),
                   ),
                   OutlinedButton(
                     onPressed: store.sessionId == null ? null : _revoke,
@@ -330,6 +407,10 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
                     ),
                   ),
                 ],
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'The phone preview is local. The server covers detected faces before analysis and storage. Detection can miss people.',
               ),
               if (store.settings.demo)
                 OutlinedButton(
@@ -357,17 +438,8 @@ class _LivePageState extends State<LivePage> with WidgetsBindingObserver {
                 ],
                 onChanged: live || _opening
                     ? null
-                    : (v) => setState(() => _mode = v!),
+                    : (mode) => selectMode(mode!),
               ),
-              if (_mode == ScanMode.find)
-                TextField(
-                  controller: _target,
-                  enabled: !live && !_opening,
-                  maxLength: 80,
-                  decoration: const InputDecoration(
-                    labelText: 'Object to find',
-                  ),
-                ),
               const SizedBox(height: 12),
               Text(
                 'Useful frames expire after ${store.capabilities['retention_minutes'] ?? 15} minutes, including bookmarks. No full video is recorded.',

@@ -47,7 +47,7 @@ void main() {
     await tester.pumpWidget(
       RepaintBoundary(
         key: key,
-        child: WorldApp(store: store),
+        child: WorldApp(store: store, startInLocalMode: true),
       ),
     );
     await tester.pumpAndSettle();

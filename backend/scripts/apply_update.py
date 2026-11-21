@@ -32,6 +32,7 @@ LEGACY_RUNTIME_FILES = frozenset({
     'third_party/yolox/LICENSE', 'third_party/yolox/NOTICE.md',
 })
 RUNTIME_FILES = LEGACY_RUNTIME_FILES | {
+    'web/atkinson-next.ttf', 'web/atkinson-license.txt', 'app/cloud_budget.py',
     'app/accounts.py', 'app/audit.py', 'app/azure_read.py', 'app/azure_vision.py',
     'app/chirp_voice.py', 'app/consent.py', 'app/deletion.py', 'app/media.py',
     'app/middleware.py', 'app/models.py', 'app/notices.py', 'app/privacy.py',
