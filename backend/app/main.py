@@ -220,6 +220,20 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             },
         )
 
+    @app.get("/admin-dashboard", include_in_schema=False)
+    def admin_dashboard():
+        page = web_root / "admin-dashboard" / "index.html"
+        if not page.is_file():
+            raise HTTPException(404, "The React dashboard build has not been installed.")
+        return FileResponse(
+            page,
+            headers={
+                "Cache-Control": "no-store",
+                "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+                "Permissions-Policy": "camera=(), microphone=()",
+            },
+        )
+
     @app.get("/health")
     def health(db=Depends(get_db)):
         try:
@@ -426,6 +440,16 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
     async def webrtc(identifier: UUID, body: WebRTCOffer, actor=Depends(authorize)):
         await asyncio.to_thread(check_session, factory, identifier, actor, shared=body.role == "viewer")
         return await hub.offer(identifier, body, actor=actor)
+
+    @app.get("/sessions/{identifier}/preview-frame", dependencies=auth)
+    def preview_frame(identifier: UUID, actor=Depends(authorize), db=Depends(get_db)):
+        session_access(db, identifier, actor, shared=True)
+        require_allowed(db, identifier, capture=True)
+        headers = {"Cache-Control": "private, no-store"}
+        jpeg = hub.preview_jpeg(identifier)
+        if jpeg is None:
+            return Response(status_code=204, headers=headers)
+        return Response(jpeg, media_type="image/jpeg", headers=headers)
 
     @app.get("/sessions/{identifier}/ice", dependencies=auth)
     def stream_ice(identifier: UUID, actor=Depends(authorize), db=Depends(get_db)):

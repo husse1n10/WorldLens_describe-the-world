@@ -1,6 +1,7 @@
 """Authenticate before body parsing; cap uploads; log only route templates."""
 
 import asyncio
+import re
 import secrets
 import time
 from datetime import datetime, timezone
@@ -15,12 +16,14 @@ from .accounts import LEGACY_ACTOR
 MAX_BODY = 7 * 1024 * 1024
 PUBLIC_PATHS = {"/health", "/docs", "/redoc", "/openapi.json", "/docs/oauth2-redirect"}
 PUBLIC_PATHS.update({
-    "/", "/app", "/dashboard", "/static/app.js", "/static/styles.css",
+    "/", "/app", "/dashboard", "/admin-dashboard", "/static/app.js", "/static/styles.css",
     "/static/dashboard.css", "/static/dashboard.js",
     "/static/mobile.css", "/static/mobile.js", "/static/worldlens.svg",
     "/static/worldlens.webmanifest",
 })
 
+
+ADMIN_DASHBOARD_ASSET = re.compile(r"/static/admin-dashboard/assets/[A-Za-z0-9_.-]+\.(?:js|css)")
 
 class RequestMiddleware:
     def __init__(self, app, token, audit, accounts=None):
@@ -55,7 +58,10 @@ class RequestMiddleware:
         try:
             path = scope["path"]
             credential_request = path.rstrip("/") in ("/auth/login", "/auth/register")
-            public = path in PUBLIC_PATHS or path.rstrip("/") == "/auth/mode"
+            public = (
+                path in PUBLIC_PATHS or path.rstrip("/") == "/auth/mode"
+                or (scope["method"] in ("GET", "HEAD") and ADMIN_DASHBOARD_ASSET.fullmatch(path))
+            )
             if self.accounts and (credential_request or not public) and scope["scheme"] != "https":
                 try:
                     local = ip_address((scope.get("client") or ("",))[0]).is_loopback

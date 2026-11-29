@@ -1,0 +1,208 @@
+--- a/mobile/lib/live_page.dart
++++ b/mobile/lib/live_page.dart
+@@ -98,7 +98,7 @@
+ 
+ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
+   static const _liveControls = MethodChannel('worldlens/live-controls');
+-  final _renderer = RTCVideoRenderer();
++  RTCVideoRenderer? _renderer;
+   final _voiceButton = GlobalKey<VoiceInputButtonState>();
+   final _target = TextEditingController();
+   RTCPeerConnection? _peer;
+@@ -112,7 +112,6 @@
+   int _generation = 0;
+   bool _opening = false,
+       _stopping = false,
+-      _rendererReady = false,
+       _foreground = true,
+       _disposed = false;
+   bool _nativeVolumeTalk = false, _keysForeground = true;
+@@ -815,10 +814,6 @@
+           ? await store.api.ice(store.sessionId!)
+           : <String, dynamic>{'iceServers': []};
+       if (!mounted || !_foreground || ticket != _generation) return;
+-      if (!_rendererReady) {
+-        await _renderer.initialize();
+-        _rendererReady = true;
+-      }
+       final media = await navigator.mediaDevices.getUserMedia({
+         'audio': false,
+         'video': {
+@@ -919,12 +914,27 @@
+         return;
+       }
+       _previewPeer = viewer;
++      final renderer = RTCVideoRenderer();
++      try {
++        await renderer.initialize();
++      } catch (_) {
++        if (renderer.textureId != null) await renderer.dispose();
++        rethrow;
++      }
++      if (!mounted ||
++          !_foreground ||
++          ticket != _generation ||
++          _previewPeer != viewer) {
++        await renderer.dispose();
++        return;
++      }
++      setState(() => _renderer = renderer);
+       final activeViewer = viewer;
+       void unavailable() {
+         if (!mounted || ticket != _generation || _previewPeer != activeViewer) return;
+         _previewTimer?.cancel();
+-        _renderer.srcObject = null;
+-        _renderer.onFirstFrameRendered = null;
++        renderer.srcObject = null;
++        renderer.onFirstFrameRendered = null;
+         _previewPeer = null;
+         unawaited(activeViewer.close());
+         setState(() {
+@@ -933,7 +943,7 @@
+         });
+         unawaited(widget.onCommandSpeech(_previewIssue!));
+       }
+-      _renderer.onFirstFrameRendered = () {
++      renderer.onFirstFrameRendered = () {
+         if (!mounted || ticket != _generation || _previewPeer != activeViewer) return;
+         _previewTimer?.cancel();
+         setState(() {
+@@ -948,14 +958,21 @@
+           unavailable();
+         }
+       };
+-      viewer.onTrack = (event) {
++      viewer.onTrack = (event) async {
+         if (!mounted || ticket != _generation || _previewPeer != activeViewer) return;
+         if (event.track.kind != 'video' || event.streams.isEmpty) {
+           unavailable();
+           return;
+         }
+         event.track.onEnded = unavailable;
+-        _renderer.srcObject = event.streams.first;
++        try {
++          await renderer.setSrcObject(
++            stream: event.streams.first,
++            trackId: event.track.id,
++          );
++        } catch (_) {
++          unavailable();
++        }
+       };
+       await viewer.addTransceiver(
+         kind: RTCRtpMediaType.RTCRtpMediaTypeVideo,
+@@ -982,10 +999,8 @@
+       if (mounted && ticket == _generation && (viewer == null || _previewPeer == viewer)) {
+         _previewTimer?.cancel();
+         _previewPeer = null;
+-        if (_rendererReady) {
+-          _renderer.onFirstFrameRendered = null;
+-          _renderer.srcObject = null;
+-        }
++        _renderer?.onFirstFrameRendered = null;
++        _renderer?.srcObject = null;
+         setState(() {
+           _protectedPreviewReady = false;
+           _previewIssue = 'Protected preview unavailable. Restart the camera to try again.';
+@@ -1001,6 +1016,8 @@
+     _clearVoice();
+     if (notify) widget.onStopSpeech();
+     final media = _media, peer = _peer, previewPeer = _previewPeer;
++    final renderer = _renderer;
++    _renderer = null;
+     _previewTimer?.cancel();
+     _previewTimer = null;
+     _previewPeer = null;
+@@ -1013,11 +1030,15 @@
+     _stopping = true;
+     if (mounted && !_disposed) setState(() {});
+     _syncVolumeTalk();
+-    if (_rendererReady) {
+-      _renderer.onFirstFrameRendered = null;
+-      _renderer.srcObject = null;
+-    }
+     try {
++      if (renderer != null) {
++        renderer.onFirstFrameRendered = null;
++        try {
++          await renderer.dispose();
++        } catch (error) {
++          store.report(error);
++        }
++      }
+       for (final track in media?.getTracks() ?? <MediaStreamTrack>[]) {
+         await track.stop();
+       }
+@@ -1062,11 +1083,7 @@
+     _poll?.cancel();
+     _target.dispose();
+     WidgetsBinding.instance.removeObserver(this);
+-    unawaited(
+-      _stop(notify: false).whenComplete(() async {
+-        if (_rendererReady) await _renderer.dispose();
+-      }),
+-    );
++    unawaited(_stop(notify: false));
+     super.dispose();
+   }
+ 
+@@ -1158,6 +1175,7 @@
+   }
+ 
+   Widget _cameraHome(bool live) {
++    final renderer = _renderer;
+     final canRecord = _canTalk && store.voiceInput && !store.connectionIssue;
+     final tapPreview =
+         store.tapPreviewToAsk && !MediaQuery.accessibleNavigationOf(context);
+@@ -1177,10 +1195,10 @@
+             : null,
+         onLongPressEnd: canRecord ? (_) => _voiceButton.currentState?.endHold() : null,
+         onLongPressCancel: canRecord ? () => _voiceButton.currentState?.endHold() : null,
+-        child: live && _rendererReady
++        child: live && renderer != null
+             ? ExcludeSemantics(
+                 child: RTCVideoView(
+-                  _renderer,
++                  renderer,
+                   objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
+                 ),
+               )
+@@ -1334,6 +1352,7 @@
+   @override
+   Widget build(BuildContext context) {
+     final live = _media != null;
++    final renderer = _renderer;
+     final finding = _mode == ScanMode.find;
+     _offerStart();
+     if (!_details && !store.settings.demo) return _cameraHome(live);
+@@ -1468,7 +1487,7 @@
+                     ],
+                   ),
+                 ),
+-              if (live && _rendererReady)
++              if (live && renderer != null)
+                 AspectRatio(
+                   aspectRatio: 4 / 3,
+                   child: ClipRRect(
+@@ -1476,7 +1495,7 @@
+                     child: ColoredBox(
+                       color: ink,
+                       child: RTCVideoView(
+-                        _renderer,
++                        renderer,
+                         objectFit:
+                             RTCVideoViewObjectFit.RTCVideoViewObjectFitContain,
+                       ),
+@@ -1551,10 +1570,10 @@
+                       : (height) => setState(() => _cameraHeight = height!),
+                 ),
+               ],
+-              if (live && _rendererReady) ...[
++              if (live && renderer != null) ...[
+                 const SizedBox(height: 12),
+                 ValueListenableBuilder(
+-                  valueListenable: _renderer,
++                  valueListenable: renderer,
+                   builder: (context, video, _) => Text(
+                     _protectedPreviewReady && video.width > 0 && video.height > 0
+                         ? 'Protected preview ${video.width.toInt()} × ${video.height.toInt()}'
