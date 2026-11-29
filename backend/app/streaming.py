@@ -26,22 +26,31 @@ from .privacy import FrameSelector
 from .repository import enqueue
 
 
+VIEWER_CONNECT_TIMEOUT_SECONDS = 15
+
+
 class ProcessedTrack(VideoStreamTrack):
     def __init__(self):
         super().__init__()
         self.frames = asyncio.Queue(maxsize=1)
 
-    def publish(self, frame):
+    def publish(self, image, pts):
         if self.readyState != "live":
             return
         if self.frames.full():
             self.frames.get_nowait()
-        self.frames.put_nowait(frame)
+        self.frames.put_nowait((image, pts))
 
     async def recv(self):
-        frame = await self.frames.get()
-        if frame is None:
+        sample = await self.frames.get()
+        if sample is None:
             raise MediaStreamError
+        image, pts = sample
+        # WebRTC encoders run in separate threads and can modify their input
+        # frame. Each viewer must own its VideoFrame and pixel buffer.
+        frame = VideoFrame.from_image(image)
+        frame.pts = pts
+        frame.time_base = Fraction(1, 90000)
         return frame
 
     def stop(self):
@@ -55,6 +64,7 @@ class StreamSession:
     def __init__(self, hub, session_id, options):
         self.hub, self.id, self.options = hub, session_id, options
         self.raw = None
+        self.preview_frame = None
         self.changed = asyncio.Event()
         self.photo_request = None
         self.closed = False
@@ -129,12 +139,13 @@ class StreamSession:
                 if photo_request is not None and not photo_request.done():
                     photo_request.set_result((protected, captured))
                 self.frames += 1
-                with Image.open(io.BytesIO(protected.jpeg)) as image:
-                    frame = VideoFrame.from_image(image.convert("RGB"))
-                frame.pts = int(time.monotonic() * 90000)
-                frame.time_base = Fraction(1, 90000)
-                for viewer in self.viewers:
-                    viewer.publish(frame)
+                self.preview_frame = (time.monotonic(), protected.jpeg)
+                if self.viewers:
+                    with Image.open(io.BytesIO(protected.jpeg)) as image:
+                        protected_image = image.convert("RGB")
+                    pts = int(time.monotonic() * 90000)
+                    for viewer in self.viewers:
+                        viewer.publish(protected_image, pts)
                 if time.monotonic() - self.last_sample < self.hub.settings.sample_interval_seconds:
                     continue
                 self.last_sample = time.monotonic()
@@ -173,6 +184,7 @@ class StreamSession:
     async def close(self):
         self.closed = True
         self.raw = None
+        self.preview_frame = None
         if self.photo_request is not None and not self.photo_request.done():
             self.photo_request.set_result(None)
         self.selector.previous = None
@@ -194,6 +206,7 @@ class Peer:
     output: ProcessedTrack | None
     login_id: str | None
     timer: asyncio.TimerHandle | None = None
+    connect_timer: asyncio.TimerHandle | None = None
 
 
 class StreamHub:
@@ -238,6 +251,10 @@ class StreamHub:
         if output:
             bus.viewers.add(output)
             pc.addTrack(output)
+            peer.connect_timer = asyncio.get_running_loop().call_later(
+                VIEWER_CONNECT_TIMEOUT_SECONDS,
+                lambda: asyncio.create_task(self._expire_unconnected_viewer(pc)),
+            )
 
         @pc.on("track")
         def on_track(track):
@@ -248,6 +265,9 @@ class StreamHub:
 
         @pc.on("connectionstatechange")
         async def state_changed():
+            if pc.connectionState == "connected" and peer.connect_timer:
+                peer.connect_timer.cancel()
+                peer.connect_timer = None
             if pc.connectionState in ("failed", "closed", "disconnected"):
                 await self._disconnect(pc)
 
@@ -274,11 +294,17 @@ class StreamHub:
                 422, "WebRTC negotiation failed. Check the browser, network and offer."
             ) from exc
 
+    async def _expire_unconnected_viewer(self, pc):
+        if pc.connectionState != "connected":
+            await self._disconnect(pc)
+
     def _forget(self, pc):
         peer = self.peers.pop(pc, None)
         if peer:
             if peer.timer:
                 peer.timer.cancel()
+            if peer.connect_timer:
+                peer.connect_timer.cancel()
             if peer.output:
                 bus = self.sessions.get(peer.session_id)
                 if bus:
@@ -326,6 +352,15 @@ class StreamHub:
             "selected_frames": bus.selected if bus else 0,
             "message": bus.message if bus else "Stream stopped.",
         }
+
+    def preview_jpeg(self, identifier):
+        bus = self.sessions.get(str(identifier))
+        if not bus or bus.closed:
+            raise HTTPException(409, "Start the phone camera to view the preview.")
+        sample = bus.preview_frame
+        if sample and time.monotonic() - sample[0] <= 3:
+            return sample[1]
+        return None
 
     async def capture_photo(self, identifier):
         bus = self.sessions.get(str(identifier))
