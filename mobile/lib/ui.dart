@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 
-const ink = Color(0xFF132F3A),
-    teal = Color(0xFF006B61),
-    canvas = Color(0xFFF3F6F4);
+const ink = Color(0xFF0B1626),
+    teal = Color(0xFF142D4D),
+    canvas = Color(0xFFF5F7FA);
 String captureTime(DateTime v) {
   String p(int n) => n.toString().padLeft(2, '0');
   return '${p(v.day)}/${p(v.month)}/${v.year} · ${p(v.hour)}:${p(v.minute)}:${p(v.second)}';
@@ -23,8 +23,11 @@ class Section extends StatelessWidget {
           header: true,
           child: Text(
             title,
-            style: Theme.of(context).textTheme.titleLarge
-                ?.copyWith(fontWeight: FontWeight.w700),
+            style: Theme.of(context).textTheme.titleLarge?.copyWith(
+              height: 1.16,
+              fontSize: 30,
+              fontWeight: FontWeight.w800,
+            ),
           ),
         ),
         if (subtitle != null)
@@ -47,8 +50,8 @@ class InfoCard extends StatelessWidget {
   Widget build(BuildContext context) => Material(
     color: color,
     shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(20),
-      side: const BorderSide(color: Color(0xFFD8E3DE)),
+      borderRadius: BorderRadius.circular(16),
+      side: const BorderSide(color: Color(0xFFD8E2EF)),
     ),
     child: SizedBox(
       width: double.infinity,

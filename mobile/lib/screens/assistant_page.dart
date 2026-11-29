@@ -11,10 +11,14 @@ class AssistantPage extends StatefulWidget {
     required this.store,
     required this.onSpeak,
     this.onStopSpeech,
+    this.openLive,
+    this.openPhoto,
+    this.active = true,
   });
   final AppStore store;
   final void Function(Answer) onSpeak;
-  final VoidCallback? onStopSpeech;
+  final VoidCallback? onStopSpeech, openLive, openPhoto;
+  final bool active;
   @override
   State<AssistantPage> createState() => _AssistantPageState();
 }
@@ -24,10 +28,18 @@ class _AssistantPageState extends State<AssistantPage> {
   bool _voiceActive = false;
   AppStore get store => widget.store;
   @override
+  void didUpdateWidget(AssistantPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.active && !widget.active) _voiceActive = false;
+  }
+
+  @override
   void dispose() {
     _text.dispose();
     super.dispose();
   }
+
+  VoiceTranscript? _recordedQuestion;
 
   @override
   Widget build(BuildContext context) {
@@ -36,7 +48,7 @@ class _AssistantPageState extends State<AssistantPage> {
       padding: const EdgeInsets.all(20),
       children: [
         Section(
-          'Ask about a moment',
+          'Ask a question',
           subtitle: 'Search recent memory or choose a specific image.',
           child: source == null
               ? const EmptyState(
@@ -68,6 +80,27 @@ class _AssistantPageState extends State<AssistantPage> {
                   ),
                 ),
         ),
+        if (source == null && !store.consented && store.connected)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 16),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FilledButton.icon(
+                  onPressed: widget.openLive,
+                  icon: const Icon(Icons.videocam_outlined),
+                  label: const Text('Open live camera'),
+                ),
+                if (widget.openPhoto != null)
+                  OutlinedButton.icon(
+                    onPressed: widget.openPhoto,
+                    icon: const Icon(Icons.photo_library_outlined),
+                    label: const Text('Choose a saved photo'),
+                  ),
+              ],
+            ),
+          ),
         if (source != null && store.consented)
           OutlinedButton(
             onPressed: store.useRecentMemory,
@@ -75,6 +108,9 @@ class _AssistantPageState extends State<AssistantPage> {
           ),
         TextField(
           controller: _text,
+          onChanged: (text) {
+            if (text.trim().isEmpty) _recordedQuestion = null;
+          },
           enabled: (source != null || store.consented) && !store.asking,
           minLines: 2,
           maxLines: 5,
@@ -90,24 +126,31 @@ class _AssistantPageState extends State<AssistantPage> {
               (source != null || store.consented) &&
                   !store.asking &&
                   !_voiceActive
-              ? () => store.ask(_text.text)
+              ? () => store.ask(
+                    _text.text,
+                    language: _recordedQuestion?.language,
+                  )
               : null,
           icon: const Icon(Icons.arrow_upward),
           label: Text(store.asking ? 'Asking AI…' : 'Ask AI'),
         ),
         const SizedBox(height: 10),
-        VoiceInputButton(
-          store: store,
-          enabled: store.consented,
-          label: 'Record a question',
-          beforeRecording: widget.onStopSpeech,
-          onActivity: (value) {
-            if (mounted) setState(() => _voiceActive = value);
-          },
-          onTranscript: (value) async {
-            if (mounted) _text.text = value;
-          },
-        ),
+        if (widget.active)
+          VoiceInputButton(
+            store: store,
+            enabled: store.consented,
+            label: 'Record a question',
+            beforeRecording: widget.onStopSpeech,
+            onActivity: (value) {
+              if (mounted) setState(() => _voiceActive = value);
+            },
+            onTranscript: (value) async {
+              if (mounted) {
+                _recordedQuestion = value;
+                _text.text = value.text;
+              }
+            },
+          ),
         const SizedBox(height: 8),
         Text(
           store.voiceInput ? 'Review the transcript, then tap Ask AI.' : 'Voice input becomes available after permission is granted and local speech models are installed. You can type above.',

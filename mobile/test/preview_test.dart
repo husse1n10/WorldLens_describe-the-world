@@ -47,7 +47,7 @@ void main() {
     await tester.pumpWidget(
       RepaintBoundary(
         key: key,
-        child: WorldApp(store: store),
+        child: WorldApp(store: store, startInLocalMode: true),
       ),
     );
     await tester.pumpAndSettle();
@@ -68,7 +68,7 @@ void main() {
     store.loadExample();
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
-      find.text('AI dashboard'),
+      find.text('Latest observation'),
       400,
       scrollable: find.byType(Scrollable).first,
     );

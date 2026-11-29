@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../models.dart';
 import '../store.dart';
+import '../voice_language_picker.dart';
 import '../widgets.dart';
 
 class SettingsPage extends StatefulWidget {
@@ -156,7 +157,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   initialValue: _language,
                   isExpanded: true,
                   decoration: const InputDecoration(
-                    labelText: 'AI and voice-command language',
+                    labelText: 'Description and fallback language',
                   ),
                   items: const [
                     DropdownMenuItem(value: 'en', child: Text('English')),
@@ -164,6 +165,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   ],
                   onChanged: (v) => setState(() => _language = v!),
                 ),
+                VoiceLanguagePicker(store: widget.store),
                 const SizedBox(height: 12),
                 const Text(
                   'The laptop selects sharp, useful frames from the live stream automatically.',
@@ -177,6 +179,18 @@ class _SettingsPageState extends State<SettingsPage> {
                   value: _autoSpeak,
                   onChanged: (v) => setState(() => _autoSpeak = v),
                 ),
+                if (widget.store.capabilities['chirp_voice'] == true)
+                  SwitchListTile(
+                    title: const Text('Google HD voice'),
+                    subtitle: const Text(
+                      'Sends answer and sign text to Google to generate audio.',
+                    ),
+                    value: widget.store.googleVoiceEnabled,
+                    onChanged: (enabled) async {
+                      await widget.store.setGoogleVoiceEnabled(enabled);
+                      if (mounted) setState(() {});
+                    },
+                  ),
                 SwitchListTile.adaptive(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Short announcements'),
