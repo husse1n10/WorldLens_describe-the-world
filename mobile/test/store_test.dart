@@ -35,7 +35,7 @@ class FakeApi extends WorldApi {
   @override
   Future<String> session() async => 'session';
   @override
-  Future<Json> consent(String id, bool allow, bool cloud) async => {
+  Future<Json> consent(String id, bool allow, bool cloud, {bool shareWithAdmin = false, String version = '2026-10-v1'}) async => {
     'consent': 'allowed',
   };
   @override
@@ -54,10 +54,10 @@ class FakeApi extends WorldApi {
   Future<List<Analysis>> history(String q) =>
       (searches[q] ??= Completer()).future;
   @override
-  Future<Answer> ask(String id, String q) =>
+  Future<Answer> ask(String id, String q, {String? language}) =>
       (pendingAnswer = Completer()).future;
   @override
-  Future<Answer> askMemory(String sessionId, String question) =>
+  Future<Answer> askMemory(String sessionId, String question, {String? language}) =>
       (pendingAnswer = Completer()).future;
   @override
   Future<Analysis> save(String id, bool saved) {

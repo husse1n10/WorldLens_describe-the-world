@@ -111,7 +111,7 @@ class ResultCard extends StatelessWidget {
         const SizedBox(height: 14),
         InfoCard(
           child: Semantics(
-            liveRegion: true,
+            liveRegion: analysis.scanOptions['mode'] != 'find',
             child: Text(
               analysis.description,
               style: const TextStyle(fontSize: 18, height: 1.5),

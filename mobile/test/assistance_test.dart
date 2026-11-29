@@ -286,7 +286,7 @@ void main() {
         'Recorded scene with a possible object.',
       ).join(' ');
       store.announceText(message);
-      await tester.pumpWidget(WorldApp(store: store));
+      await tester.pumpWidget(WorldApp(store: store, startInLocalMode: true));
       await tester.pumpAndSettle();
       final announcement = find.byWidgetPredicate(
         (widget) =>

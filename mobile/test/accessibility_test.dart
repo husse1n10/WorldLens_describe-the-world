@@ -11,7 +11,7 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     final s = AppStore();
-    await tester.pumpWidget(WorldApp(store: s));
+    await tester.pumpWidget(WorldApp(store: s, startInLocalMode: true));
     await tester.pumpAndSettle();
     for (final tab in ['Live', 'Ask AI', 'Saved', 'Settings']) {
       await tester.tap(find.text(tab).last);
@@ -36,7 +36,7 @@ void main() {
       tester.platformDispatcher.textScaleFactorTestValue = 2;
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       final s = AppStore()..loadExample();
-      await tester.pumpWidget(WorldApp(store: s));
+      await tester.pumpWidget(WorldApp(store: s, startInLocalMode: true));
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
         find.text('Text & signs'),

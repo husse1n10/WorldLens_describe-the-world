@@ -2,11 +2,15 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 
 import 'api.dart';
+import 'models.dart';
 import 'store.dart';
+
+enum VoiceInputPhase { idle, openingMicrophone, listening, processing }
 
 /// Push-to-talk only. No background microphone or automatic command execution
 /// after the page, app lifecycle or backend settings change.
@@ -16,26 +20,41 @@ class VoiceInputButton extends StatefulWidget {
     required this.store,
     required this.onTranscript,
     this.onActivity,
+    this.onPhase,
+    this.onSubmitted,
+    this.onTranscribed,
     this.beforeRecording,
+    this.onError,
+    this.holdToTalk = false,
+    this.liveCamera = false,
+    this.speaking = false,
+    this.finishOnSilence = false,
     this.label,
     this.enabled = true,
   });
   final AppStore store;
   final bool enabled;
-  final Future<void> Function(String) onTranscript;
+  final Future<void> Function(VoiceTranscript) onTranscript;
   final ValueChanged<bool>? onActivity;
+  final ValueChanged<VoiceInputPhase>? onPhase;
+  final VoidCallback? onSubmitted;
+  final ValueChanged<Duration>? onTranscribed;
   final VoidCallback? beforeRecording;
+  final Future<void> Function(Object)? onError;
+  final bool holdToTalk, liveCamera, speaking, finishOnSilence;
   final String? label;
   @override
-  State<VoiceInputButton> createState() => _VoiceInputButtonState();
+  State<VoiceInputButton> createState() => VoiceInputButtonState();
 }
 
-class _VoiceInputButtonState extends State<VoiceInputButton>
+class VoiceInputButtonState extends State<VoiceInputButton>
     with WidgetsBindingObserver {
   AudioRecorder? _recorder;
   Timer? _limit;
+  StreamSubscription<Amplitude>? _levels;
   String? _path;
   bool _recording = false, _working = false, _foreground = true;
+  bool _held = false, _usingHold = false, _requestingPermission = false;
   int _generation = 0;
   @override
   void initState() {
@@ -55,21 +74,64 @@ class _VoiceInputButtonState extends State<VoiceInputButton>
     }
   }
 
-  Future<void> _start() async {
-    if (_working || _recording || !widget.store.voiceInput) return;
+  bool get _canStart =>
+      _foreground &&
+      !_working &&
+      !_recording &&
+      widget.enabled &&
+      widget.store.voiceInput &&
+      !widget.store.busy &&
+      !widget.store.asking;
+
+  bool get capturing => _recording || _requestingPermission || _starting;
+  bool _starting = false;
+
+  void beginHold() => unawaited(_start(hold: true));
+
+  void toggleRecording() {
+    if (_recording) {
+      if (!_usingHold) unawaited(_finish());
+    } else {
+      unawaited(_start());
+    }
+  }
+
+  void endHold() {
+    _held = false;
+    if (_usingHold) unawaited(_finish());
+  }
+
+  Future<void> _start({bool hold = false}) async {
+    if (!_canStart) return;
+    _starting = true;
+    _usingHold = _held = hold;
     final ticket = ++_generation;
     final settings = widget.store.settings;
     setState(() => _working = true);
     widget.beforeRecording?.call();
     widget.onActivity?.call(true);
+    widget.onPhase?.call(VoiceInputPhase.openingMicrophone);
     try {
       _recorder ??= AudioRecorder();
-      if (!await _recorder!.hasPermission()) {
+      _requestingPermission = true;
+      final permitted = await _recorder!.hasPermission();
+      _requestingPermission = false;
+      if (!permitted) {
         throw ApiException('Allow microphone access or use a typed command.');
       }
-      if (!mounted || !_foreground || ticket != _generation) return;
+      if (!mounted ||
+          !_foreground ||
+          ticket != _generation ||
+          (hold && !_held)) {
+        return;
+      }
       final directory = await getTemporaryDirectory();
-      if (!mounted || !_foreground || ticket != _generation) return;
+      if (!mounted ||
+          !_foreground ||
+          ticket != _generation ||
+          (hold && !_held)) {
+        return;
+      }
       _path =
           '${directory.path}/world_command_${DateTime.now().microsecondsSinceEpoch}.wav';
       await _recorder!.start(
@@ -83,19 +145,45 @@ class _VoiceInputButtonState extends State<VoiceInputButton>
       if (!mounted ||
           !_foreground ||
           ticket != _generation ||
+          (hold && !_held) ||
           !identical(settings, widget.store.settings)) {
         await _recorder!.cancel();
         await _removeFile();
         return;
       }
       setState(() => _recording = true);
+      widget.onPhase?.call(VoiceInputPhase.listening);
+      if (widget.holdToTalk) {
+        unawaited(HapticFeedback.mediumImpact().catchError((Object _) {}));
+      }
+      if (widget.finishOnSilence) {
+        DateTime? lastSpeech;
+        _levels = _recorder!
+            .onAmplitudeChanged(const Duration(milliseconds: 200))
+            .listen((level) {
+              if (!_recording) return;
+              final now = DateTime.now();
+              if (level.current > -38) lastSpeech = now;
+              if (lastSpeech != null &&
+                  now.difference(lastSpeech!).inMilliseconds > 1000) {
+                unawaited(_finish());
+              }
+            }, onError: (Object _) {});
+      }
       _limit = Timer(const Duration(seconds: 15), _finish);
     } catch (e) {
-      if (mounted && ticket == _generation) widget.store.report(e);
+      if (mounted && _foreground && ticket == _generation) {
+        await _report(e);
+      }
     } finally {
+      _starting = false;
+      _requestingPermission = false;
       if (mounted) {
         setState(() => _working = false);
-        if (!_recording) widget.onActivity?.call(false);
+        if (!_recording) {
+          widget.onActivity?.call(false);
+          widget.onPhase?.call(VoiceInputPhase.idle);
+        }
       }
     }
   }
@@ -103,56 +191,103 @@ class _VoiceInputButtonState extends State<VoiceInputButton>
   Future<void> _finish() async {
     if (!_recording) return;
     _limit?.cancel();
+    unawaited(_levels?.cancel());
+    _levels = null;
+    if (widget.holdToTalk) {
+      unawaited(HapticFeedback.selectionClick().catchError((Object _) {}));
+    }
     final ticket = ++_generation;
     final settings = widget.store.settings;
     final api = widget.store.api;
+    final session = widget.store.sessionId;
     setState(() {
       _recording = false;
       _working = true;
     });
+    widget.onSubmitted?.call();
+    widget.onPhase?.call(VoiceInputPhase.processing);
     try {
       final path = await _recorder!.stop();
       if (path == null) throw ApiException('No recording was captured.');
-      if (!mounted || !_foreground || ticket != _generation) return;
-      final bytes = await File(path).readAsBytes();
-      if (!mounted || !_foreground || ticket != _generation) return;
-      final transcript = await api.transcribe(
-        bytes,
-        sessionId: widget.store.sessionId!,
-      );
       if (!mounted ||
           !_foreground ||
           ticket != _generation ||
+          session == null ||
+          session != widget.store.sessionId) {
+        return;
+      }
+      final bytes = await File(path).readAsBytes();
+      if (!mounted || !_foreground || ticket != _generation) return;
+      final transcription = Stopwatch()..start();
+      final transcript = await api.transcribe(
+        bytes,
+        sessionId: session,
+        fallbackLanguage: widget.store.voiceQuestionFallback,
+        detectLanguage: widget.store.detectVoiceQuestionLanguage,
+        azureSpeech: widget.store.useAzureSpeech,
+      );
+      transcription.stop();
+      if (!mounted ||
+          !_foreground ||
+          ticket != _generation ||
+          session != widget.store.sessionId ||
           !identical(settings, widget.store.settings)) {
         return;
       }
+      widget.store.rememberVoiceQuestionLanguage(transcript.language);
+      widget.onTranscribed?.call(transcription.elapsed);
       await widget.onTranscript(transcript);
     } catch (e) {
       if (mounted &&
           _foreground &&
           ticket == _generation &&
           identical(settings, widget.store.settings)) {
-        widget.store.report(e);
+        await _report(e);
       }
     } finally {
       await _removeFile();
       if (mounted) {
         setState(() => _working = false);
         widget.onActivity?.call(false);
+        widget.onPhase?.call(VoiceInputPhase.idle);
       }
+    }
+  }
+
+  Future<void> _report(Object error) async {
+    final onError = widget.onError;
+    if (onError != null) {
+      await onError(error);
+    } else {
+      widget.store.report(error);
     }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    _foreground = state == AppLifecycleState.resumed;
+    _foreground =
+        state == AppLifecycleState.resumed ||
+        (_requestingPermission && state == AppLifecycleState.inactive);
     if (!_foreground) {
       ++_generation;
       _limit?.cancel();
+      unawaited(_levels?.cancel());
+      _levels = null;
       if (_recording) {
-        unawaited(_recorder!.cancel().whenComplete(_removeFile));
-        setState(() => _recording = false);
-        widget.onActivity?.call(false);
+        setState(() {
+          _recording = false;
+          _working = true;
+        });
+        unawaited(
+          _recorder!.cancel().catchError((Object _) {}).whenComplete(() async {
+            await _removeFile();
+            if (mounted) {
+              setState(() => _working = false);
+              widget.onActivity?.call(false);
+              widget.onPhase?.call(VoiceInputPhase.idle);
+            }
+          }),
+        );
       }
     }
   }
@@ -162,12 +297,15 @@ class _VoiceInputButtonState extends State<VoiceInputButton>
     ++_generation;
     _foreground = false;
     _limit?.cancel();
+    unawaited(_levels?.cancel());
+    _levels = null;
     WidgetsBinding.instance.removeObserver(this);
     final recorder = _recorder;
     if (recorder != null) {
       unawaited(
         recorder
             .cancel()
+            .catchError((Object _) {})
             .whenComplete(recorder.dispose)
             .whenComplete(_removeFile),
       );
@@ -178,20 +316,57 @@ class _VoiceInputButtonState extends State<VoiceInputButton>
   @override
   Widget build(BuildContext context) {
     final words = widget.store.words;
+    final french = widget.store.settings.language == 'fr';
+    if (widget.liveCamera) {
+      final label = _recording
+          ? (_usingHold ? 'Release to send' : 'Send question')
+          : widget.speaking
+          ? 'Speaking…'
+          : _starting
+          ? 'Opening microphone…'
+          : _working
+          ? 'Thinking…'
+          : widget.label ?? 'Ask a question';
+      return FilledButton.icon(
+        style: FilledButton.styleFrom(
+          minimumSize: const Size(0, 68),
+          backgroundColor: const Color(0xffffdc59),
+          disabledBackgroundColor: const Color(0xff273f58),
+          foregroundColor: const Color(0xff0b1524),
+          disabledForegroundColor: Colors.white,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          textStyle: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
+        ),
+        onPressed: _recording && !_usingHold
+            ? _finish
+            : _canStart
+            ? toggleRecording
+            : null,
+        icon: Icon(_recording ? Icons.send_rounded : Icons.mic_none),
+        label: Text(label, textAlign: TextAlign.center),
+      );
+    }
     return OutlinedButton.icon(
+      style: widget.holdToTalk
+          ? OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(104))
+          : null,
       onPressed: _recording
           ? _finish
-          : _working ||
-                !widget.enabled ||
-                !widget.store.voiceInput ||
-                widget.store.busy ||
-                widget.store.asking
-          ? null
-          : _start,
+          : _canStart
+          ? toggleRecording
+          : null,
       icon: Icon(_recording ? Icons.stop_circle_outlined : Icons.mic_none),
       label: Text(
         _recording
-            ? '${words.get('recording')} · 15s'
+            ? widget.holdToTalk
+                  ? (_usingHold
+                        ? (french
+                              ? 'Écoute. Relâchez pour envoyer.'
+                              : 'Listening. Release to send.')
+                        : (french
+                              ? 'Écoute. Activez de nouveau pour envoyer.'
+                              : 'Listening. Activate again to send.'))
+                  : '${words.get('recording')} · 15s'
             : _working
             ? words.get('transcribing')
             : widget.label ?? words.get('voice'),

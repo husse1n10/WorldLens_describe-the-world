@@ -2,6 +2,8 @@ import 'dart:typed_data';
 
 typedef Json = Map<String, dynamic>;
 
+const worldLensUrl = 'https://worldlens-demo.francecentral.cloudapp.azure.com';
+
 class AppSettings {
   const AppSettings({
     this.demo = true,
@@ -23,6 +25,37 @@ class AppSettings {
   final String language;
   final bool briefSpeech, vibrate, trafficSignals;
   final int alertCooldownSeconds;
+
+  AppSettings copyWith({
+    bool? demo,
+    String? baseUrl,
+    String? token,
+    String? language,
+    bool? autoSpeak,
+  }) => AppSettings(
+    demo: demo ?? this.demo,
+    baseUrl: baseUrl ?? this.baseUrl,
+    token: token ?? this.token,
+    intervalSeconds: intervalSeconds,
+    autoSpeak: autoSpeak ?? this.autoSpeak,
+    language: language ?? this.language,
+    briefSpeech: briefSpeech,
+    vibrate: vibrate,
+    alertCooldownSeconds: alertCooldownSeconds,
+    trafficSignals: trafficSignals,
+  );
+}
+
+class SignReading {
+  SignReading(Json result, this.language)
+    : text = result['text'] as String,
+      provider = result['read_provider'] as String?,
+      audio = result['audio_wav'] as String?,
+      expiresAt = DateTime.parse(result['expires_at'] as String);
+
+  final String text, language;
+  final String? provider, audio;
+  final DateTime expiresAt;
 }
 
 enum ScanMode { describe, read, find }
@@ -140,12 +173,15 @@ class Analysis {
   });
 }
 
+typedef VoiceTranscript = ({String text, String language});
+
 class Answer {
   Answer(this.json);
   final Json json;
   String get id => json['id'] as String;
   String get text => json['answer'] as String;
   String get question => json['question'] as String;
+  String? get language => json['language'] as String?;
   String? get analysisId => json['analysis_id'] as String?;
   DateTime? get capturedAt => json['captured_at'] == null
       ? null
