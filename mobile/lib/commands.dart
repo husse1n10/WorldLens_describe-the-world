@@ -31,28 +31,65 @@ class VoiceCommand {
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
 
+  static bool readsLatestMemory(String text) => const {
+    'read my memory',
+    'read memory',
+    'what is in memory',
+    "what's in memory",
+    'read the latest capture',
+    'describe the last capture',
+    'describe the last photo',
+    'describe my latest saved capture',
+    'lis ma memoire',
+    'decris la derniere photo',
+    'اقرا الذاكرة',
+    'صف اخر صورة',
+  }.contains(normalize(text));
+
+  static bool asksForMemoryOverview(String text) => readsLatestMemory(text) ||
+      const {
+        'what did i see earlier',
+        'what was in front of me earlier',
+        'describe what i saw earlier',
+        "qu'est-ce que j'ai vu tout a l'heure",
+        'شو شفت قبل شوي',
+      }.contains(normalize(text));
+
+  static const _photoRequests = [
+    'analyze photo',
+    'analyze a photo',
+    'analyze this photo',
+    'take a photo',
+    'take a photo and describe it',
+    'analyse la photo',
+    'حلل الصورة',
+  ];
+
+  static String _requestText(String value) => normalize(value)
+      .replaceFirst(RegExp(r'^(?:please|can you|could you|peux-tu)\s+'), '')
+      .replaceFirst(RegExp(r',?\s+please$'), '');
+
+  static bool asksForSceneOverview(String value) =>
+      parse(value).kind == CommandKind.scan &&
+      !_photoRequests.contains(_requestText(value));
+
   static VoiceCommand parse(String value) {
-    final text = normalize(value)
-        .replaceFirst(RegExp(r'^(?:please|can you|could you|peux-tu)\s+'), '')
-        .replaceFirst(RegExp(r',?\s+please$'), '');
+    final text = _requestText(value);
     const commands = {
       CommandKind.scan: [
         'scan',
         'scan now',
+        ..._photoRequests,
         'describe',
         'describe the scene',
+        'describe this image',
+        'describe this photo',
         'describe what you see',
         'describe surroundings',
         'describe my surroundings',
         'describe what is in front of me',
         'what is in front of me',
         "what's in front of me",
-        'analyze photo',
-        'analyze a photo',
-        'analyze this photo',
-        'take a photo',
-        'take a photo and describe it',
-        'analyse la photo',
         'decris',
         'decris la scene',
         'decris les alentours',
@@ -67,7 +104,6 @@ class VoiceCommand {
         'ما الذي امامي',
         "qu'est-ce qu'il y a devant moi",
         "qu'est ce qu'il y a devant moi",
-        'حلل الصورة',
       ],
       CommandKind.read: [
         'read',

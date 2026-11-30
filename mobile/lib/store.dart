@@ -5,6 +5,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
+import 'commands.dart';
 import 'models.dart';
 import 'api.dart';
 import 'strings.dart';
@@ -753,6 +754,15 @@ class AppStore extends ChangeNotifier {
           'question': question,
           'answer': 'Example only: the illustrated sign says “Staff only”. No AI inspected your surroundings. Connect a backend for answers about a captured image.',
         });
+      } else if (source != null &&
+          source.isSceneCapture &&
+          source.availableAt(DateTime.now()) &&
+          (VoiceCommand.parse(question).kind == CommandKind.scan ||
+              VoiceCommand.asksForMemoryOverview(question))) {
+        final frame = await api.analysis(source.id);
+        if (_current(ticket) && selected?.id == source.id) {
+          answer = Answer.fromCapture(frame, question.trim());
+        }
       } else {
         final value = source == null
             ? await api.askMemory(_session!, question.trim(), language: language)

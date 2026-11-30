@@ -39,12 +39,14 @@ Analysis? selectLiveQuestionFrame(
   required String session,
   required DateTime now,
   required Duration maximumAge,
+  bool sceneOnly = false,
 }) {
   Analysis? latest;
   for (final frame in frames) {
     if (frame.json['session_id'] != session ||
         frame.status != 'completed' ||
-        frame.isDemo) {
+        frame.isDemo ||
+        (sceneOnly && !frame.isSceneCapture)) {
       continue;
     }
     final capturedAt = frame.capturedAt;
@@ -298,6 +300,7 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
     required String session,
     required bool Function() current,
     required bool allowEarlierFrame,
+    bool sceneOnly = false,
   }) async {
     const freshAge = Duration(seconds: 15);
     var frames = <Analysis>[];
@@ -313,6 +316,7 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
         session: session,
         now: DateTime.now(),
         maximumAge: freshAge,
+        sceneOnly: sceneOnly,
       );
       if (fresh != null) return fresh;
     }
@@ -549,12 +553,22 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
     ).hasMatch(wording) || (arabic && RegExp(
       r'قبل شوي|من شوي|من قبل|الصورة السابقة|الصورة اللي قبل|اخر صورة|اللافتة السابقة',
     ).hasMatch(wording));
-    final useCamera = !past;
+    final latestMemory = !namedTarget && VoiceCommand.readsLatestMemory(request);
+    final memoryOverview = !namedTarget && VoiceCommand.asksForMemoryOverview(request);
+    final useCamera = !past && !memoryOverview;
+    final sceneOverview = useCamera && !namedTarget &&
+        VoiceCommand.asksForSceneOverview(request);
     final question = namedTarget
         ? (localized('Find $walkingTarget.', 'Trouve $walkingTarget.', 'ابحث عن $walkingTarget.'))
         : !useCamera
         ? request
         : switch (command.kind) {
+            CommandKind.scan when sceneOverview =>
+              localized(
+                'Describe the visible scene in detail. Include the main objects, their colors, and where they appear in the frame.',
+                'Décris la scène visible en détail. Indique les objets principaux, leurs couleurs et leur position dans l’image.',
+                'صف المشهد المرئي بالتفصيل. اذكر الأجسام الرئيسية وألوانها ومواقعها في الصورة.',
+              ),
             CommandKind.scan =>
               localized('Describe the scene.', 'Décris ce que tu vois.', 'صف المشهد.'),
             CommandKind.read =>
@@ -605,7 +619,7 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
         'troisieme photo' => 2,
         _ => null,
       };
-      final Answer answer;
+      Answer answer;
       DateTime? frameCapturedAt;
       _photoChoices = null;
       if (choices != null && position != null) {
@@ -623,19 +637,46 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
           choices.question,
           language: choices.language ?? language,
         );
+      } else if (latestMemory) {
+        final frames = await api.recentHistory('');
+        if (!current()) return;
+        Analysis? latest;
+        final now = DateTime.now();
+        for (final frame in frames) {
+          if (!frame.isSceneCapture || !frame.availableAt(now)) continue;
+          if (latest == null || frame.capturedAt.isAfter(latest.capturedAt)) {
+            latest = frame;
+          }
+        }
+        if (latest == null) {
+          await speak(localized(
+            'There is no scene description in Memory yet.',
+            'Aucune description de scène n’est encore enregistrée.',
+            'لا يوجد وصف مشهد في الذاكرة بعد.',
+          ));
+          return;
+        }
+        frameCapturedAt = latest.capturedAt;
+        answer = Answer.fromCapture(latest, request);
       } else if (!useCamera) {
         answer = await api.askMemory(session, question, language: language);
-      } else if (store.capabilities['live_voice_commands'] == true) {
+      } else if (!sceneOverview && store.capabilities['live_voice_commands'] == true) {
         answer = await api.askCurrentScene(session, question, language: language);
       } else {
         final frame = await _waitForLiveQuestionFrame(
           api,
           session: session,
           current: current,
-          allowEarlierFrame: !namedTarget && command.kind != CommandKind.find,
+          allowEarlierFrame: !sceneOverview && !namedTarget && command.kind != CommandKind.find,
+          sceneOnly: sceneOverview,
         );
         if (!current()) return;
-        if (frame == null) {
+        if (sceneOverview && frame != null && frame.language == language) {
+          frameCapturedAt = frame.capturedAt;
+          answer = Answer.fromCapture(frame, request);
+        } else if (sceneOverview && store.capabilities['live_voice_commands'] == true) {
+          answer = await api.askCurrentScene(session, question, language: language);
+        } else if (frame == null) {
           await speak(
             localized(
               'No recent analyzed frame is available. Try again in a few seconds, or open Memory for earlier frames.',
@@ -644,9 +685,29 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
             ),
           );
           return;
+        } else {
+          frameCapturedAt = frame.capturedAt;
+          answer = await api.ask(frame.id, question, language: language);
         }
-        frameCapturedAt = frame.capturedAt;
-        answer = await api.ask(frame.id, question, language: language);
+      }
+      if (!current()) return;
+      final answerSource = answer.analysisId;
+      if (!answer.isCaptureRead &&
+          answerSource != null &&
+          VoiceCommand.asksForMemoryOverview(choices != null && position != null
+              ? choices.question
+              : request)) {
+        try {
+          final frame = await api.analysis(answerSource);
+          if (frame.isSceneCapture && frame.availableAt(DateTime.now())) {
+            frameCapturedAt = frame.capturedAt;
+            answer = Answer.fromCapture(frame, answer.question);
+          }
+        } on ApiException {
+          // Keep the returned answer if its source can no longer be accessed.
+        } on TimeoutException {
+          // Keep the returned answer if its source did not load.
+        }
       }
       if (!current()) return;
       _voiceAnswer = answer;
