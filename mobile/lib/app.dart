@@ -198,6 +198,9 @@ class _WorldHomeState extends State<WorldHome> with WidgetsBindingObserver {
     }
     setState(() {});
     final latest = store.latest, answer = store.answer;
+    if (_tab == question && store.asking && answer == null) {
+      _lastAnswerSpoken = null;
+    }
     if (latest != null && latest.id != _feedbackId) {
       _feedbackId = latest.id;
       final feedback = _feedback.evaluate(
@@ -275,7 +278,7 @@ class _WorldHomeState extends State<WorldHome> with WidgetsBindingObserver {
         answer.id != 'demo' &&
         answer.id != _lastAnswerSpoken) {
       _lastAnswerSpoken = answer.id;
-      unawaited(_speak(questionId: answer.id, language: answer.language));
+      unawaited(_speakAnswer(answer));
     }
   }
 
@@ -288,6 +291,32 @@ class _WorldHomeState extends State<WorldHome> with WidgetsBindingObserver {
     unawaited(_serverSpeech.stop());
     if (announce) store.announce('voiceStopped');
   }
+
+  Future<void> _speakMemoryCapture(Analysis item) async {
+    final settings = store.settings;
+    try {
+      final frame = item.isDemo ? item : await store.api.analysis(item.id);
+      if (mounted && _foreground && _tab == memory &&
+          identical(settings, store.settings)) {
+        await _speak(textOverride: frame.spokenDescription, language: frame.language);
+      }
+    } catch (error) {
+      if (mounted && _tab == memory && identical(settings, store.settings)) {
+        store.report(error);
+      }
+    }
+  }
+
+  Future<void> _speakAnswer(Answer answer, {
+    String? prefix,
+    VoidCallback? onStarted,
+  }) => _speak(
+    questionId: answer.isCaptureRead ? null : answer.id,
+    language: answer.language,
+    textOverride: answer.text,
+    prefix: prefix,
+    onStarted: onStarted,
+  );
 
   Future<void> _speak({
     String? analysisId,
@@ -554,13 +583,7 @@ class _WorldHomeState extends State<WorldHome> with WidgetsBindingObserver {
               _foreground &&
               _tab == live &&
               store.sessionId == session) {
-            await _speak(
-              questionId: answer.id,
-              language: answer.language,
-              textOverride: answer.text,
-              prefix: prefix,
-              onStarted: onStarted,
-            );
+            await _speakAnswer(answer, prefix: prefix, onStarted: onStarted);
           }
         },
         onOpenGallery: () {
@@ -574,19 +597,18 @@ class _WorldHomeState extends State<WorldHome> with WidgetsBindingObserver {
         openPhoto: mediaReady ? () => _navigate(photo) : null,
         store: store,
         onStopSpeech: () => _stopSpeech(),
-        onSpeak: (a) => _speak(questionId: a.id, language: a.language),
+        onSpeak: _speakAnswer,
       ),
       HistoryPage(
         store: store,
         onAsk: _askAbout,
-        onSpeak: (a) => _speak(analysisId: a.id, language: a.language),
+        onSpeak: _speakMemoryCapture,
         onSpeakSign: (reading) => _speak(
           textOverride: reading.text,
           language: reading.language,
           encodedAudio: reading.audio,
         ),
-        onSpeakAnswer: (answer) =>
-            _speak(questionId: answer.id, language: answer.language),
+        onSpeakAnswer: _speakAnswer,
       ),
       store.cloudAccount ? _cloudSettings() : SettingsPage(store: store),
       if (_tab == sign)

@@ -89,6 +89,86 @@ class Analysis {
   Json get quality => result['image_quality'] as Json? ?? {};
   Json get findResult => result['find_result'] as Json? ?? {};
   Json get scanOptions => result['scan_options'] as Json? ?? {};
+  bool get isSceneCapture =>
+      status == 'completed' &&
+      !isDemo &&
+      description.trim().isNotEmpty &&
+      (scanOptions['mode'] == null || scanOptions['mode'] == 'describe') &&
+      result['live_question'] != true;
+
+  bool availableAt(DateTime now) {
+    final expiry = DateTime.tryParse(json['expires_at']?.toString() ?? '');
+    return !capturedAt.isAfter(now) && (expiry == null || expiry.isAfter(now));
+  }
+
+  String get spokenDescription {
+    final parts = <String>[];
+    final seen = <String>{};
+    String localized(String en, String fr, String ar) =>
+        language == 'ar' ? ar : language == 'fr' ? fr : en;
+
+    void add(String? value) {
+      final text = value?.trim();
+      if (text == null || text.isEmpty) return;
+      final key = text.toLowerCase().replaceFirst(RegExp(r'[.!?؟]+$'), '');
+      if (seen.add(key)) {
+        parts.add(RegExp(r'[.!?؟]$').hasMatch(text) ? text : '$text.');
+      }
+    }
+
+    add(description);
+    add(findResult['message'] as String?);
+    for (final object in items('objects')) {
+      final label = (object['label'] as String?)?.trim();
+      if (label == null || label.isEmpty) continue;
+      final position = switch (object['position']) {
+        'left' => localized('on the left', 'à gauche', 'على اليسار'),
+        'center' => localized('in the center', 'au centre', 'في الوسط'),
+        'right' => localized('on the right', 'à droite', 'على اليمين'),
+        _ => '',
+      };
+      final location = position.isEmpty ? label : '$label $position';
+      if (!description.toLowerCase().contains(location.toLowerCase())) {
+        add(localized('Possible object, $location', 'Objet possible, $location', 'جسم محتمل، $location'));
+      }
+      add(object['detail'] as String?);
+    }
+    for (final finding in findings) {
+      final message = finding['message'] as String? ?? '';
+      final detail = (finding['detail'] as String? ?? '').trim();
+      add(message);
+      if (detail.isNotEmpty && !message.contains(detail)) add(detail);
+      add(finding['evidence'] as String?);
+    }
+    final readings = {
+      ...texts('readable_text'),
+      ...items('signs').map((sign) => sign['text']).whereType<String>(),
+    }.map((text) => text.trim()).where((text) => text.isNotEmpty).toSet();
+    if (readings.isNotEmpty) {
+      add(localized('Here’s what I could read. Some words may be wrong.', 'Voici ce que j’ai pu lire. Certains mots peuvent être incorrects.', 'هذا ما استطعت قراءته. بعض الكلمات قد تكون غير صحيحة.'));
+      for (final text in readings) {
+        add(text);
+      }
+    }
+    for (final sign in items('signs')) {
+      final meaning = (sign['meaning'] as String?)?.trim();
+      if (meaning == null || meaning.isEmpty) continue;
+      add(sign['uncertain'] == true
+          ? localized('Possible sign meaning, $meaning', 'Sens possible du panneau, $meaning', 'المعنى المحتمل للافتة، $meaning')
+          : meaning);
+    }
+    for (final alert in items('alerts')) {
+      add(alert['message'] as String?);
+    }
+    for (final limitation in texts('limitations')) {
+      add(limitation);
+    }
+    for (final guidance in (quality['guidance'] as List? ?? []).whereType<String>()) {
+      add(guidance);
+    }
+    return parts.join('\n');
+  }
+
   bool isStaleAt(DateTime now) =>
       !isExample && now.difference(capturedAt).inSeconds >= 60;
   static Analysis example() => Analysis({
@@ -178,8 +258,21 @@ class Analysis {
 typedef VoiceTranscript = ({String text, String language});
 
 class Answer {
-  Answer(this.json);
+  Answer(this.json, {this.isCaptureRead = false});
+
+  factory Answer.fromCapture(Analysis capture, String question) => Answer({
+    'id': 'capture:${capture.id}',
+    'analysis_id': capture.id,
+    'question': question,
+    'answer': capture.spokenDescription,
+    'language': capture.language,
+    'captured_at': capture.json['captured_at'],
+    'expires_at': capture.json['expires_at'] ??
+        DateTime.now().add(const Duration(minutes: 1)).toIso8601String(),
+  }, isCaptureRead: true);
+
   final Json json;
+  final bool isCaptureRead;
   String get id => json['id'] as String;
   String get text => plainReadingNotice(json['answer'] as String);
   String get question => json['question'] as String;
