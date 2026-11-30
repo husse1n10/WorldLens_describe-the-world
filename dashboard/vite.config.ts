@@ -6,7 +6,7 @@ export default defineConfig(({ command }) => ({
   plugins: [react()],
   server: {
     proxy: Object.fromEntries(
-      ['/auth', '/status', '/sessions', '/history', '/analyses'].map((path) => [
+      ['/auth', '/status', '/sessions', '/history', '/analyses', '/questions'].map((path) => [
         path, 'http://127.0.0.1:8000',
       ]),
     ),

@@ -67,14 +67,15 @@ export function errorText(error: unknown) {
 }
 
 export async function api<T>(
-  path: string, {token, body, method, signal}: {
+  path: string, {token, body, method, signal, timeoutMs}: {
     token?: string;
     body?: unknown;
     method?: 'POST' | 'DELETE';
     signal?: AbortSignal;
+    timeoutMs?: number;
   } = {},
 ): Promise<T> {
-  const response = await request(path, {token, body, method, signal});
+  const response = await request(path, {token, body, method, signal, timeoutMs});
   return response.status === 204 ? undefined as T : response.json() as Promise<T>;
 }
 
@@ -93,13 +94,14 @@ export async function previewFrame(id: string, token: string, signal: AbortSigna
   return frame;
 }
 
-async function request(path: string, {token, body, method, signal}: {
+async function request(path: string, {token, body, method, signal, timeoutMs = 15_000}: {
   token?: string;
   body?: unknown;
   method?: string;
   signal?: AbortSignal;
+  timeoutMs?: number;
 }) {
-  const timeout = AbortSignal.timeout(15_000);
+  const timeout = AbortSignal.timeout(timeoutMs);
   const response = await fetch(path, {
     method, signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     cache: 'no-store',

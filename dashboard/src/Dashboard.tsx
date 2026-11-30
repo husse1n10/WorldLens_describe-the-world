@@ -176,7 +176,7 @@ function SessionWorkspace({session, token, capabilities, onExpired, onDeleted}: 
         : <section className="panel no-session"><Video size={25} strokeWidth={1.5}/><h2>Live camera</h2><p role="status">{issue || (deleting ? 'Deleting the session…' : 'Checking session access…')}</p></section>}
     </div>
     {view && <div className="memory-slot">
-      <Memory items={items} ready={loaded} token={token} onAccessLost={failedPhoto}/>
+      <Memory items={items} ready={loaded} token={token} canAsk={view.can_manage} onAccessLost={failedPhoto}/>
       {view.can_manage && <div className="session-manage">
         {!confirm ? <button className="button quiet danger" onClick={() => setConfirm(true)}>Delete this session</button>
           : <div className="alert" role="group" aria-label="Confirm deletion">

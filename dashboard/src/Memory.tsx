@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { Camera, Clock3, Image, MessageCircle, Search, X } from 'lucide-react';
-import { displayDate, displayTime, errorText, expiresLater, image, isAccessError, type Capture, type Question } from './api';
+import { api, ApiError, displayDate, displayTime, errorText, expiresLater, image, isAccessError, type Capture, type Question } from './api';
 
 export type MemoryItem =
   | { id: string; kind: 'photo'; time: string; expires: string | null; title: string; detail: string; photo: string }
@@ -46,10 +46,69 @@ function Photo({id, token, onAccessLost}: {id: string; token: string; onAccessLo
     : <p role="status" className="muted">Loading the protected photo…</p>;
 }
 
-export function Memory({items, ready, token, onAccessLost}: {
+function CaptureQuestion({id, token, onAccessLost}: {id: string; token: string; onAccessLost: (error: unknown) => void}) {
+  const inputId = useId();
+  const request = useRef<AbortController | null>(null);
+  const [question, setQuestion] = useState('');
+  const [answer, setAnswer] = useState('');
+  const [issue, setIssue] = useState('');
+  const [pending, setPending] = useState(false);
+
+  useEffect(() => () => request.current?.abort(), []);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const text = question.trim();
+    if (!text || request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setAnswer('');
+    setIssue('');
+    setPending(true);
+    try {
+      const result = await api<Question>('/questions', {
+        token, method: 'POST', body: {analysis_id: id, question: text},
+        signal: controller.signal, timeoutMs: 120_000,
+      });
+      if (controller.signal.aborted) return;
+      setAnswer(result.answer);
+      setQuestion('');
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      if (isAccessError(error)) onAccessLost(error);
+      if (error instanceof ApiError && error.status === 404) {
+        setIssue('This saved capture is no longer available.');
+      } else if (error instanceof DOMException && error.name === 'TimeoutError') {
+        setIssue('The answer is taking longer than expected. Check Questions before trying again.');
+      } else {
+        setIssue(errorText(error));
+      }
+    } finally {
+      request.current = null;
+      if (!controller.signal.aborted) setPending(false);
+    }
+  }
+
+  return <form className="capture-question" onSubmit={submit}>
+    <label htmlFor={inputId}>Ask about this capture</label>
+    <textarea id={inputId} rows={3} maxLength={1000} value={question} dir="auto" readOnly={pending}
+      onChange={event => setQuestion(event.currentTarget.value)}/>
+    <button type="submit" className="button primary" disabled={pending || !question.trim()}>
+      <MessageCircle size={16} aria-hidden="true"/> Ask question
+    </button>
+    {issue && <p className="alert" role="alert">{issue}</p>}
+    <div role="status">
+      {pending && <p className="muted">Working on an answer…</p>}
+      {answer && <div className="capture-answer"><strong>Answer</strong><p dir="auto">{answer}</p></div>}
+    </div>
+  </form>;
+}
+
+export function Memory({items, ready, token, canAsk, onAccessLost}: {
   items: MemoryItem[];
   ready: boolean;
   token: string;
+  canAsk: boolean;
   onAccessLost: (error: unknown) => void;
 }) {
   const [filter, setFilter] = useState<'all' | 'photo' | 'question'>('all');
@@ -93,6 +152,7 @@ export function Memory({items, ready, token, onAccessLost}: {
             </div>
             {item.photo ? <Photo key={item.photo} id={item.photo} token={token} onAccessLost={onAccessLost}/>
               : <p className="muted"><Camera size={15}/> No photo is linked to this answer.</p>}
+            {item.kind === 'photo' && canAsk && <CaptureQuestion id={item.photo} token={token} onAccessLost={onAccessLost}/>}
           </div>}
         </li>;
       })}</ul>}
