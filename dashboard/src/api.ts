@@ -15,6 +15,7 @@ export interface Session {
   created_at: string;
   stopped_at: string | null;
   streaming: boolean;
+  question_audio?: boolean;
   processed_frames: number;
   selected_frames: number;
   message: string;
@@ -95,16 +96,22 @@ export async function previewFrame(id: string, token: string, signal: AbortSigna
   return frame;
 }
 
+export async function liveQuestionAudio(id: string, token: string, signal: AbortSignal) {
+  const response = await request(`${sessionPath(id)}/live-question-audio`, {token, signal, timeoutMs: null});
+  if (!response.body) throw new ApiError(502, 'The phone microphone stream is unavailable.');
+  return response.body;
+}
+
 async function request(path: string, {token, body, method, signal, timeoutMs = 15_000}: {
   token?: string;
   body?: unknown;
   method?: string;
   signal?: AbortSignal;
-  timeoutMs?: number;
+  timeoutMs?: number | null;
 }) {
-  const timeout = AbortSignal.timeout(timeoutMs);
+  const timeout = timeoutMs === null ? undefined : AbortSignal.timeout(timeoutMs);
   const response = await fetch(path, {
-    method, signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    method, signal: signal && timeout ? AbortSignal.any([signal, timeout]) : signal ?? timeout,
     cache: 'no-store',
     headers: {
       ...(token ? {Authorization: `Bearer ${token}`} : {}),

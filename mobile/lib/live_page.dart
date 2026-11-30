@@ -105,6 +105,7 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
   final _target = TextEditingController();
   RTCPeerConnection? _peer;
   bool _cameraConnected = false;
+  bool _shareQuestionAudio = false;
   RTCPeerConnection? _previewPeer;
   MediaStream? _media;
   Timer? _previewTimer;
@@ -857,6 +858,7 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
           store.capabilities['consent_text'] as String? ??
           'Only record with everyone’s explicit permission.',
       canShareWithAdmin: store.cloudAccount,
+      canShareQuestionAudio: store.cloudAccount && store.capabilities['question_audio'] == true,
       offerAzureSpeech: store.offerAzureSpeech,
       offerGoogleVoice: store.offerGoogleVoice,
       requiresCloudConsent: store.capabilities['cloud_processing'] == true,
@@ -988,6 +990,7 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
           mode: _mode,
           target: _mode == ScanMode.find ? _target.text.trim() : '',
         ),
+        shareQuestionAudio: consent.shareQuestionAudio,
       );
       if (!mounted || !_foreground || ticket != _generation) return;
       await peer.setRemoteDescription(
@@ -998,6 +1001,7 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
       );
       if (!mounted || !_foreground || ticket != _generation) return;
       store.streaming = true;
+      _shareQuestionAudio = consent.shareQuestionAudio;
       _syncVolumeTalk();
       if (mounted) setState(() {});
       unawaited(_startProtectedPreview(ice, ticket));
@@ -1131,6 +1135,7 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
     _media = null;
     _peer = null;
     _cameraConnected = false;
+    _shareQuestionAudio = false;
     store.streaming = false;
     _stopping = true;
     if (mounted && !_disposed) setState(() {});
@@ -1232,7 +1237,7 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
         return const LiveCameraNotice('Opening microphone', '', Icons.mic_none);
       case VoiceInputPhase.listening:
         return LiveCameraNotice(
-          'Listening',
+          _shareQuestionAudio ? 'Listening · Mic shared' : 'Listening',
           _namingTarget ? 'Say the name of the object.' : 'Speak now.',
           Icons.graphic_eq,
         );
@@ -1326,6 +1331,7 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
                     enabled: !store.connectionIssue,
                     holdToTalk: true,
                     liveCamera: true,
+                    shareQuestionAudio: _shareQuestionAudio,
                     speaking: _speakingAnswer,
                     label: 'Ask a question',
                     beforeRecording: widget.onPauseSpeech,
@@ -1477,6 +1483,7 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
                   store: store,
                   label: store.settings.language == 'fr' ? 'Parler' : 'Talk',
                   holdToTalk: true,
+                  shareQuestionAudio: _shareQuestionAudio,
                   beforeRecording: widget.onPauseSpeech,
                   onActivity: _setVoiceActivity,
                   onPhase: _setVoicePhase,

@@ -175,17 +175,32 @@ class WorldApi {
         .delete(_uri('/sessions/$id'), headers: _headers)
         .timeout(const Duration(seconds: 30)),
   ) as Json;
-  Future<Json> offer(String id, String sdp, ScanRequest scan) =>
+  Future<Json> offer(
+    String id, String sdp, ScanRequest scan, {
+    bool shareQuestionAudio = false,
+  }) =>
       _post('/sessions/$id/webrtc', {
         'type': 'offer',
         'sdp': sdp,
         'role': 'publisher',
+        if (shareQuestionAudio) 'share_question_audio': true,
         'options': {
           'language': settings.language,
           'mode': scan.mode.name,
           'target': scan.target,
         },
       });
+  Future<void> pushQuestionAudio(
+    String id, Uint8List bytes, Future<void> abort,
+  ) async {
+    final request = http.AbortableRequest(
+      'PUT', _uri('/sessions/$id/live-question-audio'), abortTrigger: abort,
+    )
+      ..headers.addAll({..._headers, 'Content-Type': 'application/octet-stream'})
+      ..bodyBytes = bytes;
+    final response = await _client.send(request);
+    await response.stream.drain<void>();
+  }
   Future<Json> protectedPreviewOffer(String id, String sdp) =>
       _post('/sessions/$id/webrtc', {
         'type': 'offer',

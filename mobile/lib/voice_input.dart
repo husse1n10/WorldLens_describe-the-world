@@ -8,6 +8,7 @@ import 'package:record/record.dart';
 
 import 'api.dart';
 import 'models.dart';
+import 'question_audio.dart';
 import 'store.dart';
 
 enum VoiceInputPhase { idle, openingMicrophone, listening, processing }
@@ -27,6 +28,7 @@ class VoiceInputButton extends StatefulWidget {
     this.onError,
     this.holdToTalk = false,
     this.liveCamera = false,
+    this.shareQuestionAudio = false,
     this.speaking = false,
     this.label,
     this.enabled = true,
@@ -40,7 +42,7 @@ class VoiceInputButton extends StatefulWidget {
   final ValueChanged<Duration>? onTranscribed;
   final VoidCallback? beforeRecording;
   final Future<void> Function(Object)? onError;
-  final bool holdToTalk, liveCamera, speaking;
+  final bool holdToTalk, liveCamera, speaking, shareQuestionAudio;
   final String? label;
   @override
   State<VoiceInputButton> createState() => VoiceInputButtonState();
@@ -51,6 +53,8 @@ class VoiceInputButtonState extends State<VoiceInputButton>
   AudioRecorder? _recorder;
   Timer? _limit;
   StreamSubscription<Amplitude>? _levels;
+  StreamSubscription<Uint8List>? _audioStream;
+  QuestionAudioRecording? _questionAudio;
   String? _path, _objectSearchLanguage;
   bool _recording = false, _working = false, _foreground = true;
   bool _held = false, _usingHold = false, _requestingPermission = false;
@@ -134,29 +138,52 @@ class VoiceInputButtonState extends State<VoiceInputButton>
           (hold && !_held)) {
         return;
       }
-      final directory = await getTemporaryDirectory();
-      if (!mounted ||
-          !_foreground ||
-          ticket != _generation ||
-          (hold && !_held)) {
-        return;
+      final session = widget.store.sessionId;
+      if (widget.shareQuestionAudio && session != null) {
+        final api = widget.store.api;
+        final stream = await _recorder!.startStream(
+          const RecordConfig(
+            encoder: AudioEncoder.pcm16bits,
+            sampleRate: 16000,
+            numChannels: 1,
+            streamBufferSize: 4096,
+          ),
+        );
+        if (!mounted || !_foreground || ticket != _generation || (hold && !_held)) {
+          await _recorder!.cancel();
+          return;
+        }
+        final audio = QuestionAudioRecording(
+          (bytes, abort) => api.pushQuestionAudio(session, bytes, abort),
+          () => mounted && _foreground && _recording && ticket == _generation &&
+              widget.shareQuestionAudio && identical(settings, widget.store.settings) &&
+              widget.store.streaming && widget.store.consented && session == widget.store.sessionId,
+        );
+        _questionAudio = audio;
+        _audioStream = stream.listen(audio.add, onError: (Object _) {});
+      } else {
+        final directory = await getTemporaryDirectory();
+        if (!mounted || !_foreground || ticket != _generation || (hold && !_held)) {
+          return;
+        }
+        _path =
+            '${directory.path}/world_command_${DateTime.now().microsecondsSinceEpoch}.wav';
+        await _recorder!.start(
+          const RecordConfig(
+            encoder: AudioEncoder.wav,
+            sampleRate: 16000,
+            numChannels: 1,
+          ),
+          path: _path!,
+        );
       }
-      _path =
-          '${directory.path}/world_command_${DateTime.now().microsecondsSinceEpoch}.wav';
-      await _recorder!.start(
-        const RecordConfig(
-          encoder: AudioEncoder.wav,
-          sampleRate: 16000,
-          numChannels: 1,
-        ),
-        path: _path!,
-      );
       if (!mounted ||
           !_foreground ||
           ticket != _generation ||
           (hold && !_held) ||
           !identical(settings, widget.store.settings)) {
         await _recorder!.cancel();
+        await _clearQuestionAudio();
         await _removeFile();
         return;
       }
@@ -202,6 +229,8 @@ class VoiceInputButtonState extends State<VoiceInputButton>
     _limit?.cancel();
     unawaited(_levels?.cancel());
     _levels = null;
+    final questionAudio = _questionAudio;
+    questionAudio?.stopSharing();
     if (widget.holdToTalk) {
       unawaited(HapticFeedback.selectionClick().catchError((Object _) {}));
     }
@@ -217,7 +246,9 @@ class VoiceInputButtonState extends State<VoiceInputButton>
     widget.onPhase?.call(VoiceInputPhase.processing);
     try {
       final path = await _recorder!.stop();
-      if (path == null) throw ApiException('No recording was captured.');
+      if (path == null && questionAudio == null) {
+        throw ApiException('No recording was captured.');
+      }
       if (!mounted ||
           !_foreground ||
           ticket != _generation ||
@@ -225,7 +256,10 @@ class VoiceInputButtonState extends State<VoiceInputButton>
           session != widget.store.sessionId) {
         return;
       }
-      final bytes = await File(path).readAsBytes();
+      final bytes = questionAudio?.toWave() ?? await File(path!).readAsBytes();
+      if (questionAudio != null && bytes.length == 44) {
+        throw ApiException('No recording was captured.');
+      }
       if (!mounted || !_foreground || ticket != _generation) return;
       final objectSearchLanguage = _objectSearchLanguage;
       final transcription = Stopwatch()..start();
@@ -258,6 +292,7 @@ class VoiceInputButtonState extends State<VoiceInputButton>
         await _report(e);
       }
     } finally {
+      await _clearQuestionAudio();
       await _removeFile();
       if (mounted) {
         setState(() => _working = false);
@@ -265,6 +300,14 @@ class VoiceInputButtonState extends State<VoiceInputButton>
         widget.onPhase?.call(VoiceInputPhase.idle);
       }
     }
+  }
+
+  Future<void> _clearQuestionAudio() async {
+    _questionAudio?.stopSharing();
+    _questionAudio = null;
+    final subscription = _audioStream;
+    _audioStream = null;
+    await subscription?.cancel();
   }
 
   Future<void> _report(Object error) async {
@@ -289,6 +332,7 @@ class VoiceInputButtonState extends State<VoiceInputButton>
     _limit?.cancel();
     unawaited(_levels?.cancel());
     _levels = null;
+    unawaited(_clearQuestionAudio());
     if (!_recording) return;
     setState(() {
       _recording = false;
@@ -313,6 +357,7 @@ class VoiceInputButtonState extends State<VoiceInputButton>
     _limit?.cancel();
     unawaited(_levels?.cancel());
     _levels = null;
+    unawaited(_clearQuestionAudio());
     WidgetsBinding.instance.removeObserver(this);
     final recorder = _recorder;
     if (recorder != null) {

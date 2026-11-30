@@ -21,6 +21,7 @@ from PIL import Image
 
 from .accounts import LEGACY_ACTOR
 from .consent import check_allowed
+from .live_audio import QuestionAudio
 from .models import utcnow
 from .privacy import FrameSelector
 from .repository import enqueue
@@ -61,7 +62,7 @@ class ProcessedTrack(VideoStreamTrack):
 
 
 class StreamSession:
-    def __init__(self, hub, session_id, options):
+    def __init__(self, hub, session_id, options, *, share_question_audio=False):
         self.hub, self.id, self.options = hub, session_id, options
         self.raw = None
         self.preview_frame = None
@@ -70,6 +71,7 @@ class StreamSession:
         self.closed = False
         self.tasks = set()
         self.viewers = set()
+        self.question_audio = QuestionAudio() if share_question_audio else None
         self.selector = FrameSelector()
         self.last_sample = 0.0
         self.frames = self.selected = self.sequence = 0
@@ -191,6 +193,8 @@ class StreamSession:
         for viewer in self.viewers:
             viewer.stop()
         self.viewers.clear()
+        if self.question_audio is not None:
+            self.question_audio.close()
         tasks = list(self.tasks)
         for task in tasks:
             task.cancel()
@@ -231,7 +235,10 @@ class StreamHub:
                 raise HTTPException(409, "This session already has a camera stream.")
             if len(self.sessions) >= 2:
                 raise HTTPException(429, "At most two camera sessions are supported on this laptop.")
-            bus = StreamSession(self, identifier, body.options)
+            bus = StreamSession(
+                self, identifier, body.options,
+                share_question_audio=actor.user_id is not None and body.share_question_audio,
+            )
             self.sessions[identifier] = bus
         else:
             bus = self.sessions.get(identifier)
@@ -348,6 +355,7 @@ class StreamHub:
             return self.last_status[str(identifier)]
         return {
             "streaming": bool(bus and not bus.closed),
+            "question_audio": bool(bus and not bus.closed and bus.question_audio is not None),
             "processed_frames": bus.frames if bus else 0,
             "selected_frames": bus.selected if bus else 0,
             "message": bus.message if bus else "Stream stopped.",
