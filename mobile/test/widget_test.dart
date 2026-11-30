@@ -5,7 +5,38 @@ import 'package:ai_describes_world/widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'store_test.dart' show FakeApi;
+
+class _CameraReadyApi extends FakeApi {
+  @override
+  Future<Json> status() async => {
+    'mode': 'remote',
+    'schema_version': 4,
+    'privacy_ready': true,
+  };
+}
+
 void main() {
+  testWidgets('A connected cloud account opens the camera consent on launch', (
+    tester,
+  ) async {
+    final store = AppStore(apiFactory: (_) => _CameraReadyApi())
+      ..settings = const AppSettings(
+        demo: false,
+        baseUrl: worldLensUrl,
+        token: 'test-token',
+      );
+    addTearDown(store.dispose);
+
+    await tester.pumpWidget(WorldApp(store: store));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Ask everyone before starting'), findsOneWidget);
+    expect(find.text('Describe what’s ahead'), findsNothing);
+    expect(store.streaming, isFalse);
+
+    await tester.pumpWidget(const SizedBox());
+  });
   testWidgets('dashboard retains sign text omitted from readable_text', (
     tester,
   ) async {
