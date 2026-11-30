@@ -1,10 +1,11 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { Camera, Clock3, Image, MessageCircle, Search, X } from 'lucide-react';
 import { api, ApiError, displayDate, displayTime, errorText, expiresLater, image, isAccessError, type Capture, type Question } from './api';
+import { ReadAloud } from './ReadAloud';
 
 export type MemoryItem =
   | { id: string; kind: 'photo'; time: string; expires: string | null; title: string; detail: string; photo: string }
-  | { id: string; kind: 'question'; time: string; expires: string; title: string; detail: string; photo: string | null };
+  | { id: string; kind: 'question'; time: string; expires: string; title: string; detail: string; photo: string | null; language: Question['language'] };
 
 export function buildMemory(captures: Capture[], questions: Question[]) {
   const photos: MemoryItem[] = captures.filter(capture => capture.status === 'completed').map(capture => ({
@@ -14,7 +15,7 @@ export function buildMemory(captures: Capture[], questions: Question[]) {
   }));
   const answers: MemoryItem[] = questions.map(question => ({
     id: question.id, kind: 'question', time: question.created_at, expires: question.expires_at,
-    title: question.question, detail: question.answer, photo: question.analysis_id,
+    title: question.question, detail: question.answer, photo: question.analysis_id, language: question.language,
   }));
   return [...photos, ...answers].filter(item => expiresLater(item.expires))
     .sort((a, b) => Date.parse(b.time) - Date.parse(a.time));
@@ -50,7 +51,7 @@ function CaptureQuestion({id, token, onAccessLost}: {id: string; token: string; 
   const inputId = useId();
   const request = useRef<AbortController | null>(null);
   const [question, setQuestion] = useState('');
-  const [answer, setAnswer] = useState('');
+  const [answer, setAnswer] = useState<Question | null>(null);
   const [issue, setIssue] = useState('');
   const [pending, setPending] = useState(false);
 
@@ -62,7 +63,7 @@ function CaptureQuestion({id, token, onAccessLost}: {id: string; token: string; 
     if (!text || request.current) return;
     const controller = new AbortController();
     request.current = controller;
-    setAnswer('');
+    setAnswer(null);
     setIssue('');
     setPending(true);
     try {
@@ -71,7 +72,7 @@ function CaptureQuestion({id, token, onAccessLost}: {id: string; token: string; 
         signal: controller.signal, timeoutMs: 120_000,
       });
       if (controller.signal.aborted) return;
-      setAnswer(result.answer);
+      setAnswer(result);
       setQuestion('');
     } catch (error) {
       if (controller.signal.aborted) return;
@@ -97,10 +98,11 @@ function CaptureQuestion({id, token, onAccessLost}: {id: string; token: string; 
       <MessageCircle size={16} aria-hidden="true"/> Ask question
     </button>
     {issue && <p className="alert" role="alert">{issue}</p>}
-    <div role="status">
-      {pending && <p className="muted">Working on an answer…</p>}
-      {answer && <div className="capture-answer"><strong>Answer</strong><p dir="auto">{answer}</p></div>}
-    </div>
+    {pending && <p role="status" className="muted">Working on an answer…</p>}
+    {answer && <div className="capture-answer">
+      <div role="status"><strong>Answer</strong><p dir="auto" lang={answer.language}>{answer.answer}</p></div>
+      <ReadAloud key={answer.id} text={answer.answer} language={answer.language} expires={answer.expires_at}/>
+    </div>}
   </form>;
 }
 
@@ -147,9 +149,10 @@ export function Memory({items, ready, token, canAsk, onAccessLost}: {
             <time dateTime={item.time}>{displayDate(item.time)} · {displayTime(item.time)}</time>
           </button>
           {selected?.id === item.id && <div className="memory-detail">
-            <div className="detail-top"><p dir="auto">{item.detail}</p>
+            <div className="detail-top"><p dir="auto" lang={item.kind === 'question' ? item.language : undefined}>{item.detail}</p>
               <button className="icon-button" aria-label="Close activity details" onClick={() => setDetail(null)}><X size={17}/></button>
             </div>
+            {item.kind === 'question' && <ReadAloud text={item.detail} language={item.language} expires={item.expires}/>}
             {item.photo ? <Photo key={item.photo} id={item.photo} token={token} onAccessLost={onAccessLost}/>
               : <p className="muted"><Camera size={15}/> No photo is linked to this answer.</p>}
             {item.kind === 'photo' && canAsk && <CaptureQuestion id={item.photo} token={token} onAccessLost={onAccessLost}/>}

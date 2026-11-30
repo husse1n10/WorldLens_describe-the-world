@@ -152,9 +152,10 @@ h2 { font-size: 17px; font-weight: 730; letter-spacing: -.22px; }
 .capture-question { display: grid; justify-items: start; gap: 10px; margin-top: 16px; max-width: 640px; }
 .capture-question label { color: var(--navy); font-weight: 680; }
 .capture-question textarea { box-sizing: border-box; width: 100%; padding: 10px 12px; border: 1px solid var(--control-line); border-radius: 8px; background: #fff; color: var(--ink); font: inherit; resize: vertical; }
-.capture-question [role='status'] { width: 100%; }
-.capture-answer { padding: 12px; background: #fff; border: 1px solid var(--line); border-radius: 8px; }
-.capture-answer p { margin-top: 5px; white-space: pre-wrap; }
+.capture-answer { width: 100%; padding: 12px; background: #fff; border: 1px solid var(--line); border-radius: 8px; }
+.capture-answer [dir='auto'] { margin-top: 5px; white-space: pre-wrap; }
+.read-aloud { display: grid; justify-items: start; gap: 7px; margin: 8px 0; }
+.capture-answer .read-aloud { margin-bottom: 0; }
 .session-manage { margin-top: 11px; }
 .session-manage p { margin-bottom: 10px; }
 .directory-list li { display: flex; align-items: center; gap: 13px; padding: 14px 18px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }

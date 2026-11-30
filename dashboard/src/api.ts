@@ -40,6 +40,7 @@ export interface Question {
   id: string;
   question: string;
   answer: string;
+  language?: 'en' | 'fr' | 'ar';
   analysis_id: string | null;
   created_at: string;
   expires_at: string;
