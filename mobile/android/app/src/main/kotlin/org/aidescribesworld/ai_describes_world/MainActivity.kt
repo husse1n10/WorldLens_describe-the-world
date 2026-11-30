@@ -3,6 +3,11 @@ package org.aidescribesworld.ai_describes_world
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.media.AudioManager
+import android.os.Handler
+import android.os.Looper
+import android.view.KeyEvent
+import android.view.ViewConfiguration
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -13,7 +18,74 @@ class MainActivity : FlutterActivity() {
     private val depth by lazy { DepthCapture(this) }
     private var depthPermission: MethodChannel.Result? = null
 
+    private val keys = Handler(Looper.getMainLooper())
+    private var liveControls: MethodChannel? = null
+    private var volumeShortcutEnabled = false
+    private var volumePressed = false
+    private var finderStarted = false
+    private val startFinder = Runnable {
+        if (volumeShortcutEnabled && volumePressed && hasWindowFocus()) {
+            finderStarted = true
+            liveControls?.invokeMethod("finderHoldStarted", null)
+        }
+    }
+
+    private fun cancelFinderHold() {
+        keys.removeCallbacks(startFinder)
+        if (finderStarted) {
+            finderStarted = false
+            liveControls?.invokeMethod("finderHoldCancelled", null)
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) {
+            cancelFinderHold()
+            volumePressed = false
+        }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode != KeyEvent.KEYCODE_VOLUME_UP ||
+            (!volumePressed && (!volumeShortcutEnabled || !hasWindowFocus()))) {
+            return super.dispatchKeyEvent(event)
+        }
+        when (event.action) {
+            KeyEvent.ACTION_DOWN -> {
+                if (event.repeatCount == 0) {
+                    volumePressed = true
+                    keys.postDelayed(startFinder, ViewConfiguration.getLongPressTimeout().toLong())
+                }
+                return true
+            }
+            KeyEvent.ACTION_UP -> {
+                if (!volumePressed) return super.dispatchKeyEvent(event)
+                volumePressed = false
+                keys.removeCallbacks(startFinder)
+                if (finderStarted) {
+                    finderStarted = false
+                    liveControls?.invokeMethod(
+                        if (event.isCanceled) "finderHoldCancelled" else "finderHoldEnded",
+                        null,
+                    )
+                } else if (!event.isCanceled && volumeShortcutEnabled && hasWindowFocus()) {
+                    getSystemService(AudioManager::class.java)?.adjustSuggestedStreamVolume(
+                        AudioManager.ADJUST_RAISE,
+                        volumeControlStream,
+                        AudioManager.FLAG_SHOW_UI,
+                    )
+                }
+                return true
+            }
+            else -> return super.dispatchKeyEvent(event)
+        }
+    }
+
     override fun onStop() {
+        cancelFinderHold()
+        volumePressed = false
+        volumeShortcutEnabled = false
         depth.cancel()
         super.onStop()
     }
@@ -33,6 +105,17 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        liveControls = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "worldlens/live-controls").also { channel ->
+            channel.setMethodCallHandler { call, result ->
+                if (call.method == "setVolumeTalkEnabled" && call.arguments is Boolean) {
+                    volumeShortcutEnabled = call.arguments == true
+                    if (!volumeShortcutEnabled) cancelFinderHold()
+                    result.success(null)
+                } else {
+                    result.notImplemented()
+                }
+            }
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "worldlens/depth")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -114,6 +197,9 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        cancelFinderHold()
+        liveControls?.setMethodCallHandler(null)
+        liveControls = null
         pending?.error("closed", "Choose the photo again.", null)
         pending = null
         super.onDestroy()

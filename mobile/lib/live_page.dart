@@ -115,6 +115,7 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
       _foreground = true,
       _disposed = false;
   bool _nativeVolumeTalk = false, _keysForeground = true;
+  bool _hardwareFinderHeld = false, _finderEntry = false;
   String? _issue;
   bool voiceActive = false, _distanceOpen = false;
   VoiceInputPhase _voicePhase = VoiceInputPhase.idle;
@@ -247,7 +248,8 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
       _keysForeground &&
       _canTalk &&
       store.voiceInput &&
-      store.volumeTalkEnabled;
+      store.volumeTalkEnabled &&
+      !store.connectionIssue;
 
   void _syncVolumeTalk() {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
@@ -278,7 +280,8 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
     _transcriptionRequestTime = null;
     _answerImageSize = null;
     _checkingAnswerImage = false;
-    _namingTarget = false;
+    _namingTarget = _hardwareFinderHeld = _finderEntry = false;
+    _voiceButton.currentState?.cancelHold();
     walkingTarget = '';
     widget.resetFinder?.call();
   }
@@ -725,10 +728,28 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
       _liveControls.setMethodCallHandler((call) async {
-        if (call.method == 'volumeTalkPressed' &&
-            _shouldUseVolumeTalk &&
-            (ModalRoute.of(context)?.isCurrent ?? true)) {
-          _voiceButton.currentState?.toggleRecording();
+        final microphone = _voiceButton.currentState;
+        switch (call.method) {
+          case 'finderHoldStarted':
+            if (_shouldUseVolumeTalk &&
+                (ModalRoute.of(context)?.isCurrent ?? true) &&
+                microphone?.beginHold(objectSearch: true) == true) {
+              _hardwareFinderHeld = true;
+              setState(() {
+                _finderEntry = false;
+                _namingTarget = true;
+              });
+            }
+          case 'finderHoldEnded':
+            if (_hardwareFinderHeld) {
+              _hardwareFinderHeld = false;
+              microphone?.endHold();
+            }
+          case 'finderHoldCancelled':
+            if (_hardwareFinderHeld) {
+              _hardwareFinderHeld = false;
+              microphone?.cancelHold();
+            }
         }
       });
     }
@@ -739,6 +760,23 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
         await _stop(markServer: false);
       }
     });
+  }
+
+  void openFinder() {
+    if (!widget.active) return;
+    if (_canTalk && store.voiceInput && !store.connectionIssue && !voiceActive &&
+        !store.busy && !store.asking) {
+      final microphone = _voiceButton.currentState;
+      if (microphone != null) {
+        setState(() {
+          _finderEntry = false;
+          _namingTarget = true;
+        });
+        microphone.toggleRecording(objectSearch: true);
+        return;
+      }
+    }
+    setState(() => _finderEntry = true);
   }
 
   void selectMode(ScanMode mode) {
@@ -770,14 +808,20 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
 
   void _speakLiveControls() {
     if (!widget.active || !store.voiceInput) return;
+    if (_finderEntry && !_shouldUseVolumeTalk) {
+      unawaited(widget.onCommandSpeech(store.settings.language == 'fr'
+          ? 'Activez Rechercher un objet, puis dites son nom.'
+          : 'Tap Find an object, then say its name.'));
+      return;
+    }
     unawaited(
       widget.onCommandSpeech(
         store.settings.language == 'fr'
             ? (_shouldUseVolumeTalk
-                  ? 'Appuyez sur Volume Plus pour parler, puis de nouveau pour envoyer.'
+                  ? 'Pour chercher un objet, maintenez Volume Plus, attendez la vibration, dites son nom, puis relâchez.'
                   : 'Activez le bouton Parler pour enregistrer, puis de nouveau pour envoyer.')
             : (_shouldUseVolumeTalk
-                  ? 'Press Volume Up to talk, then press it again to send.'
+                  ? 'To find an object, hold Volume Up, wait for the vibration, say its name, then release.'
                   : 'Activate Ask a question to start, then activate Send question.'),
       ),
     );
@@ -1169,7 +1213,9 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
     }
     return LiveCameraNotice(
       'Ready to listen',
-      tapPreview ? 'Tap the preview or Ask a question.' : '',
+      _finderEntry
+          ? 'Tap Find an object, then say its name.'
+          : tapPreview ? 'Tap the preview or Ask a question.' : '',
       Icons.mic_none,
     );
   }
@@ -1208,11 +1254,8 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
       onRepeat: _canTalk && !voiceActive && _recentVoiceReply != null
           ? _repeatRecentReply
           : null,
-      onFind: canRecord && !voiceActive
-          ? () {
-              setState(() => _namingTarget = true);
-              _voiceButton.currentState?.toggleRecording(objectSearch: true);
-            }
+      onFind: canRecord && !voiceActive && !store.busy && !store.asking
+          ? openFinder
           : null,
       primaryAction: live
           ? _canTalk
@@ -1300,10 +1343,6 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
           await _stop();
           return;
         }
-        if (action == 'obstacle') {
-          await _openDepthPage(const DepthWarningPage());
-          return;
-        }
         if (action == 'distance') {
           await _openDistance();
           return;
@@ -1328,18 +1367,12 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
             enabled: !_opening && !voiceActive,
             child: const Text('Measure distance'),
           ),
-        if (_supportsDistance)
-          PopupMenuItem(
-            value: 'obstacle',
-            enabled: !_opening && !voiceActive,
-            child: const Text('Obstacle warning test'),
-          ),
         for (final item in const {
           'settings': 'Settings',
           'memory': 'Memory',
           'gallery': 'Analyze a photo',
-          'controls': 'Live controls',
-          'home': 'All features',
+          'controls': 'Advanced camera controls',
+          'home': 'Home',
         }.entries)
           PopupMenuItem(value: item.key, child: Text(item.value)),
         if (live)
@@ -1399,10 +1432,10 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
                 Text(
                   store.settings.language == 'fr'
                       ? (_shouldUseVolumeTalk
-                            ? 'Appuyez sur Volume Plus ou activez Parler, puis faites-le à nouveau pour envoyer.'
+                            ? 'Maintenez Volume Plus pour rechercher un objet, ou activez Parler pour poser une question.'
                             : 'Maintenez l’écran, ou activez Parler pour enregistrer puis de nouveau pour envoyer.')
                       : (_shouldUseVolumeTalk
-                            ? 'Press Volume Up or activate Talk to start. Do it again to send.'
+                            ? 'Hold Volume Up to find an object, or activate Talk to ask a question.'
                             : 'Hold the screen to talk, or activate Talk to start and again to send.'),
                 ),
                 if (_voiceMessage != null)
@@ -1553,6 +1586,12 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
                 'The server covers detected faces before showing the preview, analyzing images, or saving them. Detection can miss people.',
               ),
               if (!store.settings.demo) ...[
+                if (_supportsDistance)
+                  OutlinedButton(
+                    onPressed: _opening || voiceActive ? null :
+                        () => _openDepthPage(const DepthWarningPage()),
+                    child: const Text('Obstacle warning test'),
+                  ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<int>(
                   initialValue: _cameraHeight,
@@ -1617,12 +1656,12 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
                   title: Text(
                     store.settings.language == 'fr'
                         ? 'Raccourci vocal Volume Plus'
-                        : 'Volume Up to talk',
+                        : 'Hold Volume Up to find an object',
                   ),
                   subtitle: Text(
                     store.settings.language == 'fr'
-                        ? 'Pendant la session, Volume Plus commande l’enregistrement. Volume Moins règle le volume.'
-                        : 'During Live, Volume Up controls recording. Volume Down adjusts volume.',
+                        ? 'Maintenez Volume Plus, dites le nom de l’objet, puis relâchez. Un appui court règle le volume.'
+                        : 'Hold Volume Up, say the object name, then release. A short press changes volume.',
                   ),
                   value: store.volumeTalkEnabled,
                   onChanged: (enabled) =>

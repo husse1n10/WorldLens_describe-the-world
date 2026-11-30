@@ -119,6 +119,12 @@ void main() {
     expect(VoiceCommand.parse('Find for a mouse.').target, 'a mouse');
   });
 
+  test('Reading answers keep the text and explain recognition uncertainty', () {
+    final answer = Answer({'answer': 'Detected text (may contain OCR errors): “EXIT”'});
+    expect(answer.text, 'Here’s what I could read. Some words may be wrong. “EXIT”');
+    expect(plainReadingNotice('Turn left at the sign.'), 'Turn left at the sign.');
+  });
+
   test('Lebanese Arabic is routed to a description and Arabic speech', () {
     expect(VoiceCommand.parse('شو في قدّامي؟').kind, CommandKind.scan);
     expect(readingParts('أرى كوباً.', 'ar').single.language, 'ar');

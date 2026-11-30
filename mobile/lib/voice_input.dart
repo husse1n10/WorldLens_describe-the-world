@@ -85,7 +85,16 @@ class VoiceInputButtonState extends State<VoiceInputButton>
   bool get capturing => _recording || _requestingPermission || _starting;
   bool _starting = false;
 
-  void beginHold() => unawaited(_start(hold: true));
+  bool beginHold({bool objectSearch = false}) {
+    if (!_canStart || _starting) return false;
+    unawaited(_start(hold: true, objectSearch: objectSearch));
+    return true;
+  }
+
+  void cancelHold() {
+    _held = false;
+    if (_usingHold) _cancelCapture();
+  }
 
   void toggleRecording({bool objectSearch = false}) {
     if (_recording) {
@@ -156,7 +165,7 @@ class VoiceInputButtonState extends State<VoiceInputButton>
       if (widget.holdToTalk) {
         unawaited(HapticFeedback.mediumImpact().catchError((Object _) {}));
       }
-      if (objectSearch) {
+      if (objectSearch && !hold) {
         DateTime? lastSpeech;
         _levels = _recorder!
             .onAmplitudeChanged(const Duration(milliseconds: 200))
@@ -272,28 +281,29 @@ class VoiceInputButtonState extends State<VoiceInputButton>
     _foreground =
         state == AppLifecycleState.resumed ||
         (_requestingPermission && state == AppLifecycleState.inactive);
-    if (!_foreground) {
-      ++_generation;
-      _limit?.cancel();
-      unawaited(_levels?.cancel());
-      _levels = null;
-      if (_recording) {
-        setState(() {
-          _recording = false;
-          _working = true;
-        });
-        unawaited(
-          _recorder!.cancel().catchError((Object _) {}).whenComplete(() async {
-            await _removeFile();
-            if (mounted) {
-              setState(() => _working = false);
-              widget.onActivity?.call(false);
-              widget.onPhase?.call(VoiceInputPhase.idle);
-            }
-          }),
-        );
-      }
-    }
+    if (!_foreground) _cancelCapture();
+  }
+
+  void _cancelCapture() {
+    ++_generation;
+    _limit?.cancel();
+    unawaited(_levels?.cancel());
+    _levels = null;
+    if (!_recording) return;
+    setState(() {
+      _recording = false;
+      _working = true;
+    });
+    unawaited(
+      _recorder!.cancel().catchError((Object _) {}).whenComplete(() async {
+        await _removeFile();
+        if (mounted) {
+          setState(() => _working = false);
+          widget.onActivity?.call(false);
+          widget.onPhase?.call(VoiceInputPhase.idle);
+        }
+      }),
+    );
   }
 
   @override

@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import 'reading_text.dart';
+
 typedef Json = Map<String, dynamic>;
 
 const worldLensUrl = 'https://worldlens-demo.francecentral.cloudapp.azure.com';
@@ -179,7 +181,7 @@ class Answer {
   Answer(this.json);
   final Json json;
   String get id => json['id'] as String;
-  String get text => json['answer'] as String;
+  String get text => plainReadingNotice(json['answer'] as String);
   String get question => json['question'] as String;
   String? get language => json['language'] as String?;
   String? get analysisId => json['analysis_id'] as String?;
