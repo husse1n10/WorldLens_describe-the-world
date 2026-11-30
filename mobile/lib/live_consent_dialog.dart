@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 typedef LiveConsent = ({
   bool shareWithAdmin,
+  bool shareQuestionAudio,
   String? azureReadingConsent,
   bool? cloudVoiceConsent,
 });
@@ -12,6 +13,7 @@ class LiveConsentDialog extends StatefulWidget {
     required this.consentText,
     required this.canShareWithAdmin,
     required this.requiresCloudConsent,
+    this.canShareQuestionAudio = false,
     this.azureReadingVersion,
     this.azureLiveVersion,
     this.offerAzureSpeech = false,
@@ -19,7 +21,7 @@ class LiveConsentDialog extends StatefulWidget {
   });
 
   final String consentText;
-  final bool canShareWithAdmin, requiresCloudConsent;
+  final bool canShareWithAdmin, requiresCloudConsent, canShareQuestionAudio;
   final String? azureReadingVersion, azureLiveVersion;
   final bool offerAzureSpeech, offerGoogleVoice;
 
@@ -29,6 +31,7 @@ class LiveConsentDialog extends StatefulWidget {
 
 class _LiveConsentDialogState extends State<LiveConsentDialog> {
   bool _shareWithAdmin = false;
+  bool _shareQuestionAudio = false;
   bool _cloudAgreed = false;
   String? _azureVersion;
 
@@ -44,6 +47,7 @@ class _LiveConsentDialogState extends State<LiveConsentDialog> {
     final offerCloudVoice = widget.offerAzureSpeech || widget.offerGoogleVoice;
     void start(bool? cloudVoiceConsent) => Navigator.pop<LiveConsent>(context, (
       shareWithAdmin: _shareWithAdmin,
+      shareQuestionAudio: _shareQuestionAudio,
       azureReadingConsent: _azureVersion,
       cloudVoiceConsent: cloudVoiceConsent,
     ));
@@ -79,6 +83,7 @@ class _LiveConsentDialogState extends State<LiveConsentDialog> {
                   setState(() => _cloudAgreed = value == true),
             ),
           if (widget.canShareWithAdmin ||
+              widget.canShareQuestionAudio ||
               readingVersion != null ||
               liveVersion != null)
             ExpansionTile(
@@ -97,6 +102,19 @@ class _LiveConsentDialogState extends State<LiveConsentDialog> {
                     value: _shareWithAdmin,
                     onChanged: (value) =>
                         setState(() => _shareWithAdmin = value == true),
+                  ),
+                if (widget.canShareQuestionAudio)
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text(
+                      'Share microphone during voice questions',
+                    ),
+                    subtitle: const Text(
+                      'Authorized dashboard viewers can hear the room while you record a question or object name. Ask everyone before enabling this.',
+                    ),
+                    value: _shareQuestionAudio,
+                    onChanged: (value) =>
+                        setState(() => _shareQuestionAudio = value == true),
                   ),
                 if (readingVersion != null)
                   CheckboxListTile(

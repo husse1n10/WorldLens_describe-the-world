@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 const startLabel = 'Everyone agrees. Start camera.';
 const declineLabel = 'No / I’m unsure';
 const shareLabel = 'Share this session with a dashboard administrator';
+const micLabel = 'Share microphone during voice questions';
 const readLabel = 'Allow Azure to read signs in this session';
 const describeLabel = 'Allow Azure to describe scenes and read signs';
 
@@ -13,6 +14,7 @@ Future<void> openDialog(
   ValueChanged<LiveConsent?> onResult, {
   bool requiresCloudConsent = false,
   bool offerCloudVoice = false,
+  bool canShareQuestionAudio = false,
   double textScale = 1,
 }) async {
   await tester.pumpWidget(
@@ -32,6 +34,7 @@ Future<void> openDialog(
                 builder: (_) => LiveConsentDialog(
                   consentText: 'Ask for permission before sending video. The server covers detected faces before saving useful frames.',
                   canShareWithAdmin: true,
+                  canShareQuestionAudio: canShareQuestionAudio,
                   requiresCloudConsent: requiresCloudConsent,
                   offerAzureSpeech: offerCloudVoice,
                   offerGoogleVoice: offerCloudVoice,
@@ -94,6 +97,7 @@ void main() {
 
     expect(result, (
       shareWithAdmin: false,
+      shareQuestionAudio: false,
       azureReadingConsent: null,
       cloudVoiceConsent: null,
     ));
@@ -126,9 +130,26 @@ void main() {
     await tester.pumpAndSettle();
     expect(result, (
       shareWithAdmin: true,
+      shareQuestionAudio: false,
       azureReadingConsent: 'scenes',
       cloudVoiceConsent: null,
     ));
+  });
+
+  testWidgets('Microphone sharing is a separate opt-in', (tester) async {
+    LiveConsent? result;
+    await openDialog(tester, (value) => result = value,
+        canShareQuestionAudio: true);
+    await tester.tap(find.text('Optional settings'));
+    await tester.pumpAndSettle();
+    final mic = find.widgetWithText(CheckboxListTile, micLabel);
+    expect(tester.widget<CheckboxListTile>(mic).value, isFalse);
+    await tester.ensureVisible(mic);
+    await tester.tap(mic);
+    await tester.tap(find.text(startLabel));
+    await tester.pumpAndSettle();
+    expect(result?.shareQuestionAudio, isTrue);
+    expect(result?.shareWithAdmin, isFalse);
   });
 
   testWidgets('Both actions fit with doubled text on a small screen', (
@@ -179,6 +200,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(result, (
       shareWithAdmin: false,
+      shareQuestionAudio: false,
       azureReadingConsent: null,
       cloudVoiceConsent: null,
     ));

@@ -222,6 +222,7 @@ class WebRTCOffer(BaseModel):
     sdp: str = Field(min_length=1, max_length=100000)
     type: Literal["offer"] = "offer"
     role: Literal["publisher", "viewer"] = "publisher"
+    share_question_audio: bool = Field(default=False, strict=True)
     options: ScanOptions = Field(default_factory=ScanOptions)
 
 

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Camera, CirclePlay, ShieldCheck, Square } from 'lucide-react';
 import { api, errorText, isAccessError, previewFrame, sessionPath, type Capabilities, type Session } from './api';
+import { LiveQuestionAudio } from './LiveQuestionAudio';
 
 interface Connection {
   peer?: RTCPeerConnection;
@@ -192,6 +193,8 @@ export function LiveView({session, token, capabilities, onAccessLost}: {
       {live && <button className="button quiet small" onClick={stop}><Square size={13}/> Close live view</button>}
       {!live && opening && <button className="button quiet small" onClick={stop}>Cancel connection</button>}
     </footer>
+    {session.streaming && session.question_audio && <LiveQuestionAudio
+      key={session.id} id={session.id} token={token} onAccessLost={onAccessLost}/>}
     {failure && <p className="inline-error" role="alert">{failure}</p>}
   </section>;
 }

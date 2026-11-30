@@ -48,6 +48,7 @@ from .consent import (
 )
 from .deletion import queue_deletion, retry_deletions
 from .image_processing import sign_retry_hint
+from .live_audio import register_question_audio
 from .media import MAX_AUDIO_BYTES, MAX_IMAGE_BYTES, normalize_audio, normalize_image
 from .memory import needs_selection, retrieve
 from .middleware import RequestMiddleware
@@ -314,6 +315,7 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             "languages": ["en", "fr"] if cfg.ai_mode in ("local", "hf_space") else ["en", "ar", "fr"],
             "scan_modes": ["describe", "read", "find"],
             "webrtc": True,
+            "question_audio": accounts is not None,
             "webrtc_turn": bool(cfg.webrtc_turn_host),
             "consent_required": True,
             "cloud_processing": cfg.ai_mode in ("hf_space", "remote"),
@@ -450,6 +452,8 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
         if jpeg is None:
             return Response(status_code=204, headers=headers)
         return Response(jpeg, media_type="image/jpeg", headers=headers)
+
+    register_question_audio(app, hub, authorize)
 
     @app.get("/sessions/{identifier}/ice", dependencies=auth)
     def stream_ice(identifier: UUID, actor=Depends(authorize), db=Depends(get_db)):
