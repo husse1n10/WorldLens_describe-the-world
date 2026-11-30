@@ -143,7 +143,7 @@ class _WorldLensSignInState extends State<WorldLensSignIn> {
           ),
         TextButton(
           onPressed: busy ? null : widget.onLocal,
-          child: const Text('Local server or demo'),
+          child: const Text('Advanced setup'),
         ),
       ],
     );
@@ -159,12 +159,11 @@ class WorldLensActions extends StatelessWidget {
     required this.find,
     required this.photo,
     this.signHint,
-    this.findHint,
     this.photoHint,
   });
   final VoidCallback? readSign, find, photo;
   final VoidCallback ask, live;
-  final String? signHint, findHint, photoHint;
+  final String? signHint, photoHint;
 
   @override
   Widget build(BuildContext context) => ListView(
@@ -177,29 +176,28 @@ class WorldLensActions extends StatelessWidget {
           children: [
             _HomeAction(
               icon: Icons.center_focus_strong_outlined,
-              title: 'Live session',
-              detail: 'Start the camera to describe surroundings or ask for help by voice.',
+              title: 'Describe what’s ahead',
+              detail: 'Turn on the camera and ask about what it sees.',
               action: live,
               primary: true,
             ),
             _HomeAction(
+              icon: Icons.search,
+              title: 'Find an object',
+              detail: 'Say what you’re looking for and hear where it appears.',
+              action: find,
+            ),
+            _HomeAction(
               icon: Icons.document_scanner_outlined,
-              title: 'Read a sign',
-              detail:
-                  signHint ?? 'Point your camera at text and hear it aloud.',
+              title: 'Read text',
+              detail: signHint ?? 'Point your camera at text and hear it aloud.',
               action: readSign,
             ),
             _HomeAction(
               icon: Icons.graphic_eq,
-              title: 'Ask a question',
+              title: 'Ask about a photo',
               detail: 'Ask about a photo or a recent camera view.',
               action: ask,
-            ),
-            _HomeAction(
-              icon: Icons.search,
-              title: 'Find an object',
-              detail: findHint ?? 'Choose an object and hear where it appears.',
-              action: find,
             ),
             _HomeAction(
               icon: Icons.photo_library_outlined,

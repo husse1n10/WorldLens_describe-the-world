@@ -5,6 +5,21 @@ final _arabic = RegExp(
 );
 final _latin = RegExp(r'[A-Za-z\u00C0-\u024F]');
 
+String plainReadingNotice(String text) {
+  const notices = {
+    'Detected text (may contain OCR errors):':
+        'Here’s what I could read. Some words may be wrong.',
+    'Texte détecté (peut contenir des erreurs d’OCR) :':
+        'Voici ce que j’ai pu lire. Certains mots peuvent être incorrects.',
+  };
+  for (final notice in notices.entries) {
+    if (text.startsWith(notice.key)) {
+      return notice.value + text.substring(notice.key.length);
+    }
+  }
+  return text;
+}
+
 List<({String text, String language})> readingParts(
   String text,
   String language,

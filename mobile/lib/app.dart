@@ -5,6 +5,7 @@ import 'package:image/image.dart' as imaging;
 import 'dart:async';
 
 import 'package:flutter_tts/flutter_tts.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -157,7 +158,7 @@ class _WorldHomeState extends State<WorldHome> with WidgetsBindingObserver {
     _localMode =
         widget.startInLocalMode ||
         (!store.settings.demo && !store.cloudAccount);
-    if (_localMode || store.cloudAccount) _tab = live;
+    if (_localMode) _tab = live;
     _wasConnected = store.connected;
     _wasConsented = store.consented;
     WidgetsBinding.instance.addObserver(this);
@@ -187,7 +188,6 @@ class _WorldHomeState extends State<WorldHome> with WidgetsBindingObserver {
       _stopSpeech();
     }
     _wasConsented = store.consented;
-    if (store.connected && !_wasConnected && !_localMode) _tab = live;
     _wasConnected = store.connected;
     if (!identical(_lastSettings, store.settings)) {
       _lastSettings = store.settings;
@@ -303,7 +303,7 @@ class _WorldHomeState extends State<WorldHome> with WidgetsBindingObserver {
     final ticket = ++_speechGeneration;
     setState(() => _speaking = true);
     try {
-      final text =
+      final originalText =
           textOverride ??
           (questionId == "unavailable"
               ? store.answer!.text
@@ -314,6 +314,7 @@ class _WorldHomeState extends State<WorldHome> with WidgetsBindingObserver {
                   style: style,
                   excludeFingerprints: exclude,
                 ));
+      final text = plainReadingNotice(originalText);
       bool active() => mounted && _foreground && ticket == _speechGeneration;
       if (!active()) return;
       final locale = language ?? store.settings.language;
@@ -452,6 +453,13 @@ class _WorldHomeState extends State<WorldHome> with WidgetsBindingObserver {
     _navigate(live);
   }
 
+  void _openFinder() {
+    _openLiveMode(ScanMode.describe);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _tab == live) _livePage.currentState?.openFinder();
+    });
+  }
+
   void _navigate(int page) {
     if (_tab == page) return;
     _stopSpeech();
@@ -509,10 +517,7 @@ class _WorldHomeState extends State<WorldHome> with WidgetsBindingObserver {
         signHint: signReady ? null : unavailable,
         ask: () => _navigate(question),
         live: () => _openLiveMode(ScanMode.describe),
-        find: store.streaming ? null : () => _openLiveMode(ScanMode.find),
-        findHint: store.streaming
-            ? 'Stop the live camera to change modes.'
-            : null,
+        find: _openFinder,
         photo: mediaReady ? () => _navigate(photo) : null,
         photoHint: mediaReady ? null : unavailable,
       ),
@@ -603,7 +608,7 @@ class _WorldHomeState extends State<WorldHome> with WidgetsBindingObserver {
         const SizedBox.shrink(),
     ];
     final cameraOn = store.streaming || _signCamera;
-    final rootPage = store.settings.demo && !_localMode ? home : live;
+    final rootPage = _localMode ? live : home;
     final cameraHome = !showLogin && _tab == live && !store.settings.demo;
     return PopScope(
       canPop: showLogin || _tab == rootPage,
@@ -864,6 +869,15 @@ class _WorldHomeState extends State<WorldHome> with WidgetsBindingObserver {
                 },
               ),
               VoiceLanguagePicker(store: store),
+              if (defaultTargetPlatform == TargetPlatform.android)
+                SwitchListTile(
+                  title: const Text('Hold Volume Up to find an object'),
+                  subtitle: const Text(
+                    'While the live camera is running, hold Volume Up until it vibrates, say the object name, then release.',
+                  ),
+                  value: store.volumeTalkEnabled,
+                  onChanged: store.setVolumeTalkEnabled,
+                ),
               SwitchListTile(
                 title: const Text('Automatic speech'),
                 subtitle: const Text(
@@ -882,8 +896,6 @@ class _WorldHomeState extends State<WorldHome> with WidgetsBindingObserver {
                   value: store.googleVoiceEnabled,
                   onChanged: store.setGoogleVoiceEnabled,
                 ),
-              if (store.useGoogleVoice && _voicePlayback != null)
-                Text(_voicePlayback!),
               OutlinedButton(
                 onPressed: store.streaming
                     ? null
