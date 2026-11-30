@@ -1211,7 +1211,7 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
       onFind: canRecord && !voiceActive
           ? () {
               setState(() => _namingTarget = true);
-              _voiceButton.currentState?.toggleRecording();
+              _voiceButton.currentState?.toggleRecording(objectSearch: true);
             }
           : null,
       primaryAction: live
@@ -1236,7 +1236,6 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
                       });
                       await widget.onCommandSpeech(message);
                     },
-                    finishOnSilence: _namingTarget,
                     onSubmitted: _voiceSubmitted,
                     onTranscribed: (time) => _transcriptionRequestTime = time,
                     onTranscript: _runVoiceCommand,
@@ -1387,7 +1386,6 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
                   beforeRecording: widget.onPauseSpeech,
                   onActivity: _setVoiceActivity,
                   onPhase: _setVoicePhase,
-                  finishOnSilence: _namingTarget,
                   onError: (error) async {
                     if (_canTalk) {
                       setState(() => _voiceMessage = AppStore.friendly(error));

@@ -131,7 +131,7 @@ class VoiceCommand {
     }
     // Anchored verbs prevent incidental words in questions becoming commands.
     final find = RegExp(
-      r"^(?:find|look for|where is|where are|where's|trouve|cherche|ou est|ou sont|ابحث عن|دور علي|دور على|وين|اين)\s+(.+)$",
+      r"^(?:find(?: for)?|look for|where is|where are|where's|trouve|cherche|ou est|ou sont|ابحث عن|دور علي|دور على|وين|اين)\s+(.+)$",
     ).firstMatch(text);
     if (find != null) {
       final target = find.group(1)!.trim();

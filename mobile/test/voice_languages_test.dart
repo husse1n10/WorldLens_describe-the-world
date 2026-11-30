@@ -100,6 +100,25 @@ void main() {
     expect(store.voiceQuestionFallback, 'fr');
   });
 
+  test('Object names use the configured language instead of the last detection', () async {
+    SharedPreferences.setMockInitialValues({});
+    final store = AppStore();
+    addTearDown(store.dispose);
+    store.capabilities = {
+      'voice_language_detection': true,
+      'voice_question_languages': ['en', 'fr', 'ar'],
+    };
+    store.settings = const AppSettings(language: 'en');
+    store.rememberVoiceQuestionLanguage('ar');
+
+    expect(store.voiceQuestionFallback, 'ar');
+    expect(store.objectSearchVoiceLanguage, 'en');
+
+    await store.setVoiceQuestionLanguage('ar');
+    expect(store.objectSearchVoiceLanguage, 'ar');
+    expect(VoiceCommand.parse('Find for a mouse.').target, 'a mouse');
+  });
+
   test('Lebanese Arabic is routed to a description and Arabic speech', () {
     expect(VoiceCommand.parse('شو في قدّامي؟').kind, CommandKind.scan);
     expect(readingParts('أرى كوباً.', 'ar').single.language, 'ar');
