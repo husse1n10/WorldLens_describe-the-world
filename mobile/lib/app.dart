@@ -158,7 +158,7 @@ class _WorldHomeState extends State<WorldHome> with WidgetsBindingObserver {
     _localMode =
         widget.startInLocalMode ||
         (!store.settings.demo && !store.cloudAccount);
-    if (_localMode) _tab = live;
+    if (_localMode || store.cloudAccount) _tab = live;
     _wasConnected = store.connected;
     _wasConsented = store.consented;
     WidgetsBinding.instance.addObserver(this);
@@ -188,6 +188,7 @@ class _WorldHomeState extends State<WorldHome> with WidgetsBindingObserver {
       _stopSpeech();
     }
     _wasConsented = store.consented;
+    if (store.connected && !_wasConnected && !_localMode) _tab = live;
     _wasConnected = store.connected;
     if (!identical(_lastSettings, store.settings)) {
       _lastSettings = store.settings;
@@ -608,7 +609,7 @@ class _WorldHomeState extends State<WorldHome> with WidgetsBindingObserver {
         const SizedBox.shrink(),
     ];
     final cameraOn = store.streaming || _signCamera;
-    final rootPage = _localMode ? live : home;
+    final rootPage = store.settings.demo && !_localMode ? home : live;
     final cameraHome = !showLogin && _tab == live && !store.settings.demo;
     return PopScope(
       canPop: showLogin || _tab == rootPage,

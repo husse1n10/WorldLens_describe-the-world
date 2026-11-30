@@ -1372,7 +1372,7 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
           'memory': 'Memory',
           'gallery': 'Analyze a photo',
           'controls': 'Advanced camera controls',
-          'home': 'Home',
+          'home': 'All features',
         }.entries)
           PopupMenuItem(value: item.key, child: Text(item.value)),
         if (live)
