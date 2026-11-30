@@ -224,6 +224,14 @@ class AppStore extends ChangeNotifier {
     return settings.language;
   }
 
+  String get objectSearchVoiceLanguage {
+    if (voiceQuestionLanguages.contains(voiceQuestionLanguage)) {
+      return voiceQuestionLanguage;
+    }
+    // A single object name gives the recognizer little evidence for language detection.
+    return voiceQuestionLanguages.contains(settings.language) ? settings.language : 'en';
+  }
+
   void rememberVoiceQuestionLanguage(String language) {
     if (detectVoiceQuestionLanguage &&
         voiceQuestionLanguages.contains(language)) {

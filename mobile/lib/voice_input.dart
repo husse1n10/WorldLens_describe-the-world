@@ -28,7 +28,6 @@ class VoiceInputButton extends StatefulWidget {
     this.holdToTalk = false,
     this.liveCamera = false,
     this.speaking = false,
-    this.finishOnSilence = false,
     this.label,
     this.enabled = true,
   });
@@ -41,7 +40,7 @@ class VoiceInputButton extends StatefulWidget {
   final ValueChanged<Duration>? onTranscribed;
   final VoidCallback? beforeRecording;
   final Future<void> Function(Object)? onError;
-  final bool holdToTalk, liveCamera, speaking, finishOnSilence;
+  final bool holdToTalk, liveCamera, speaking;
   final String? label;
   @override
   State<VoiceInputButton> createState() => VoiceInputButtonState();
@@ -52,7 +51,7 @@ class VoiceInputButtonState extends State<VoiceInputButton>
   AudioRecorder? _recorder;
   Timer? _limit;
   StreamSubscription<Amplitude>? _levels;
-  String? _path;
+  String? _path, _objectSearchLanguage;
   bool _recording = false, _working = false, _foreground = true;
   bool _held = false, _usingHold = false, _requestingPermission = false;
   int _generation = 0;
@@ -88,11 +87,11 @@ class VoiceInputButtonState extends State<VoiceInputButton>
 
   void beginHold() => unawaited(_start(hold: true));
 
-  void toggleRecording() {
+  void toggleRecording({bool objectSearch = false}) {
     if (_recording) {
       if (!_usingHold) unawaited(_finish());
     } else {
-      unawaited(_start());
+      unawaited(_start(objectSearch: objectSearch));
     }
   }
 
@@ -101,8 +100,9 @@ class VoiceInputButtonState extends State<VoiceInputButton>
     if (_usingHold) unawaited(_finish());
   }
 
-  Future<void> _start({bool hold = false}) async {
+  Future<void> _start({bool hold = false, bool objectSearch = false}) async {
     if (!_canStart) return;
+    _objectSearchLanguage = objectSearch ? widget.store.objectSearchVoiceLanguage : null;
     _starting = true;
     _usingHold = _held = hold;
     final ticket = ++_generation;
@@ -156,7 +156,7 @@ class VoiceInputButtonState extends State<VoiceInputButton>
       if (widget.holdToTalk) {
         unawaited(HapticFeedback.mediumImpact().catchError((Object _) {}));
       }
-      if (widget.finishOnSilence) {
+      if (objectSearch) {
         DateTime? lastSpeech;
         _levels = _recorder!
             .onAmplitudeChanged(const Duration(milliseconds: 200))
@@ -218,12 +218,14 @@ class VoiceInputButtonState extends State<VoiceInputButton>
       }
       final bytes = await File(path).readAsBytes();
       if (!mounted || !_foreground || ticket != _generation) return;
+      final objectSearchLanguage = _objectSearchLanguage;
       final transcription = Stopwatch()..start();
       final transcript = await api.transcribe(
         bytes,
         sessionId: session,
-        fallbackLanguage: widget.store.voiceQuestionFallback,
-        detectLanguage: widget.store.detectVoiceQuestionLanguage,
+        fallbackLanguage: objectSearchLanguage ?? widget.store.voiceQuestionFallback,
+        detectLanguage: objectSearchLanguage == null &&
+            widget.store.detectVoiceQuestionLanguage,
         azureSpeech: widget.store.useAzureSpeech,
       );
       transcription.stop();
@@ -234,7 +236,9 @@ class VoiceInputButtonState extends State<VoiceInputButton>
           !identical(settings, widget.store.settings)) {
         return;
       }
-      widget.store.rememberVoiceQuestionLanguage(transcript.language);
+      if (objectSearchLanguage == null) {
+        widget.store.rememberVoiceQuestionLanguage(transcript.language);
+      }
       widget.onTranscribed?.call(transcription.elapsed);
       await widget.onTranscript(transcript);
     } catch (e) {
