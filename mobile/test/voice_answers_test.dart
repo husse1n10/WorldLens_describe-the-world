@@ -48,6 +48,22 @@ void main() {
     expect(VoiceCommand.refersToMemory(question), isTrue);
     final query = VoiceMemoryQuestion.parse(question)!;
     final api = client((request) async {
+      if (request.method == 'POST') {
+        expect(request.url.path, '/questions');
+        final body = jsonDecode(request.body) as Json;
+        if (body['session_id'] != null) {
+          expect(body['question'], contains('earlier'));
+          return http.Response(jsonEncode({'outcome': 'no_evidence'}), 200);
+        }
+        expect(
+          frames.map((frame) => frame['id']),
+          contains(body['analysis_id']),
+        );
+        return http.Response(
+          jsonEncode({'analysis_id': body['analysis_id'], 'answer': 'No.'}),
+          200,
+        );
+      }
       expect(request.method, 'GET');
       expect(request.url.path, '/history');
       expect(request.url.queryParameters['session_id'], 'mine');
@@ -80,6 +96,204 @@ void main() {
       'box',
     );
   });
+
+  test('a tree in an older capture is found after the scene changes', () async {
+    final frames = [
+      frame('road', 'Empty street.'),
+      frame('tree', 'Trees line a garden path.', secondsAgo: 154),
+      frame('kitchen', 'Kitchen cupboards.', secondsAgo: 208),
+    ];
+    for (final question in [
+      'Did I passed by a tree?',
+      'Was there a tree before?',
+      'Did we walk past a tree earlier?',
+    ]) {
+      final answer = await recall(question, frames);
+      expect(answer.analysisId, 'tree');
+      expect(answer.text, startsWith('Yes'));
+    }
+  });
+
+  test(
+    'five captures return both earlier signs with their own times',
+    () async {
+      final answer = await recall('What did the sign say earlier?', [
+        frame('garden', 'A garden.'),
+        frame(
+          'stop',
+          'A sign beside the road.',
+          text: ['STOP'],
+          secondsAgo: 120,
+        ),
+        frame('tree', 'A tree.', secondsAgo: 70),
+        frame(
+          'parking',
+          'A street sign.',
+          text: ['No Parking'],
+          secondsAgo: 180,
+        ),
+        frame('hall', 'A hallway.', secondsAgo: 100),
+      ]);
+      expect(answer.text, contains('2 minutes ago, “STOP”'));
+      expect(answer.text, contains('3 minutes ago, “No Parking”'));
+    },
+  );
+
+  test(
+    'reads the door just passed using the same photo endpoint as Memory',
+    () async {
+      const question = 'What was written on the door I just passed?';
+      final query = VoiceMemoryQuestion.parse(question)!;
+      expect(query.subject, 'door');
+      final asked = <String>[];
+      final api = client((request) async {
+        if (request.method == 'GET') {
+          return http.Response(
+            jsonEncode({
+              'items': [
+                frame('road', 'A road sign.', text: ['STOP']),
+                frame(
+                  'older',
+                  'A blue door.',
+                  text: ['Main Office'],
+                  secondsAgo: 120,
+                ),
+                frame('door', 'A door with a handle.', secondsAgo: 60),
+              ],
+            }),
+            200,
+          );
+        }
+        final body = jsonDecode(request.body) as Json;
+        expect(body['session_id'], isNull);
+        asked.add(body['analysis_id'] as String);
+        return http.Response(
+          jsonEncode({'analysis_id': 'door', 'answer': 'Room 204.'}),
+          200,
+        );
+      });
+      final answer = await query.answer(
+        api,
+        'mine',
+        question,
+        'en',
+        askedAt,
+        current: () => true,
+      );
+      expect(asked, ['door']);
+      expect(answer.text, 'Room 204.');
+      expect(answer.analysisId, 'door');
+    },
+  );
+
+  test('checks a candidate photo when its caption omitted the tree', () async {
+    const question = 'Did I pass a tree?';
+    final api = client((request) async {
+      if (request.method == 'GET') {
+        return http.Response(
+          jsonEncode({
+            'items': [frame('path', 'A path in a garden.')],
+          }),
+          200,
+        );
+      }
+      final body = jsonDecode(request.body) as Json;
+      if (body.containsKey('session_id')) {
+        return http.Response(
+          jsonEncode({
+            'outcome': 'needs_selection',
+            'candidates': [
+              {'id': 'inaccessible'},
+              {'id': 'path'},
+            ],
+          }),
+          200,
+        );
+      }
+      expect(body['analysis_id'], 'path');
+      expect(body['question'], contains('a tree visible'));
+      return http.Response(
+        jsonEncode({'analysis_id': 'path', 'answer': 'Yes.'}),
+        200,
+      );
+    });
+    final answer = await VoiceMemoryQuestion.parse(question)!
+        .answer(api, 'mine', question, 'en', askedAt, current: () => true);
+    expect(answer.text, startsWith('Yes'));
+    expect(answer.analysisId, 'path');
+  });
+
+  test(
+    'only personal recent captures qualify after the camera restarts',
+    () async {
+      const question = 'Did I pass a tree before?';
+      final api = client((request) async {
+        if (request.url.path == '/sessions/other') {
+          return http.Response('{"can_manage":false}', 200);
+        }
+        if (request.url.path == '/sessions/previous') {
+          return http.Response('{"can_manage":true}', 200);
+        }
+        expect(request.url.path, '/history');
+        expect(request.url.queryParameters.containsKey('session_id'), isFalse);
+        return http.Response(
+          jsonEncode({
+            'items': [
+              frame('other-tree', 'A tree.', session: 'other'),
+              frame(
+                'my-tree',
+                'A tree by the road.',
+                session: 'previous',
+                secondsAgo: 130,
+              ),
+            ],
+          }),
+          200,
+        );
+      });
+      final answer = await VoiceMemoryQuestion.parse(question)!.answer(
+        api,
+        'mine',
+        question,
+        'en',
+        askedAt,
+        current: () => true,
+        includeOwnEarlierSessions: true,
+      );
+      expect(answer.analysisId, 'my-tree');
+    },
+  );
+
+  test(
+    'asks about the color of the saved object after the view changes',
+    () async {
+      const question = 'What color was the box I just passed?';
+      expect(VoiceCommand.refersToMemory(question), isTrue);
+      final api = client((request) async {
+        if (request.method == 'GET') {
+          return http.Response(
+            jsonEncode({
+              'items': [
+                frame('car', 'A green car.'),
+                frame('box', 'A cardboard box.', secondsAgo: 90),
+              ],
+            }),
+            200,
+          );
+        }
+        final body = jsonDecode(request.body) as Json;
+        expect(body['analysis_id'], 'box');
+        expect(body['question'], 'what color is the box');
+        return http.Response(
+          jsonEncode({'analysis_id': 'box', 'answer': 'Brown.'}),
+          200,
+        );
+      });
+      final answer = await VoiceMemoryQuestion.parse(question)!
+          .answer(api, 'mine', question, 'en', askedAt, current: () => true);
+      expect(answer.text, 'Brown.');
+    },
+  );
 
   test('live overview uses the detailed saved description and adds distinct objects', () async {
     final api = client((_) async => throw StateError('No new analysis needed'));

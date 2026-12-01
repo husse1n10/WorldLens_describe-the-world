@@ -57,7 +57,7 @@ class FakeApi extends WorldApi {
   Future<Answer> ask(String id, String q, {String? language}) =>
       (pendingAnswer = Completer()).future;
   @override
-  Future<Answer> askMemory(String sessionId, String question, {String? language}) =>
+  Future<Answer> askMemory(String sessionId, String question, {String? language, int recentSeconds = 300}) =>
       (pendingAnswer = Completer()).future;
   @override
   Future<Analysis> save(String id, bool saved) {

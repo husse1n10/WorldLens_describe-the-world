@@ -74,14 +74,16 @@ class VoiceCommand {
       !_photoRequests.contains(_requestText(value));
 
   static String memoryQuestionText(String value) => _requestText(value)
-      .replaceFirst(RegExp(r'^(?:earlier|previously)[, ]+'), '')
-      .replaceFirst(RegExp(r'\s+(?:from before|earlier|previously|before|back there)$'), '');
+      .replaceFirst(RegExp(r'^(?:earlier|previously|before(?: that)?)[, ]+'), '')
+      .replaceFirst(RegExp(r'[, ]+(?:(?:a (?:few|couple of) |a |one |two |three |\d+ )?(?:minutes?|seconds?|moments?) ago|(?:from )?before(?: that)?|earlier|previously|back there|just now)$'), '')
+      .replaceFirst(RegExp(r'\s+(?:(?:that|which)\s+)?(?:i|we)\s+(?:had\s+)?(?:just\s+)?(?:passed(?: by)?|walked (?:by|past)|saw|went past)$'), '')
+      .trim();
 
   static bool refersToMemory(String value) {
     final text = _requestText(value);
     return RegExp(
-      r"\b(?:earlier|previous|the last|ago|i saw|i passed|previously|saved|remember|avant|dernier|derniere|tout a l.heure|j.ai vu|enregistree?)\b|"
-      r"^(?:did i (?:see|pass(?:ed)?(?: by| past)?|walk(?:ed)? (?:by|past))\b|"
+      r"\b(?:earlier|previous|the last|ago|(?:i|we) (?:just )?(?:saw|passed|walked past)|previously|saved|remember|back there|avant|dernier|derniere|tout a l.heure|j.ai vu|enregistree?)\b|"
+      r"\bbefore(?:\s+(?:that|this|now))?$|^before[, ]|\bbefore (?:i|we)\b|^(?:what colou?r (?:was|were)|what did (?:i|we) see|was there|were there|have (?:i|we|you) (?:seen|passed)|did (?:i|we|you) (?:just )?(?:see|pass(?:ed)?(?: by| past)?|walk(?:ed)? (?:by|past))\b|"
       r"(?:what|which words?|what text) (?:was|were) (?:written|printed)\b|what did .+ (?:say|read)(?:\s|$)|"
       r"(?:qu.est-ce qui|qu.etait-il|que) (?:etait )?ecrit\b|(?:ai-je|est-ce que j.ai) (?:vu|passe)\b)|"
       r'قبل شوي|من شوي|من قبل|الصورة السابقة|الصورة اللي قبل|اخر صورة|اللافتة السابقة|^(?:شو|ماذا|ما) كان مكتوب|^هل (?:رايت|مررت)',

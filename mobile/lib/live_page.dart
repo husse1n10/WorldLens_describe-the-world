@@ -682,41 +682,13 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
           choices.question,
           language: choices.language ?? language,
         );
-      } else if (latestMemory) {
-        final frames = await api.recentHistory('');
-        if (!current()) return;
-        Analysis? latest;
-        final now = DateTime.now();
-        for (final frame in frames) {
-          if (!frame.isSceneCapture || !frame.availableAt(now)) continue;
-          if (latest == null || frame.capturedAt.isAfter(latest.capturedAt)) {
-            latest = frame;
-          }
-        }
-        if (latest == null) {
-          await speak(localized(
-            'There is no scene description in Memory yet.',
-            'Aucune description de scène n’est encore enregistrée.',
-            'لا يوجد وصف مشهد في الذاكرة بعد.',
-          ));
-          return;
-        }
-        frameCapturedAt = latest.capturedAt;
-        answer = Answer.fromCapture(latest, request);
       } else if (!useCamera) {
-        final storedQuestion = VoiceMemoryQuestion.parse(question);
-        if (storedQuestion != null) {
-          answer = await storedQuestion.answer(
-            api, session, question, language, askedAt, current: current,
-          );
-        } else {
-          // The legacy OCR route can use the live camera unless the past is explicit.
-          answer = await api.askMemory(session, '$question (earlier)', language: language);
-        }
-        if (answer.analysisId == null ||
-            const {'no_evidence', 'needs_selection'}.contains(answer.json['outcome'])) {
-          answer = unknownMemoryAnswer(question, language);
-        }
+        final storedQuestion = VoiceMemoryQuestion.parse(question)!;
+        answer = await storedQuestion.answer(
+          api, session, question, language, askedAt, current: current,
+          includeOwnEarlierSessions: store.cloudAccount,
+        );
+        frameCapturedAt = answer.capturedAt;
       } else if (!sceneOverview && store.capabilities['live_voice_commands'] == true) {
         answer = await api.askCurrentScene(session, question, language: language);
       } else {

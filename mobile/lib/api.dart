@@ -223,19 +223,23 @@ class WorldApi {
     return (data['items'] as List).map((e) => Analysis(e as Json)).toList();
   }
 
-  Future<List<Analysis>> recentMemoryPage(String sessionId, int offset) async {
+  Future<List<Analysis>> recentMemoryPage(String? sessionId, int offset) async {
+    final scope = sessionId == null ? '' : 'session_id=$sessionId&';
     final data = await _get(
-      '/history?session_id=$sessionId&recent=true&limit=100&offset=$offset',
+      '/history?${scope}recent=true&limit=100&offset=$offset',
     ) as Json;
     return (data['items'] as List).map((e) => Analysis(e as Json)).toList();
   }
 
-  Future<Answer> askMemory(String sessionId, String question, {String? language}) async => Answer(
+  Future<bool> ownsMemorySession(String sessionId) async =>
+      (await _get('/sessions/$sessionId') as Json)['can_manage'] == true;
+
+  Future<Answer> askMemory(String sessionId, String question, {String? language, int recentSeconds = 300}) async => Answer(
     await _post('/questions', {
       'session_id': sessionId,
       'question': question,
       'language': language ?? settings.language,
-      'recent_seconds': 300,
+      'recent_seconds': recentSeconds,
     }),
   );
   Future<Answer> askCurrentScene(String sessionId, String question, {String? language}) async =>

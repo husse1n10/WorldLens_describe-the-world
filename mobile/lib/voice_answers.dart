@@ -183,15 +183,22 @@ Future<Answer> answerLiveOverview(
 }
 
 class VoiceMemoryQuestion {
-  const VoiceMemoryQuestion(this.subject, {required this.reading});
+  const VoiceMemoryQuestion(
+    this.subject, {
+    required this.reading,
+    this.detail = false,
+    this.hasDetailSubject = false,
+  });
 
   final String subject;
   final bool reading;
+  final bool detail;
+  final bool hasDetailSubject;
 
   static VoiceMemoryQuestion? parse(String question) {
     final text = VoiceCommand.memoryQuestionText(question);
     final reading = RegExp(
-      r'^(?:(?:what|which words?|what text) (?:was|were) (?:written|printed)(?: (?:on|in|over|above) (.+))?|'
+      r'^(?:(?:what|which words?|what text) (?:was|were|is) (?:written|printed)(?: (?:on|in|over|above) (.+))?|'
       r'what did (.+) (?:say|read)|(?:qu.est-ce qui|qu.etait-il|que) (?:etait )?ecrit(?: (?:sur|dans) (.+))?|'
       r'(?:شو|ماذا|ما) كان مكتوب(?: (?:على|علي|عال|ع) (.+))?)$',
     ).firstMatch(text);
@@ -202,18 +209,32 @@ class VoiceMemoryQuestion {
       );
     }
     final sighting = RegExp(
-      r'^(?:did i (?:see|pass(?:ed)?(?: by| past)?|walk(?:ed)? (?:by|past))|'
+      r'^(?:did (?:i|we|you) (?:just )?(?:see|pass(?:ed)?(?: by| past)?|walk(?:ed)? (?:by|past))|'
+      r'have (?:i|we|you) (?:seen|passed(?: by)?)|was there|were there|'
       r'(?:ai-je|est-ce que j.ai) (?:vu|passe(?: devant)?)|هل (?:رايت|مررت(?: بجانب)?)) (.+)$',
     ).firstMatch(text);
-    return sighting == null
-        ? null
-        : VoiceMemoryQuestion(_subject(sighting[1]), reading: false);
+    if (sighting != null) {
+      return VoiceMemoryQuestion(_subject(sighting[1]), reading: false);
+    }
+    if (!VoiceCommand.refersToMemory(question) &&
+        !VoiceCommand.asksForMemoryOverview(question)) {
+      return null;
+    }
+    final attribute = RegExp(
+      r'^(?:what colou?r (?:was|were|is)|where (?:was|were)|describe|what did) (.+?)(?: look like)?$',
+    ).firstMatch(text);
+    return VoiceMemoryQuestion(
+      _subject(attribute?[1] ?? text),
+      reading: false,
+      detail: true,
+      hasDetailSubject: attribute != null,
+    );
   }
 
   static String _subject(String? value) {
-    final subject = (value ?? '').replaceFirst(
+    final subject = VoiceCommand.memoryQuestionText(value ?? '').replaceFirst(
       RegExp(
-        r"^(?:the|an?|my|this|that|some|le|la|les|un|une|des|du)\s+|^l'|^ال",
+        r"^(?:the|an?|any|my|this|that|some|le|la|les|un|une|des|du)\s+|^l'|^ال",
       ),
       '',
     );
@@ -229,16 +250,29 @@ class VoiceMemoryQuestion {
           'ذلك',
         }.contains(subject)
         ? ''
-        : subject.trim();
+        : subject.trim().replaceFirst(
+            RegExp(r'^(?:last|previous|latest)\s+'),
+            '',
+          );
   }
 
   bool _shows(Analysis frame) {
-    final caption = frame.isSceneCapture ? frame.liveDescription : '';
-    if (_mentions(caption, subject)) return true;
+    // A label printed on a sign isn't a sighting of the object it names.
+    final caption = frame.liveDescription.replaceAll(
+      RegExp(
+        r'''[“"][^”"]*[”"]|\b(?:reads?|says?|labelled|labeled)\s+[^.!?]+''',
+        caseSensitive: false,
+      ),
+      '',
+    );
+    final useCaption =
+        frame.scanOptions['mode'] != 'find' ||
+        frame.findResult['status'] == 'found';
+    if (useCaption && _mentions(caption, subject)) return true;
     final color = RegExp(
       r'^(red|blue|green|yellow|orange|purple|pink|white|black|brown|gray|grey|silver) (.+)$',
     ).firstMatch(subject);
-    if (color != null) {
+    if (useCaption && color != null) {
       final property = color[1]!;
       final object = color[2]!;
       if (_mentions(caption, '$object is $property') ||
@@ -250,8 +284,16 @@ class VoiceMemoryQuestion {
       final label = object['label'] as String? ?? '';
       return label.isNotEmpty &&
           (_mentions(label, subject) ||
-              _mentions('$label ${object['detail'] ?? ''}', subject));
+              _mentions('$label ${object['detail'] ?? ''}', subject) ||
+              (color != null &&
+                  _mentions(label, color[2]!) &&
+                  VoiceCommand.normalize(object['detail']?.toString() ?? '') ==
+                      color[1]));
     })) {
+      return true;
+    }
+    if (frame.findResult['status'] == 'found' &&
+        _mentions(frame.findResult['target']?.toString() ?? '', subject)) {
       return true;
     }
     return frame.findings.any(
@@ -266,7 +308,13 @@ class VoiceMemoryQuestion {
     final ocr = frame.items('ocr_evidence');
     final lines =
         (ocr.isEmpty
-                ? frame.texts('readable_text')
+                ? [
+                    ...frame.texts('readable_text'),
+                    ...frame
+                        .items('signs')
+                        .map((item) => item['text'])
+                        .whereType<String>(),
+                  ]
                 : ocr
                       .where((region) => (region['score'] as num? ?? 0) >= .8)
                       .map((region) => region['text'])
@@ -274,7 +322,21 @@ class VoiceMemoryQuestion {
             .map((line) => line.trim())
             .where((line) => line.isNotEmpty)
             .toSet();
-    if (lines.length == 1) return lines.single;
+    if (lines.isEmpty && ocr.isEmpty) {
+      final marker = RegExp(
+        r'''\b(?:reads?|says?|reading|saying|marked|labelled|labeled)\s*[: ,]*[“"]([^”"\n]+)[”"]''',
+        caseSensitive: false,
+      );
+      for (final part in frame.description.split(RegExp(r'[.!?\n]'))) {
+        final quote = marker.firstMatch(part);
+        if (quote == null) continue;
+        final context = part.substring(0, quote.start);
+        if (subject.isEmpty || _mentions(context, subject)) {
+          lines.add(quote[1]!.trim());
+        }
+      }
+    }
+    if (subject.isEmpty) return lines.isEmpty ? null : lines.join(' / ');
     // A scene can include other signs. Only choose among multiple lines when
     // the saved caption explicitly attaches the OCR wording to the subject.
     final tied = lines.where(
@@ -289,7 +351,189 @@ class VoiceMemoryQuestion {
                 _mentions(part, line),
           ),
     );
-    return tied.length == 1 ? tied.single : null;
+    if (tied.length == 1) return tied.single;
+    // Avoid attributing the text on a nearby box or screen to a door.
+    return lines.length == 1 && !_hasCompetingSurface(frame)
+        ? lines.single
+        : null;
+  }
+
+  bool _hasCompetingSurface(Analysis frame) =>
+      RegExp(
+        r'\b(?:doors?|boxes|box|screens?|laptops?|phones?|posters?|bottles?)\b',
+      ).allMatches(VoiceCommand.normalize(frame.description)).any((match) {
+        final surface = match[0]!;
+        return !_mentions(surface, subject) && !_mentions(subject, surface);
+      });
+
+  // Prefer the same evidence the user sees when opening a Memory photo.
+  int _relevance(Analysis frame) {
+    if (subject.isEmpty) return _read(frame) != null ? 3 : 0;
+    if (_shows(frame)) return 3;
+    if (reading &&
+        const {
+          'sign',
+          'label',
+          'notice',
+          'panneau',
+          'لافتة',
+        }.contains(subject) &&
+        frame.items('signs').isNotEmpty) {
+      return 3;
+    }
+    final terms = VoiceCommand.normalize(subject)
+        .split(RegExp(r'[^\p{L}\p{N}]+', unicode: true))
+        .where(
+          (word) =>
+              word.length > 1 &&
+              !const {
+                'what',
+                'which',
+                'where',
+                'were',
+                'was',
+                'the',
+                'there',
+                'did',
+                'see',
+                'just',
+                'with',
+                'near',
+                'beside',
+                'next',
+                'to',
+                'on',
+                'in',
+                'of',
+                'me',
+                'my',
+                'look',
+                'like',
+                'behind',
+                'front',
+                'and',
+                'how',
+                'many',
+                'before',
+                'red',
+                'blue',
+                'green',
+                'black',
+                'white',
+                'yellow',
+                'brown',
+                'orange',
+              }.contains(word),
+        )
+        .toSet();
+    final evidence = [
+      frame.description,
+      ...frame.items('objects').map((o) => o['label'] ?? ''),
+    ].join(' ');
+    return terms.any((word) => _mentions(evidence, word)) ? 1 : 0;
+  }
+
+  static Future<Map<String, Analysis>> _loadFrames(
+    WorldApi api,
+    String session,
+    DateTime askedAt,
+    bool Function() current,
+    bool includeOwnEarlierSessions,
+  ) async {
+    final ownership = {session: true};
+    final frames = <String, Analysis>{};
+    for (var offset = 0; current() && offset < 5000; offset += 100) {
+      final page = await api.recentMemoryPage(
+        includeOwnEarlierSessions ? null : session,
+        offset,
+      );
+      for (final frame in page) {
+        final ownerSession = frame.json['session_id'];
+        if (!current()) return {};
+        if (ownerSession is! String ||
+            frame.status != 'completed' ||
+            frame.isDemo ||
+            frame.capturedAt.isAfter(askedAt) ||
+            !frame.availableAt(DateTime.now())) {
+          continue;
+        }
+        if (ownerSession != session && !includeOwnEarlierSessions) continue;
+        if (!ownership.containsKey(ownerSession)) {
+          try {
+            ownership[ownerSession] = await api.ownsMemorySession(ownerSession);
+          } on ApiException catch (error) {
+            if (error.status != 403 && error.status != 404) rethrow;
+            ownership[ownerSession] = false;
+          }
+        }
+        if (ownership[ownerSession] == true) frames[frame.id] = frame;
+      }
+      if (page.length < 100) break;
+    }
+    return frames;
+  }
+
+  Answer? _storedReading(
+    Iterable<Analysis> matches,
+    String question,
+    String language,
+    DateTime askedAt,
+  ) {
+    final readings = <String, Analysis>{};
+    for (final frame in matches) {
+      final line = _read(frame);
+      if (line == null) continue;
+      if (!readings.keys.any(
+        (old) => old.toLowerCase() == line.toLowerCase(),
+      )) {
+        readings[line] = frame;
+      }
+    }
+    if ((subject.isEmpty || (subject == 'sign' && readings.length > 1)) &&
+        readings.isNotEmpty) {
+      final entries = readings.entries.take(2).toList();
+      final reply = entries
+          .map((entry) {
+            final minutes = askedAt
+                .difference(entry.value.capturedAt)
+                .inMinutes;
+            return _localized(
+              language,
+              minutes == 0
+                  ? 'Just now, “${entry.key}”.'
+                  : 'About $minutes ${minutes == 1 ? 'minute' : 'minutes'} ago, “${entry.key}”.',
+              minutes == 0
+                  ? 'À l’instant, « ${entry.key} ».'
+                  : 'Il y a $minutes min, « ${entry.key} ».',
+              minutes == 0
+                  ? 'منذ لحظات، «${entry.key}».'
+                  : 'قبل $minutes دقائق، «${entry.key}».',
+            );
+          })
+          .join(' ');
+      return Answer.fromCapture(
+        entries.first.value,
+        question,
+        reply: reply,
+        language: language,
+      );
+    }
+    if (readings.length > 1) return unknownMemoryAnswer(question, language);
+    if (readings.isNotEmpty) {
+      final line = readings.keys.single;
+      return Answer.fromCapture(
+        readings.values.single,
+        question,
+        language: language,
+        reply: _localized(
+          language,
+          'I could read “$line” in the earlier frame with the $subject.',
+          'J’ai pu lire « $line » dans l’image précédente avec $subject.',
+          'استطعت قراءة «$line» في الصورة السابقة التي يظهر فيها $subject.',
+        ),
+      );
+    }
+    return null;
   }
 
   Future<Answer> answer(
@@ -299,31 +543,190 @@ class VoiceMemoryQuestion {
     String language,
     DateTime askedAt, {
     required bool Function() current,
+    bool includeOwnEarlierSessions = false,
   }) async {
     final unknown = unknownMemoryAnswer(question, language);
-    if (subject.isEmpty) return unknown;
-    Analysis? source;
-    String? readingText;
-    for (var offset = 0; offset < 5000 && current(); offset += 100) {
-      final frames = await api.recentMemoryPage(session, offset);
+    final frames = await _loadFrames(
+      api,
+      session,
+      askedAt,
+      current,
+      includeOwnEarlierSessions,
+    );
+    if (!current() || frames.isEmpty) return unknown;
+    final recent = frames.values.toList()
+      ..sort((a, b) => b.capturedAt.compareTo(a.capturedAt));
+    final wording = VoiceCommand.memoryQuestionText(question);
+    if (VoiceCommand.asksForMemoryOverview(question) ||
+        const {
+          'what did i see',
+          'what was in front of me',
+          'what did we see',
+        }.contains(wording)) {
+      final scene = recent.where((frame) => frame.isSceneCapture).firstOrNull;
+      if (scene == null) return unknown;
+      if (VoiceCommand.readsLatestMemory(question)) {
+        return Answer.fromCapture(scene, question);
+      }
+      if (scene.language == language) {
+        return Answer.fromCapture(
+          scene,
+          question,
+          reply: scene.liveDescription,
+        );
+      }
+      return answerLiveOverview(api, scene, question, language);
+    }
+    if (subject.isEmpty && !reading) return unknown;
+    final ranks = {for (final frame in recent) frame.id: _relevance(frame)};
+    final matches = recent.where((frame) => ranks[frame.id] == 3).toList();
+    final last = RegExp(r'\b(?:just|last|latest|most recent)\b')
+        .hasMatch(VoiceCommand.normalize(question));
+    Answer sighting(Analysis frame) => Answer.fromCapture(
+      frame,
+      question,
+      language: language,
+      reply: _localized(
+        language,
+        'Yes, an earlier frame shows ${_englishNoun(subject)}.',
+        'Oui, je vois $subject dans une image précédente.',
+        'نعم، أرى $subject في صورة سابقة.',
+      ),
+    );
+    if (matches.isNotEmpty && !reading && !detail) {
+      return sighting(matches.first);
+    }
+
+    if (reading) {
+      final answer = _storedReading(
+        last ? matches.take(1) : matches,
+        question,
+        language,
+        askedAt,
+      );
+      if (answer != null) return answer;
+    }
+
+    // When the caption is incomplete, ask about a protected, saved photo by
+    // analysis ID, exactly as the Memory screen does. Never send a live-photo request.
+    final candidates = <String, Analysis>{
+      for (final frame in (last ? matches.take(1) : matches)) frame.id: frame,
+    };
+    for (final frame in recent.where((frame) => ranks[frame.id] == 1)) {
+      candidates[frame.id] = frame;
+    }
+    if (candidates.isEmpty) {
+      // Semantic retrieval can locate objects omitted from captions. The server can
+      // also return several close photos. Verify them here instead of reading a menu.
+      try {
+        final selection = await api.askMemory(
+          session,
+          '$question (earlier)',
+          language: language,
+          recentSeconds:
+              (DateTime.now().difference(recent.last.capturedAt).inSeconds + 5)
+                  .clamp(10, 86400),
+        );
+        if (!current()) return unknown;
+        final ids = [
+          selection.analysisId,
+          ...((selection.json['candidates'] as List?) ?? [])
+              .whereType<Json>()
+              .map((item) => item['id']),
+        ];
+        for (final id in ids) {
+          final frame = frames[id];
+          if (frame != null) candidates[frame.id] = frame;
+        }
+      } on ApiException catch (error) {
+        // Some server builds can answer a saved photo while semantic retrieval is unavailable.
+        if (!const {404, 422, 501, 503}.contains(error.status)) rethrow;
+      }
+      // If the text index is empty, inspect a few different recent views directly.
+      if (candidates.length < 3 && (!detail || hasDetailSubject)) {
+        final seen = <String>{};
+        final views = recent
+            .where(
+              (frame) =>
+                  frame.description.isEmpty || seen.add(frame.description),
+            )
+            .toList();
+        for (final index in [0, views.length ~/ 2, views.length - 1]) {
+          final frame = views[index];
+          candidates.putIfAbsent(frame.id, () => frame);
+        }
+      }
+    }
+    for (final frame in candidates.values.take(3)) {
       if (!current()) return unknown;
-      for (final frame in frames) {
-        if (frame.json['session_id'] != session ||
-            frame.status != 'completed' ||
-            frame.isDemo ||
-            frame.result['live_question'] == true ||
-            !frame.availableAt(DateTime.now()) ||
-            !frame.capturedAt.isBefore(askedAt) ||
-            !_shows(frame)) {
+      if (!frame.availableAt(DateTime.now())) continue;
+      try {
+        // Re-reading all OCR from an already ambiguous image cannot establish
+        // which surface the words belong to.
+        if (reading &&
+            subject.isNotEmpty &&
+            _read(frame) == null &&
+            _hasCompetingSurface(frame) &&
+            (frame.items('ocr_evidence').isNotEmpty ||
+                frame.texts('readable_text').isNotEmpty)) {
           continue;
         }
-        if (!reading) {
-          final reply = _localized(
+        final needsCheck =
+            (!detail || hasDetailSubject) &&
+            subject.isNotEmpty &&
+            ranks[frame.id] != 3;
+        if (needsCheck) {
+          final prompt = _localized(
             language,
-            'Yes, an earlier frame shows ${_englishNoun(subject)}.',
-            'Oui, je vois $subject dans une image précédente.',
-            'نعم، أرى $subject في صورة سابقة.',
+            'Is ${_englishNoun(subject)} visible in this image?',
+            'Vois-tu $subject sur cette image ?',
+            'هل يظهر $subject في هذه الصورة؟',
           );
+          final check = await api.ask(frame.id, prompt, language: language);
+          if (!current()) return unknown;
+          final text = VoiceCommand.normalize(check.text);
+          final positive =
+              RegExp(r'^(?:yes|oui|نعم)(?:$|[\s,.،])').hasMatch(text) ||
+              _mentions(text, subject);
+          if (check.analysisId != frame.id ||
+              !positive ||
+              RegExp(
+                r"\b(?:no|not|maybe|might|cannot|uncertain|unsure|unclear|unknown|unable|possible|possibly|don.t|can.t|non|pas)\b|لست|لا ",
+              ).hasMatch(text)) {
+            continue;
+          }
+          if (!reading && !detail && frame.availableAt(DateTime.now())) {
+            return sighting(frame);
+          }
+          if (!frame.availableAt(DateTime.now())) continue;
+        }
+        final prompt = reading
+            ? _localized(
+                language,
+                subject.isEmpty
+                    ? 'Read the visible text in this image.'
+                    : 'What is written on the $subject in this image?',
+                'Quel texte est visible sur cette image ?',
+                'ما النص الظاهر في هذه الصورة؟',
+              )
+            : wording
+                  .replaceFirst(RegExp(r'\bwas\b'), 'is')
+                  .replaceFirst(RegExp(r'\bwere\b'), 'are');
+        final result = await api.ask(frame.id, prompt, language: language);
+        if (!current()) return unknown;
+        final reply = result.text.trim();
+        if (result.analysisId == frame.id &&
+            frame.availableAt(DateTime.now()) &&
+            reply.isNotEmpty &&
+            !(reading &&
+                RegExp(
+                  r'^(?:no|non|لا)[.!؟]?$',
+                  caseSensitive: false,
+                ).hasMatch(reply)) &&
+            !RegExp(
+              r"i don.t know|cannot (?:read|tell)|no (?:readable |visible )?text|couldn.t read|je ne sais pas|لا أعرف",
+              caseSensitive: false,
+            ).hasMatch(reply)) {
           return Answer.fromCapture(
             frame,
             question,
@@ -331,35 +734,10 @@ class VoiceMemoryQuestion {
             language: language,
           );
         }
-        final line = _read(frame);
-        if (line == null) continue;
-        if (readingText != null &&
-            readingText.toLowerCase() != line.toLowerCase()) {
-          return unknown;
-        }
-        if (source == null || frame.capturedAt.isAfter(source.capturedAt)) {
-          source = frame;
-          readingText = line;
-        }
+      } on ApiException catch (error) {
+        if (error.status != 404 && error.status != 410) rethrow;
       }
-      if (frames.length < 100) break;
     }
-    if (source == null ||
-        readingText == null ||
-        !source.availableAt(DateTime.now())) {
-      return unknown;
-    }
-    final reply = _localized(
-      language,
-      'I could read “$readingText” in the earlier frame with the $subject.',
-      'J’ai pu lire « $readingText » dans l’image précédente avec $subject.',
-      'استطعت قراءة «$readingText» في الصورة السابقة التي يظهر فيها $subject.',
-    );
-    return Answer.fromCapture(
-      source,
-      question,
-      reply: reply,
-      language: language,
-    );
+    return unknown;
   }
 }
