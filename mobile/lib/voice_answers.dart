@@ -1,3 +1,7 @@
+import 'dart:async';
+
+import 'package:http/http.dart' show ClientException;
+
 import 'api.dart';
 import 'commands.dart';
 import 'models.dart';
@@ -194,6 +198,9 @@ class VoiceMemoryQuestion {
   final bool reading;
   final bool detail;
   final bool hasDetailSubject;
+  static final _uncertainSighting = RegExp(
+    r"\b(?:no|not|without|absent|maybe|might|could|cannot|uncertain|unsure|unclear|unknown|unable|possible|possibly|\w+n't|non|pas|aucun|aucune|sans)\b|لست|لا |لم ",
+  );
 
   static VoiceMemoryQuestion? parse(String question) {
     final text = VoiceCommand.memoryQuestionText(question);
@@ -258,13 +265,19 @@ class VoiceMemoryQuestion {
 
   bool _shows(Analysis frame) {
     // A label printed on a sign isn't a sighting of the object it names.
-    final caption = frame.liveDescription.replaceAll(
-      RegExp(
-        r'''[“"][^”"]*[”"]|\b(?:reads?|says?|labelled|labeled)\s+[^.!?]+''',
-        caseSensitive: false,
-      ),
-      '',
-    );
+    final caption = frame.liveDescription
+        .replaceAll(
+          RegExp(
+            r'''[“"][^”"]*[”"]|\b(?:reads?|says?|labelled|labeled)\s+[^.!?]+''',
+            caseSensitive: false,
+          ),
+          '',
+        )
+        .split(RegExp(r'[.!?؟\n]+'))
+        .where(
+          (part) => !_uncertainSighting.hasMatch(VoiceCommand.normalize(part)),
+        )
+        .join('. ');
     final useCaption =
         frame.scanOptions['mode'] != 'find' ||
         frame.findResult['status'] == 'found';
@@ -579,98 +592,195 @@ class VoiceMemoryQuestion {
     }
     if (subject.isEmpty && !reading) return unknown;
     final ranks = {for (final frame in recent) frame.id: _relevance(frame)};
-    final matches = recent.where((frame) => ranks[frame.id] == 3).toList();
+    final sessions = <String, List<Analysis>>{};
+    for (final frame in recent) {
+      sessions
+          .putIfAbsent(frame.json['session_id'] as String, () => [])
+          .add(frame);
+    }
     final last = RegExp(r'\b(?:just|last|latest|most recent)\b')
         .hasMatch(VoiceCommand.normalize(question));
-    Answer sighting(Analysis frame) => Answer.fromCapture(
-      frame,
-      question,
-      language: language,
-      reply: _localized(
+    // Ask the existing session search for visual matches before using partial
+    // captions. A subject-only visual question also finds a door whose caption
+    // omitted "door". Read its lettering separately once the photo is verified.
+    final search = _searchQuestion(question, language);
+    final checked = <String>{};
+    final unavailable = <String>{};
+    for (final scope in sessions.entries) {
+      if (!current()) return unknown;
+      final views = scope.value;
+      final ranked = await _searchSession(
+        api,
+        scope.key,
+        views,
+        search,
         language,
-        'Yes, an earlier frame shows ${_englishNoun(subject)}.',
-        'Oui, je vois $subject dans une image précédente.',
-        'نعم، أرى $subject في صورة سابقة.',
-      ),
-    );
-    if (matches.isNotEmpty && !reading && !detail) {
-      return sighting(matches.first);
-    }
-
-    if (reading) {
-      final answer = _storedReading(
-        last ? matches.take(1) : matches,
+      );
+      if (ranked == null) {
+        unavailable.add(scope.key);
+        continue;
+      }
+      if (!current()) return unknown;
+      final visible = views.where((frame) => frame.availableAt(DateTime.now()));
+      final exact = visible.where((frame) => ranks[frame.id] == 3).toList();
+      if (exact.isNotEmpty && !reading && !detail) {
+        return _sighting(exact.first, question, language);
+      }
+      if (reading && !last) {
+        // Preserve the chronological readings when the question could refer
+        // to two signs. Similarity order cannot determine which one was read last.
+        final matches = recent.where(
+          (frame) =>
+              !unavailable.contains(frame.json['session_id']) &&
+              ranks[frame.id] == 3 &&
+              frame.availableAt(DateTime.now()),
+        );
+        final answer = _storedReading(matches, question, language, askedAt);
+        if (answer != null &&
+            (answer.analysisId == null ||
+                subject.isEmpty ||
+                subject == 'sign' ||
+                ranked.isEmpty ||
+                ranked.first.id == answer.analysisId)) {
+          return answer;
+        }
+      }
+      final preferred = <String, Analysis>{
+        for (final frame in ranked) frame.id: frame,
+        for (final frame in exact) frame.id: frame,
+      }.values.toList();
+      if (last) preferred.sort((a, b) => b.capturedAt.compareTo(a.capturedAt));
+      final candidates = <String, Analysis>{
+        for (final frame in preferred) frame.id: frame,
+        for (final frame in visible.where((f) => ranks[f.id] == 1))
+          frame.id: frame,
+      };
+      final answer = await _verifyCandidates(
+        api,
+        candidates.values.take(3),
+        ranks,
+        checked,
         question,
         language,
         askedAt,
+        current,
+        last: last,
       );
       if (answer != null) return answer;
     }
+    if (!current() || (detail && !hasDetailSubject)) return unknown;
+    // Older records can lack embeddings and captions. Keep the small, existing
+    // photo fallback only after searching all eligible sessions.
+    final seen = <String>{};
+    final views = recent
+        .where(
+          (frame) =>
+              !unavailable.contains(frame.json['session_id']) &&
+              !checked.contains(frame.id) &&
+              (frame.description.isEmpty || seen.add(frame.description)),
+        )
+        .toList();
+    if (views.isEmpty) return unknown;
+    final sample = {views.first, views[views.length ~/ 2], views.last};
+    return await _verifyCandidates(
+          api,
+          sample,
+          ranks,
+          checked,
+          question,
+          language,
+          askedAt,
+          current,
+          last: last,
+        ) ??
+        unknown;
+  }
 
-    // When the caption is incomplete, ask about a protected, saved photo by
-    // analysis ID, exactly as the Memory screen does. Never send a live-photo request.
-    final candidates = <String, Analysis>{
-      for (final frame in (last ? matches.take(1) : matches)) frame.id: frame,
-    };
-    for (final frame in recent.where((frame) => ranks[frame.id] == 1)) {
-      candidates[frame.id] = frame;
+  String _searchQuestion(String question, String language) {
+    if (detail && !hasDetailSubject) return '$question (earlier)';
+    if (subject.isEmpty) {
+      return _localized(
+        language,
+        'A sign or label with writing (earlier)',
+        'Un panneau ou une étiquette avec une inscription auparavant',
+        'لافتة أو ملصق عليه كتابة من قبل',
+      );
     }
-    if (candidates.isEmpty) {
-      // Semantic retrieval can locate objects omitted from captions. The server can
-      // also return several close photos. Verify them here instead of reading a menu.
-      try {
-        final selection = await api.askMemory(
-          session,
-          '$question (earlier)',
-          language: language,
-          recentSeconds:
-              (DateTime.now().difference(recent.last.capturedAt).inSeconds + 5)
-                  .clamp(10, 86400),
-        );
-        if (!current()) return unknown;
-        final ids = [
-          selection.analysisId,
-          ...((selection.json['candidates'] as List?) ?? [])
-              .whereType<Json>()
-              .map((item) => item['id']),
-        ];
-        for (final id in ids) {
-          final frame = frames[id];
-          if (frame != null) candidates[frame.id] = frame;
-        }
-      } on ApiException catch (error) {
-        // Some server builds can answer a saved photo while semantic retrieval is unavailable.
-        if (!const {404, 422, 501, 503}.contains(error.status)) rethrow;
+    return _localized(
+      language,
+      'Was there ${_englishNoun(subject)} earlier?',
+      'Y avait-il $subject auparavant ?',
+      'هل ظهر $subject من قبل؟',
+    );
+  }
+
+  /// Null means that the source session disappeared or its permission changed.
+  static Future<List<Analysis>?> _searchSession(
+    WorldApi api,
+    String session,
+    List<Analysis> views,
+    String search,
+    String language,
+  ) async {
+    try {
+      final result = await api.askMemory(
+        session,
+        search,
+        language: language,
+        recentSeconds:
+            (DateTime.now().difference(views.last.capturedAt).inSeconds + 5)
+                .clamp(10, 86400),
+      );
+      final byId = {for (final frame in views) frame.id: frame};
+      final ids = {
+        result.analysisId,
+        ...((result.json['candidates'] as List?) ?? []).whereType<Json>().map(
+          (item) => item['id'],
+        ),
+      };
+      return [for (final id in ids) ?byId[id]];
+    } on ApiException catch (error) {
+      if (const {403, 404, 410}.contains(error.status)) return null;
+      if (!const {422, 429, 500, 501, 502, 503, 504}.contains(error.status)) {
+        rethrow;
       }
-      // If the text index is empty, inspect a few different recent views directly.
-      if (candidates.length < 3 && (!detail || hasDetailSubject)) {
-        final seen = <String>{};
-        final views = recent
-            .where(
-              (frame) =>
-                  frame.description.isEmpty || seen.add(frame.description),
-            )
-            .toList();
-        for (final index in [0, views.length ~/ 2, views.length - 1]) {
-          final frame = views[index];
-          candidates.putIfAbsent(frame.id, () => frame);
-        }
-      }
+    } on TimeoutException {
+      // The already loaded protected history can still contain exact evidence.
+    } on ClientException {
+      // A failed similarity lookup need not discard a saved caption or OCR.
     }
-    for (final frame in candidates.values.take(3)) {
-      if (!current()) return unknown;
+    return [];
+  }
+
+  Answer _sighting(Analysis frame, String question, String language) =>
+      Answer.fromCapture(
+        frame,
+        question,
+        language: language,
+        reply: _localized(
+          language,
+          'Yes, an earlier frame shows ${_englishNoun(subject)}.',
+          'Oui, je vois $subject dans une image précédente.',
+          'نعم، أرى $subject في صورة سابقة.',
+        ),
+      );
+
+  Future<Answer?> _verifyCandidates(
+    WorldApi api,
+    Iterable<Analysis> candidates,
+    Map<String, int> ranks,
+    Set<String> checked,
+    String question,
+    String language,
+    DateTime askedAt,
+    bool Function() current, {
+    required bool last,
+  }) async {
+    for (final frame in candidates) {
+      if (!current()) return unknownMemoryAnswer(question, language);
+      if (!checked.add(frame.id)) continue;
       if (!frame.availableAt(DateTime.now())) continue;
       try {
-        // Re-reading all OCR from an already ambiguous image cannot establish
-        // which surface the words belong to.
-        if (reading &&
-            subject.isNotEmpty &&
-            _read(frame) == null &&
-            _hasCompetingSurface(frame) &&
-            (frame.items('ocr_evidence').isNotEmpty ||
-                frame.texts('readable_text').isNotEmpty)) {
-          continue;
-        }
         final needsCheck =
             (!detail || hasDetailSubject) &&
             subject.isNotEmpty &&
@@ -678,27 +788,38 @@ class VoiceMemoryQuestion {
         if (needsCheck) {
           final prompt = _localized(
             language,
-            'Is ${_englishNoun(subject)} visible in this image?',
-            'Vois-tu $subject sur cette image ?',
+            'Does this photo show ${_englishNoun(subject)}?',
+            'Est-ce que cette photo montre $subject ?',
             'هل يظهر $subject في هذه الصورة؟',
           );
           final check = await api.ask(frame.id, prompt, language: language);
-          if (!current()) return unknown;
+          if (!current()) return unknownMemoryAnswer(question, language);
           final text = VoiceCommand.normalize(check.text);
           final positive =
               RegExp(r'^(?:yes|oui|نعم)(?:$|[\s,.،])').hasMatch(text) ||
               _mentions(text, subject);
           if (check.analysisId != frame.id ||
               !positive ||
-              RegExp(
-                r"\b(?:no|not|maybe|might|cannot|uncertain|unsure|unclear|unknown|unable|possible|possibly|don.t|can.t|non|pas)\b|لست|لا ",
-              ).hasMatch(text)) {
+              _uncertainSighting.hasMatch(text)) {
             continue;
           }
           if (!reading && !detail && frame.availableAt(DateTime.now())) {
-            return sighting(frame);
+            return _sighting(frame, question, language);
           }
           if (!frame.availableAt(DateTime.now())) continue;
+        }
+        if (reading) {
+          final stored = _storedReading([frame], question, language, askedAt);
+          if (stored != null) return stored;
+          // The saved-photo reader can return all text in a frame. It cannot
+          // attribute unlinked lettering to one of two competing surfaces.
+          if (subject.isNotEmpty &&
+              _hasCompetingSurface(frame) &&
+              (frame.items('ocr_evidence').isNotEmpty ||
+                  frame.texts('readable_text').isNotEmpty)) {
+            if (last) return unknownMemoryAnswer(question, language);
+            continue;
+          }
         }
         final prompt = reading
             ? _localized(
@@ -706,14 +827,18 @@ class VoiceMemoryQuestion {
                 subject.isEmpty
                     ? 'Read the visible text in this image.'
                     : 'What is written on the $subject in this image?',
-                'Quel texte est visible sur cette image ?',
-                'ما النص الظاهر في هذه الصورة؟',
+                subject.isEmpty
+                    ? 'Quel texte est visible sur cette image ?'
+                    : 'Quel texte est écrit sur $subject dans cette image ?',
+                subject.isEmpty
+                    ? 'ما النص الظاهر في هذه الصورة؟'
+                    : 'ما المكتوب على $subject في هذه الصورة؟',
               )
-            : wording
+            : VoiceCommand.memoryQuestionText(question)
                   .replaceFirst(RegExp(r'\bwas\b'), 'is')
                   .replaceFirst(RegExp(r'\bwere\b'), 'are');
         final result = await api.ask(frame.id, prompt, language: language);
-        if (!current()) return unknown;
+        if (!current()) return unknownMemoryAnswer(question, language);
         final reply = result.text.trim();
         if (result.analysisId == frame.id &&
             frame.availableAt(DateTime.now()) &&
@@ -734,10 +859,13 @@ class VoiceMemoryQuestion {
             language: language,
           );
         }
+        // Once the most recent matching door is established, words from an
+        // older door cannot answer what was on the one the user just passed.
+        if (last && reading) return unknownMemoryAnswer(question, language);
       } on ApiException catch (error) {
         if (error.status != 404 && error.status != 410) rethrow;
       }
     }
-    return unknown;
+    return null;
   }
 }

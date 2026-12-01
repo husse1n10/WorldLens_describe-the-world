@@ -47,6 +47,8 @@ class VoiceCommand {
   }.contains(normalize(text));
 
   static bool asksForMemoryOverview(String text) => readsLatestMemory(text) ||
+      RegExp(r'^what did (?:i|we) (?:just )?(?:pass(?: by)?|walk past)$')
+          .hasMatch(memoryQuestionText(text)) ||
       const {
         'what did i see earlier',
         'what was in front of me earlier',
