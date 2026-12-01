@@ -20,6 +20,7 @@ from fastapi import HTTPException
 from PIL import Image
 
 from .accounts import LEGACY_ACTOR
+from .admin_audio import AdminAudioTrack
 from .consent import check_allowed
 from .live_audio import QuestionAudio
 from .models import utcnow
@@ -62,7 +63,7 @@ class ProcessedTrack(VideoStreamTrack):
 
 
 class StreamSession:
-    def __init__(self, hub, session_id, options, *, share_question_audio=False):
+    def __init__(self, hub, session_id, options, *, share_question_audio=False, receive_admin_audio=False):
         self.hub, self.id, self.options = hub, session_id, options
         self.raw = None
         self.preview_frame = None
@@ -72,6 +73,8 @@ class StreamSession:
         self.tasks = set()
         self.viewers = set()
         self.question_audio = QuestionAudio() if share_question_audio else None
+        self.admin_audio = AdminAudioTrack() if receive_admin_audio else None
+        self.admin_peer = None
         self.selector = FrameSelector()
         self.last_sample = 0.0
         self.frames = self.selected = self.sequence = 0
@@ -195,6 +198,8 @@ class StreamSession:
         self.viewers.clear()
         if self.question_audio is not None:
             self.question_audio.close()
+        if self.admin_audio is not None:
+            self.admin_audio.stop()
         tasks = list(self.tasks)
         for task in tasks:
             task.cancel()
@@ -211,6 +216,7 @@ class Peer:
     login_id: str | None
     timer: asyncio.TimerHandle | None = None
     connect_timer: asyncio.TimerHandle | None = None
+    call_id: str | None = None
 
 
 class StreamHub:
@@ -238,18 +244,27 @@ class StreamHub:
             bus = StreamSession(
                 self, identifier, body.options,
                 share_question_audio=actor.user_id is not None and body.share_question_audio,
+                receive_admin_audio=body.receive_admin_audio,
             )
             self.sessions[identifier] = bus
         else:
             bus = self.sessions.get(identifier)
             if not bus or bus.closed:
                 raise HTTPException(409, "Start the phone camera stream first.")
-            if len(bus.viewers) >= 3:
+            if body.role == "viewer" and len(bus.viewers) >= 3:
                 raise HTTPException(429, "The viewer limit is reached.")
+            if body.role == "admin_audio":
+                if bus.admin_audio is None:
+                    raise HTTPException(409, "This phone has not enabled administrator audio.")
+                if bus.admin_peer is not None:
+                    raise HTTPException(409, "An administrator microphone is already connected.")
         pc = RTCPeerConnection(RTCConfiguration(iceServers=[]))
         output = ProcessedTrack() if body.role == "viewer" else None
         peer = Peer(identifier, body.role, output, actor.login_id)
         self.peers[pc] = peer
+        if body.role == "admin_audio":
+            bus.admin_peer = pc
+            peer.call_id = str(uuid4())
         if actor.expires_at:
             delay = max(0, (actor.expires_at - utcnow()).total_seconds())
             peer.timer = asyncio.get_running_loop().call_later(
@@ -258,15 +273,25 @@ class StreamHub:
         if output:
             bus.viewers.add(output)
             pc.addTrack(output)
+        if body.role != "publisher":
             peer.connect_timer = asyncio.get_running_loop().call_later(
                 VIEWER_CONNECT_TIMEOUT_SECONDS,
-                lambda: asyncio.create_task(self._expire_unconnected_viewer(pc)),
+                lambda: asyncio.create_task(self._expire_unconnected_peer(pc)),
             )
+
+        admin_track = None
 
         @pc.on("track")
         def on_track(track):
+            nonlocal admin_track
             if body.role == "publisher" and track.kind == "video":
                 bus.attach(track)
+            elif body.role == "admin_audio" and track.kind == "audio":
+                admin_track = track
+
+                @track.on("ended")
+                async def microphone_ended():
+                    await self._disconnect(pc)
             else:
                 track.stop()
 
@@ -284,13 +309,26 @@ class StreamHub:
                 videos = [t for t in pc.getTransceivers() if t.kind == "video"]
                 if len(videos) != 1:
                     raise ValueError("Offer exactly one video track")
+                if bus.admin_audio is not None:
+                    audio = [t for t in pc.getTransceivers() if t.kind == "audio"]
+                    if len(audio) != 1:
+                        raise ValueError("Offer one receive-only audio track")
+                    audio[0].sender.replaceTrack(bus.admin_audio)
+                    audio[0].direction = "sendonly"
+            if body.role == "admin_audio":
+                if admin_track is None or len(pc.getTransceivers()) != 1:
+                    raise ValueError("Offer exactly one microphone track")
             await pc.setLocalDescription(await pc.createAnswer())
             await asyncio.to_thread(check_allowed, self.factory, identifier, capture=True)
             if actor.login_id and not await asyncio.to_thread(self.accounts.active, actor):
                 raise HTTPException(401, "Sign in again before connecting video.")
             if pc not in self.peers:
                 raise HTTPException(409, "The video connection closed before it was ready.")
-            return {"sdp": pc.localDescription.sdp, "type": pc.localDescription.type}
+            answer = {"sdp": pc.localDescription.sdp, "type": pc.localDescription.type}
+            if peer.call_id:
+                bus.admin_audio.listen(admin_track)
+                answer["call_id"] = peer.call_id
+            return answer
         except (Exception, asyncio.CancelledError) as exc:
             await self._disconnect(pc)
             if isinstance(exc, asyncio.CancelledError):
@@ -301,7 +339,7 @@ class StreamHub:
                 422, "WebRTC negotiation failed. Check the browser, network and offer."
             ) from exc
 
-    async def _expire_unconnected_viewer(self, pc):
+    async def _expire_unconnected_peer(self, pc):
         if pc.connectionState != "connected":
             await self._disconnect(pc)
 
@@ -312,8 +350,11 @@ class StreamHub:
                 peer.timer.cancel()
             if peer.connect_timer:
                 peer.connect_timer.cancel()
+            bus = self.sessions.get(peer.session_id)
+            if bus and bus.admin_peer is pc:
+                bus.admin_audio.mute()
+                bus.admin_peer = None
             if peer.output:
-                bus = self.sessions.get(peer.session_id)
                 if bus:
                     bus.viewers.discard(peer.output)
                 peer.output.stop()
@@ -330,6 +371,13 @@ class StreamHub:
         for pc, peer in list(self.peers.items()):
             if peer.login_id == login_id:
                 await self._disconnect(pc)
+
+    async def close_admin_audio(self, identifier, call_id, login_id):
+        bus = self.sessions.get(str(identifier))
+        pc = bus.admin_peer if bus else None
+        peer = self.peers.get(pc)
+        if peer and peer.call_id == str(call_id) and peer.login_id == login_id:
+            await self._disconnect(pc)
 
     async def stop(self, identifier):
         identifier = str(identifier)
@@ -356,6 +404,7 @@ class StreamHub:
         return {
             "streaming": bool(bus and not bus.closed),
             "question_audio": bool(bus and not bus.closed and bus.question_audio is not None),
+            "admin_audio": bool(bus and not bus.closed and bus.admin_audio is not None),
             "processed_frames": bus.frames if bus else 0,
             "selected_frames": bus.selected if bus else 0,
             "message": bus.message if bus else "Stream stopped.",

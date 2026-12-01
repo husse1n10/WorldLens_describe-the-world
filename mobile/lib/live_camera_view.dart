@@ -25,10 +25,11 @@ class LiveCameraView extends StatelessWidget {
     this.onFind,
     this.onRepeat,
     this.onStop,
+    this.emergencyAction,
   });
 
   final Widget preview, menu;
-  final Widget? primaryAction;
+  final Widget? primaryAction, emergencyAction;
   final String cameraStatus;
   final bool cameraOn;
   final LiveCameraNotice notice;
@@ -182,13 +183,13 @@ class LiveCameraView extends StatelessWidget {
                 ),
                 if (onStop != null) ...[
                   const SizedBox(height: 8),
-                  Align(
-                    alignment: Alignment.bottomCenter,
-                    child: _secondary(
-                      'Stop camera',
-                      Icons.stop_circle_outlined,
-                      onStop,
-                    ),
+                  Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      if (emergencyAction != null)
+                        Align(alignment: Alignment.centerLeft, child: emergencyAction),
+                      _secondary('Stop camera', Icons.stop_circle_outlined, onStop),
+                    ],
                   ),
                 ],
               ],

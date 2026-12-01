@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Camera, CirclePlay, ShieldCheck, Square } from 'lucide-react';
 import { api, errorText, isAccessError, previewFrame, sessionPath, type Capabilities, type Session } from './api';
 import { LiveQuestionAudio } from './LiveQuestionAudio';
+import { AdminMicrophone } from './AdminMicrophone';
+import { gatherIce } from './webrtc';
 
 interface Connection {
   peer?: RTCPeerConnection;
@@ -12,30 +14,11 @@ interface Connection {
   frameUrl?: string;
 }
 
-function gatherIce(peer: RTCPeerConnection, signal: AbortSignal) {
-  if (peer.iceGatheringState === 'complete') return Promise.resolve();
-  return new Promise<void>((resolve, reject) => {
-    function end(error?: Error) {
-      clearTimeout(timeout);
-      peer.removeEventListener('icegatheringstatechange', check);
-      signal.removeEventListener('abort', cancel);
-      if (error) reject(error); else resolve();
-    }
-    function check() {
-      if (peer.iceGatheringState === 'complete') end();
-    }
-    function cancel() { end(new DOMException('Connection canceled.', 'AbortError')); }
-    const timeout = setTimeout(() => end(new Error('Live connection timed out. Try again.')), 12_000);
-    peer.addEventListener('icegatheringstatechange', check);
-    signal.addEventListener('abort', cancel, {once:true});
-    if (signal.aborted) cancel(); else check();
-  });
-}
-
-export function LiveView({session, token, capabilities, onAccessLost}: {
+export function LiveView({session, token, capabilities, isAdmin, onAccessLost}: {
   session: Session;
   token: string;
   capabilities: Capabilities;
+  isAdmin: boolean;
   onAccessLost: (error: unknown) => void;
 }) {
   const [opening, setOpening] = useState(false);
@@ -193,6 +176,8 @@ export function LiveView({session, token, capabilities, onAccessLost}: {
       {live && <button className="button quiet small" onClick={stop}><Square size={13}/> Close live view</button>}
       {!live && opening && <button className="button quiet small" onClick={stop}>Cancel connection</button>}
     </footer>
+    {isAdmin && session.streaming && session.admin_audio && <AdminMicrophone
+      id={session.id} token={token} turn={capabilities.webrtc_turn}/>}
     {session.streaming && session.question_audio && <LiveQuestionAudio
       key={session.id} id={session.id} token={token} onAccessLost={onAccessLost}/>}
     {failure && <p className="inline-error" role="alert">{failure}</p>}

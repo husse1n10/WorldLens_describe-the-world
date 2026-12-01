@@ -9,6 +9,7 @@ import {
   type Question, type Session, type SessionAccess,
 } from './api';
 import { LiveView } from './LiveView';
+import { EmergencyAlerts } from './EmergencyAlerts';
 import { buildMemory, Memory, type MemoryItem } from './Memory';
 import { usePolling } from './usePolling';
 
@@ -51,6 +52,7 @@ export function Dashboard({login, capabilities, onSignOut, onExpired}: {
 
   const selected = sessions.find(session => session.id === selectedId);
   const liveCount = sessions.filter(session => session.streaming).length;
+  const isAdmin = login.role === 'admin';
 
   return <div className="workspace">
     <a className="skip-link" href="#main">Skip to session monitor</a>
@@ -73,6 +75,8 @@ export function Dashboard({login, capabilities, onSignOut, onExpired}: {
         <span className={issue ? 'badge' : 'badge connected'}><i/>{issue ? 'Connection unavailable' : 'Connected'}</span>
       </header>
       <div className="content">
+        {isAdmin && capabilities.admin_assistance && <EmergencyAlerts token={login.token} onExpired={onExpired}
+          onSelect={id => {setSelectedId(id); setDirectory(false); setRefresh(value => value + 1);}}/>}
         {directory ? <Accounts token={login.token} onExpired={onExpired}/> : <>
           <div className="page-heading">
             <div><h1>Session monitor</h1><p>View live phone sessions and their protected history.</p></div>
@@ -86,7 +90,7 @@ export function Dashboard({login, capabilities, onSignOut, onExpired}: {
           {issue && <p className="alert" role="alert">{issue}</p>}
           <div className="monitor-layout">
             {selected ? <SessionWorkspace
-              key={selected.id} session={selected} token={login.token} capabilities={capabilities} onExpired={onExpired}
+              key={selected.id} session={selected} token={login.token} capabilities={capabilities} isAdmin={isAdmin} onExpired={onExpired}
               onDeleted={() => {setSessions(all => all.filter(s => s.id !== selected.id)); setRefresh(value => value + 1);}}/>
               : <section className="panel no-session"><Video size={25} strokeWidth={1.5}/><h2>Live camera</h2><p role="status">{loaded ? 'Select an available session to view its camera and history.' : 'Looking for sessions…'}</p></section>}
             <section className="panel sessions" aria-labelledby="sessions-title">
@@ -111,8 +115,8 @@ function Metric({icon: Icon, label, value}: {icon: typeof Activity; label: strin
   return <div className="metric"><span className="metric-icon"><Icon size={20}/></span><div><span>{label}</span><strong>{value}</strong></div></div>;
 }
 
-function SessionWorkspace({session, token, capabilities, onExpired, onDeleted}: {
-  session: Session; token: string; capabilities: Capabilities; onExpired: () => void; onDeleted: () => void;
+function SessionWorkspace({session, token, capabilities, isAdmin, onExpired, onDeleted}: {
+  session: Session; token: string; capabilities: Capabilities; isAdmin: boolean; onExpired: () => void; onDeleted: () => void;
 }) {
   const [view, setView] = useState<SessionAccess | null>(null);
   const [items, setItems] = useState<MemoryItem[]>([]);
@@ -172,7 +176,7 @@ function SessionWorkspace({session, token, capabilities, onExpired, onDeleted}: 
 
   return <>
     <div className="camera-slot">
-      {view ? <LiveView session={{...session, streaming: session.streaming && view.streaming}} token={token} capabilities={capabilities} onAccessLost={hideSession}/>
+      {view ? <LiveView session={{...session, streaming: session.streaming && view.streaming}} token={token} capabilities={capabilities} isAdmin={isAdmin} onAccessLost={hideSession}/>
         : <section className="panel no-session"><Video size={25} strokeWidth={1.5}/><h2>Live camera</h2><p role="status">{issue || (deleting ? 'Deleting the session…' : 'Checking session access…')}</p></section>}
     </div>
     {view && <div className="memory-slot">

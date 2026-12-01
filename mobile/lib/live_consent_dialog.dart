@@ -14,6 +14,7 @@ class LiveConsentDialog extends StatefulWidget {
     required this.canShareWithAdmin,
     required this.requiresCloudConsent,
     this.canShareQuestionAudio = false,
+    this.canUseAdminAssistance = false,
     this.azureReadingVersion,
     this.azureLiveVersion,
     this.offerAzureSpeech = false,
@@ -22,6 +23,7 @@ class LiveConsentDialog extends StatefulWidget {
 
   final String consentText;
   final bool canShareWithAdmin, requiresCloudConsent, canShareQuestionAudio;
+  final bool canUseAdminAssistance;
   final String? azureReadingVersion, azureLiveVersion;
   final bool offerAzureSpeech, offerGoogleVoice;
 
@@ -96,8 +98,10 @@ class _LiveConsentDialogState extends State<LiveConsentDialog> {
                     title: const Text(
                       'Share this session with a dashboard administrator',
                     ),
-                    subtitle: const Text(
-                      'Includes the protected live view and its recent memory.',
+                    subtitle: Text(
+                      widget.canUseAdminAssistance
+                          ? 'Includes the protected live view and recent memory. An administrator can speak to you, and you can send an SOS alert.'
+                          : 'Includes the protected live view and its recent memory.',
                     ),
                     value: _shareWithAdmin,
                     onChanged: (value) =>

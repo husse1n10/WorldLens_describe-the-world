@@ -178,18 +178,27 @@ class WorldApi {
   Future<Json> offer(
     String id, String sdp, ScanRequest scan, {
     bool shareQuestionAudio = false,
+    bool receiveAdminAudio = false,
   }) =>
       _post('/sessions/$id/webrtc', {
         'type': 'offer',
         'sdp': sdp,
         'role': 'publisher',
         if (shareQuestionAudio) 'share_question_audio': true,
+        if (receiveAdminAudio) 'receive_admin_audio': true,
         'options': {
           'language': settings.language,
           'mode': scan.mode.name,
           'target': scan.target,
         },
       });
+
+  Future<void> sendEmergency(String id) async {
+    _decode(await _client
+        .post(_uri('/sessions/$id/emergency'), headers: _headers)
+        .timeout(const Duration(seconds: 8)));
+  }
+
   Future<void> pushQuestionAudio(
     String id, Uint8List bytes, Future<void> abort,
   ) async {

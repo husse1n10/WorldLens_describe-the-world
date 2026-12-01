@@ -9,6 +9,7 @@ import 'package:image/image.dart' as imaging;
 import 'api.dart';
 import 'commands.dart';
 import 'door_alert_gate.dart';
+import 'emergency_button.dart';
 import 'live_camera_view.dart';
 import 'live_consent_dialog.dart';
 import 'models.dart';
@@ -113,6 +114,7 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
   RTCPeerConnection? _peer;
   bool _cameraConnected = false;
   bool _shareQuestionAudio = false;
+  bool _adminAssistance = false;
   RTCPeerConnection? _previewPeer;
   MediaStream? _media;
   Timer? _previewTimer;
@@ -921,6 +923,7 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
           store.capabilities['consent_text'] as String? ??
           'Only record with everyone’s explicit permission.',
       canShareWithAdmin: store.cloudAccount,
+      canUseAdminAssistance: store.capabilities['admin_assistance'] == true,
       canShareQuestionAudio: store.cloudAccount && store.capabilities['question_audio'] == true,
       offerAzureSpeech: store.offerAzureSpeech,
       offerGoogleVoice: store.offerGoogleVoice,
@@ -1033,6 +1036,25 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
       for (final track in media.getVideoTracks()) {
         await peer.addTrack(track, media);
       }
+      final adminAssistance = consent.shareWithAdmin &&
+          store.capabilities['admin_assistance'] == true;
+      if (adminAssistance) {
+        peer.onTrack = (event) async {
+          if (event.track.kind != 'audio' || _peer != peer || kIsWeb) return;
+          if (defaultTargetPlatform == TargetPlatform.android ||
+              defaultTargetPlatform == TargetPlatform.iOS) {
+            try {
+              await Helper.setSpeakerphoneOnButPreferBluetooth();
+            } catch (error) {
+              store.report(error);
+            }
+          }
+        };
+        await peer.addTransceiver(
+          kind: RTCRtpMediaType.RTCRtpMediaTypeAudio,
+          init: RTCRtpTransceiverInit(direction: TransceiverDirection.RecvOnly),
+        );
+      }
       final gathered = Completer<void>();
       peer.onIceGatheringState = (value) {
         if (value == RTCIceGatheringState.RTCIceGatheringStateComplete &&
@@ -1054,6 +1076,7 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
           target: _mode == ScanMode.find ? _target.text.trim() : '',
         ),
         shareQuestionAudio: consent.shareQuestionAudio,
+        receiveAdminAudio: adminAssistance,
       );
       if (!mounted || !_foreground || ticket != _generation) return;
       await peer.setRemoteDescription(
@@ -1065,6 +1088,7 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
       if (!mounted || !_foreground || ticket != _generation) return;
       store.streaming = true;
       _shareQuestionAudio = consent.shareQuestionAudio;
+      _adminAssistance = adminAssistance;
       final cameraTrackId = media.getVideoTracks().firstOrNull?.id;
       if (cameraTrackId != null) {
         unawaited(_startDoorMonitor(cameraTrackId, ticket));
@@ -1205,6 +1229,7 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
     _doorMonitorState = null;
     _doorAlerts.reset();
     _shareQuestionAudio = false;
+    _adminAssistance = false;
     store.streaming = false;
     _stopping = true;
     if (mounted && !_disposed) setState(() {});
@@ -1361,6 +1386,24 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
     );
   }
 
+  Future<bool> _sendEmergency() async {
+    final id = store.sessionId;
+    if (!_canTalk || !_adminAssistance || id == null) return false;
+    var sent = false;
+    try {
+      await store.api.sendEmergency(id);
+      sent = true;
+    } catch (error) {
+      store.report(error);
+    }
+    if (mounted && _foreground && store.sessionId == id) {
+      final message = sent ? 'Emergency alert sent.' : 'Emergency alert could not be sent. Try again.';
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+      unawaited(widget.onCommandSpeech(message));
+    }
+    return sent;
+  }
+
   Widget _cameraHome(bool live) {
     final renderer = _renderer;
     final canRecord = _canTalk && store.voiceInput && !store.connectionIssue;
@@ -1392,6 +1435,9 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
             : const SizedBox.expand(),
       ),
       onStop: live ? _stop : null,
+      emergencyAction: live && _canTalk && _adminAssistance
+          ? EmergencyButton(onSend: _sendEmergency)
+          : null,
       onRepeat: _canTalk && !voiceActive && _recentVoiceReply != null
           ? _repeatRecentReply
           : null,

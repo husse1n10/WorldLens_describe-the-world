@@ -49,6 +49,7 @@ from .consent import (
 from .deletion import queue_deletion, retry_deletions
 from .image_processing import sign_retry_hint
 from .live_audio import register_question_audio
+from .emergency import register_emergency
 from .media import MAX_AUDIO_BYTES, MAX_IMAGE_BYTES, normalize_audio, normalize_image
 from .memory import needs_selection, retrieve
 from .middleware import RequestMiddleware
@@ -316,6 +317,7 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
             "scan_modes": ["describe", "read", "find"],
             "webrtc": True,
             "question_audio": accounts is not None,
+            "admin_assistance": accounts is not None,
             "webrtc_turn": bool(cfg.webrtc_turn_host),
             "consent_required": True,
             "cloud_processing": cfg.ai_mode in ("hf_space", "remote"),
@@ -440,8 +442,26 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
 
     @app.post("/sessions/{identifier}/webrtc", dependencies=auth)
     async def webrtc(identifier: UUID, body: WebRTCOffer, actor=Depends(authorize)):
-        await asyncio.to_thread(check_session, factory, identifier, actor, shared=body.role == "viewer")
+        if body.role == "admin_audio" and actor.role != "admin":
+            raise HTTPException(403, "Administrator access required.")
+        if body.role == "admin_audio" or (body.role == "publisher" and body.receive_admin_audio):
+            def check_admin_sharing():
+                with factory() as db:
+                    row = session_access(db, identifier, actor, shared=body.role == "admin_audio")
+                    if not row.admin_view_allowed or row.owner_id is None:
+                        raise HTTPException(403, "The phone must share this session with an administrator.")
+
+            await asyncio.to_thread(check_admin_sharing)
+        else:
+            await asyncio.to_thread(check_session, factory, identifier, actor, shared=body.role == "viewer")
         return await hub.offer(identifier, body, actor=actor)
+
+    @app.delete("/sessions/{identifier}/admin-audio/{call_id}", status_code=204)
+    async def mute_admin_audio(identifier: UUID, call_id: UUID, actor=Depends(authorize)):
+        if actor.role != "admin":
+            raise HTTPException(403, "Administrator access required.")
+        await hub.close_admin_audio(identifier, call_id, actor.login_id)
+        return Response(status_code=204)
 
     @app.get("/sessions/{identifier}/preview-frame", dependencies=auth)
     def preview_frame(identifier: UUID, actor=Depends(authorize), db=Depends(get_db)):
@@ -454,6 +474,7 @@ def create_app(settings=None, *, start_worker=True, start_cleanup=True, provider
         return Response(jpeg, media_type="image/jpeg", headers=headers)
 
     register_question_audio(app, hub, authorize)
+    register_emergency(app, hub, authorize)
 
     @app.get("/sessions/{identifier}/ice", dependencies=auth)
     def stream_ice(identifier: UUID, actor=Depends(authorize), db=Depends(get_db)):

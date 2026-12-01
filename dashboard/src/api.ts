@@ -2,6 +2,7 @@ export interface Capabilities {
   webrtc: boolean;
   webrtc_turn: boolean;
   retention_minutes?: number;
+  admin_assistance?: boolean;
 }
 
 export interface AuthMode { mode: 'accounts' | 'legacy' }
@@ -16,6 +17,7 @@ export interface Session {
   stopped_at: string | null;
   streaming: boolean;
   question_audio?: boolean;
+  admin_audio?: boolean;
   processed_frames: number;
   selected_frames: number;
   message: string;
