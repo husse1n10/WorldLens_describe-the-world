@@ -8,11 +8,13 @@ import android.os.Handler
 import android.os.Looper
 import android.view.KeyEvent
 import android.view.ViewConfiguration
+import com.cloudwebrtc.webrtc.FlutterWebRTCPlugin
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
 import kotlin.concurrent.thread
+import org.webrtc.VideoTrack
 
 class MainActivity : FlutterActivity() {
     private val depth by lazy { DepthCapture(this) }
@@ -20,6 +22,8 @@ class MainActivity : FlutterActivity() {
 
     private val keys = Handler(Looper.getMainLooper())
     private var liveControls: MethodChannel? = null
+    private var doorControls: MethodChannel? = null
+    private var doorMonitor: DoorCameraMonitor? = null
     private var volumeShortcutEnabled = false
     private var volumePressed = false
     private var finderStarted = false
@@ -84,6 +88,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onStop() {
         cancelFinderHold()
+        doorMonitor?.stop()
         volumePressed = false
         volumeShortcutEnabled = false
         depth.cancel()
@@ -105,6 +110,31 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        doorControls = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "worldlens/door-monitor")
+            .also { channel ->
+                channel.setMethodCallHandler { call, result ->
+                    when (call.method) {
+                        "start" -> {
+                            val id = call.argument<String>("track")
+                            val ticket = call.argument<Number>("ticket")?.toLong()
+                            val track = id?.let { FlutterWebRTCPlugin.sharedSingleton?.getLocalTrack(it)?.track }
+                            if (track is VideoTrack && ticket != null) {
+                                val monitor = doorMonitor ?: DoorCameraMonitor(applicationContext, channel::invokeMethod)
+                                    .also { doorMonitor = it }
+                                monitor.start(track, ticket)
+                                result.success(null)
+                            } else {
+                                result.error("camera", "The local camera track is unavailable.", null)
+                            }
+                        }
+                        "stop" -> {
+                            doorMonitor?.stop()
+                            result.success(null)
+                        }
+                        else -> result.notImplemented()
+                    }
+                }
+            }
         liveControls = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "worldlens/live-controls").also { channel ->
             channel.setMethodCallHandler { call, result ->
                 if (call.method == "setVolumeTalkEnabled" && call.arguments is Boolean) {
@@ -198,6 +228,10 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         cancelFinderHold()
+        doorMonitor?.close()
+        doorMonitor = null
+        doorControls?.setMethodCallHandler(null)
+        doorControls = null
         liveControls?.setMethodCallHandler(null)
         liveControls = null
         pending?.error("closed", "Choose the photo again.", null)

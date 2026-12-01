@@ -7,6 +7,7 @@ import 'package:ai_describes_world/live_page.dart';
 import 'package:ai_describes_world/models.dart';
 import 'package:ai_describes_world/reading_text.dart';
 import 'package:ai_describes_world/store.dart';
+import 'package:ai_describes_world/walking_cues.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -221,6 +222,72 @@ void main() {
       maximumAge: const Duration(seconds: 15),
       sceneOnly: true,
     )?.id, 'current-scene');
+  });
+
+  test('a brief live reply speaks only the saved caption', () {
+    final frame = Analysis({
+      'id': 'door-frame',
+      'result': {
+        'description': 'Possible observation: A door with glass panels.',
+        'objects': [{'label': 'door', 'position': 'center'}],
+        'limitations': ['AI may be mistaken.'],
+      },
+    });
+    final reply = Answer.fromCapture(frame, 'What’s in front of me?', brief: true);
+    expect(reply.text, 'A door with glass panels.');
+    expect(reply.analysisId, frame.id);
+    expect(frame.spokenDescription, contains('AI may be mistaken.'));
+
+    frame.result['description'] =
+        'Possible objects are visible: chair near the center; mouse on the right.';
+    expect(frame.liveDescription, 'I can make out chair near the center, mouse on the right.');
+    frame.result['description'] = 'I can’t see enough to describe the scene.';
+    expect(frame.liveDescription, 'I can’t see enough to describe the scene.');
+    frame.result['description'] = 'Possible observation:';
+    expect(frame.liveDescription, 'I’m not sure what’s in view.');
+  });
+
+  test('door alerts require explicit closed state and a fresh live scene', () {
+    final now = DateTime.utc(2026, 11, 30, 15);
+    final cues = WalkingCues()..session('live');
+    Analysis frame(String description, {Json extra = const {}, int age = 2}) =>
+        Analysis({
+          'session_id': 'live',
+          'status': 'completed',
+          'captured_at': now.subtract(Duration(seconds: age)).toIso8601String(),
+          'result': {'description': description, ...extra},
+        });
+
+    for (final caption in [
+      'A door with glass panels.',
+      'The door is open.',
+      'The door might be closed.',
+      'The door looks closed but is partly open.',
+      'A sign on the door says closed.',
+    ]) {
+      expect(cues.closedDoor(frame(caption), now), isNull, reason: caption);
+    }
+    final finding = {'category': 'door', 'state': 'closed', 'uncertain': false};
+    expect(cues.closedDoor(frame('The door is closed.', age: 16), now), isNull);
+    expect(cues.closedDoor(frame('The door is closed.', extra: {
+      'image_quality': {'issues': ['blurred']},
+    }), now), isNull);
+    expect(cues.closedDoor(frame('The door is closed.', extra: {
+      'findings': [{...finding, 'uncertain': true}],
+    }), now), isNull);
+    final labeled = frame('A door with glass panels.', extra: {'findings': [finding]});
+    expect(cues.closedDoor(labeled, now), 'A door appears closed.');
+    expect(cues.closedDoor(labeled, now), isNull);
+    expect(cues.closedDoor(frame('The door looks closed.', age: 1), now), isNull);
+
+    final older = WalkingCues()..session('live');
+    expect(older.closedDoor(frame('A closed wooden door.', age: 10), now),
+        'A door appeared closed in the last camera view.');
+
+    final legacy = WalkingCues()..session('live');
+    expect(legacy.closedDoor(frame('Observation possible : Une porte fermée.', extra: {
+      'language': 'fr',
+    }), now), 'Une porte semble fermée.');
   });
 
   test('Lebanese Arabic is routed to a description and Arabic speech', () {

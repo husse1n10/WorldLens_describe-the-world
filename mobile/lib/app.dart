@@ -234,17 +234,21 @@ class _WorldHomeState extends State<WorldHome> with WidgetsBindingObserver {
         store.settings.autoSpeak &&
         !store.connectionIssue &&
         finder?.microphoneActive != true &&
-        latest != null &&
-        _walking.fresh(latest, DateTime.now())) {
+        latest != null) {
       final now = DateTime.now();
-      final hazard = _walking.obstacle(latest, now);
+      final onDeviceDoors = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+      final hazard = (onDeviceDoors ? null : _walking.closedDoor(latest, now)) ??
+          _walking.obstacle(latest, now);
       if (hazard != null) {
         if (_speaking) _stopSpeech();
         _lastSpoken = null;
         _urgentAudio = _speak(textOverride: hazard, language: latest.language);
         return;
       }
-      if (_speaking || finder?.voiceActive == true || store.asking) return;
+      if (!_walking.fresh(latest, now) ||
+          _speaking || finder?.voiceActive == true || store.asking) {
+        return;
+      }
       final direction = _walking.direction(
         latest,
         finder?.walkingTarget ?? '',
@@ -566,6 +570,11 @@ class _WorldHomeState extends State<WorldHome> with WidgetsBindingObserver {
         onRepeat: _repeat,
         onStopSpeech: () => _stopSpeech(announce: true),
         onPauseSpeech: () => _stopSpeech(),
+        onDoorAlert: (text, language) {
+          if (!_foreground || _tab != live || !store.consented) return;
+          if (_speaking) _stopSpeech();
+          _urgentAudio = _speak(textOverride: text, language: language);
+        },
         onCommandSpeech: (text, {language}) async {
           final session = store.sessionId;
           await _urgentAudio;

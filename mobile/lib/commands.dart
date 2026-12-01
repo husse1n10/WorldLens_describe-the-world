@@ -73,6 +73,21 @@ class VoiceCommand {
       parse(value).kind == CommandKind.scan &&
       !_photoRequests.contains(_requestText(value));
 
+  static String memoryQuestionText(String value) => _requestText(value)
+      .replaceFirst(RegExp(r'^(?:earlier|previously)[, ]+'), '')
+      .replaceFirst(RegExp(r'\s+(?:from before|earlier|previously|before|back there)$'), '');
+
+  static bool refersToMemory(String value) {
+    final text = _requestText(value);
+    return RegExp(
+      r"\b(?:earlier|previous|the last|ago|i saw|i passed|previously|saved|remember|avant|dernier|derniere|tout a l.heure|j.ai vu|enregistree?)\b|"
+      r"^(?:did i (?:see|pass(?:ed)?(?: by| past)?|walk(?:ed)? (?:by|past))\b|"
+      r"(?:what|which words?|what text) (?:was|were) (?:written|printed)\b|what did .+ (?:say|read)(?:\s|$)|"
+      r"(?:qu.est-ce qui|qu.etait-il|que) (?:etait )?ecrit\b|(?:ai-je|est-ce que j.ai) (?:vu|passe)\b)|"
+      r'قبل شوي|من شوي|من قبل|الصورة السابقة|الصورة اللي قبل|اخر صورة|اللافتة السابقة|^(?:شو|ماذا|ما) كان مكتوب|^هل (?:رايت|مررت)',
+    ).hasMatch(text);
+  }
+
   static VoiceCommand parse(String value) {
     final text = _requestText(value);
     const commands = {
@@ -90,6 +105,14 @@ class VoiceCommand {
         'describe what is in front of me',
         'what is in front of me',
         "what's in front of me",
+        'whats in front of me',
+        "what's infront of me",
+        'what is infront of me',
+        "what's in front of me right now",
+        'what is in front of me right now',
+        'what do you see in front of me',
+        'what do you see',
+        'describe what you see in front of me',
         'decris',
         'decris la scene',
         'decris les alentours',

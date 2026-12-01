@@ -101,6 +101,30 @@ class Analysis {
     return !capturedAt.isAfter(now) && (expiry == null || expiry.isAfter(now));
   }
 
+  String get liveDescription {
+    final caption = description.trim().replaceFirst(
+      RegExp(
+        r'^(?:possible observation|observation possible|ملاحظة محتملة)\s*:\s*',
+        caseSensitive: false,
+      ),
+      '',
+    );
+    if (caption.isEmpty) {
+      return switch (language) {
+        'fr' => 'Je ne distingue pas bien ce qui est devant la caméra.',
+        'ar' => 'لست متأكدًا مما يظهر أمام الكاميرا.',
+        _ => 'I’m not sure what’s in view.',
+      };
+    }
+    final objects = RegExp(
+      r'^(Possible objects are visible|Des objets possibles sont visibles)\s*:\s*(.+)$',
+      caseSensitive: false,
+    ).firstMatch(caption);
+    if (objects == null) return caption;
+    final list = objects[2]!.replaceAll(RegExp(r'\s*;\s*'), ', ');
+    return language == 'fr' ? 'Je distingue $list' : 'I can make out $list';
+  }
+
   String get spokenDescription {
     final parts = <String>[];
     final seen = <String>{};
@@ -260,15 +284,29 @@ typedef VoiceTranscript = ({String text, String language});
 class Answer {
   Answer(this.json, {this.isCaptureRead = false});
 
-  factory Answer.fromCapture(Analysis capture, String question) => Answer({
+  factory Answer.fromCapture(
+    Analysis capture,
+    String question, {
+    bool brief = false,
+    String? reply,
+    String? language,
+  }) => Answer({
     'id': 'capture:${capture.id}',
     'analysis_id': capture.id,
     'question': question,
-    'answer': capture.spokenDescription,
-    'language': capture.language,
+    'answer': reply ?? (brief ? capture.liveDescription : capture.spokenDescription),
+    'language': language ?? capture.language,
     'captured_at': capture.json['captured_at'],
     'expires_at': capture.json['expires_at'] ??
         DateTime.now().add(const Duration(minutes: 1)).toIso8601String(),
+  }, isCaptureRead: true);
+
+  factory Answer.local(String question, String reply, String language) => Answer({
+    'id': 'unavailable',
+    'question': question,
+    'answer': reply,
+    'language': language,
+    'expires_at': DateTime.now().add(const Duration(minutes: 1)).toIso8601String(),
   }, isCaptureRead: true);
 
   final Json json;

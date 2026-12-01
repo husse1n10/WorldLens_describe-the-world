@@ -49,7 +49,7 @@ from .object_detection import (
 )
 from .providers import ProviderError
 from .scheduling import InferenceGate
-from .schemas import OcrRegion, SceneResult, TextTranslation
+from .schemas import Finding, OcrRegion, SceneResult, TextTranslation
 from .sign_straightening import read_with_straightening, recover_room_labels
 from .telemetry import ModelTelemetry, measured
 
@@ -70,6 +70,32 @@ OBJECT_WORDS = (
     "book",
     "screen",
 )
+
+DOOR_MENTION = re.compile(r"\bdoor\b", re.IGNORECASE)
+DOOR_STATES = r"partially open|partly open|slightly open|ajar|open|closed|shut"
+DOOR_STATE = re.compile(
+    rf"\b(?:(?P<before>{DOOR_STATES})(?: (?:glass|wooden|metal|dark|white|black|brown))* door\b|"
+    rf"door (?:is|is visibly|looks|seems|appears|that is) (?:fully )?(?P<after>{DOOR_STATES})\b)",
+    re.IGNORECASE,
+)
+NON_ENTRY_DOOR = re.compile(
+    r"\b(?:cabinet|cupboard|refrigerator|fridge|oven|locker|car|vehicle|garage) door\b",
+    re.IGNORECASE,
+)
+CONTRASTING_DOOR_STATE = re.compile(r"\b(?:but|however|although|actually)\b", re.IGNORECASE)
+
+
+def observed_door_state(caption):
+    if (uncertain_detection(caption) or unsupported_caption(caption) or NON_ENTRY_DOOR.search(caption)
+            or CONTRASTING_DOOR_STATE.search(caption)):
+        return "unknown"
+    states = {(match.group("before") or match.group("after")).lower() for match in DOOR_STATE.finditer(caption)}
+    if len(states) != 1:
+        return "unknown"
+    state = states.pop()
+    if state in ("closed", "shut"):
+        return "unknown" if re.search(r"\b(?:open|ajar)\b", caption, re.IGNORECASE) else "closed"
+    return "open" if state == "open" else "partly_open"
 
 
 class LocalModels:
@@ -422,6 +448,29 @@ class LocalModels:
             output[0, inputs["input_ids"].shape[1] :], skip_special_tokens=True
         ).strip()[:2400]
 
+    def _door_finding(self, path, caption, language):
+        if (not DOOR_MENTION.search(caption) or uncertain_detection(caption)
+                or unsupported_caption(caption) or NON_ENTRY_DOOR.search(caption)):
+            return None
+        evidence = caption
+        state = observed_door_state(caption)
+        if state == "unknown" and not DOOR_STATE.search(caption) and self.settings.ai_mode == "local":
+            try:
+                evidence = self._vision(
+                    path,
+                    "Describe the scene in one sentence, including whether any visible door is open or closed. "
+                    "If the door state is unclear, describe the visible features only.",
+                )
+            except ProviderError:
+                return None
+            state = observed_door_state(evidence)
+        if state == "unknown":
+            return None
+        return Finding(
+            category="door", label="Porte" if language == "fr" else "Door",
+            state=state, evidence=evidence[:300], uncertain=False,
+        )
+
     def _analyze(self, path, options):
         if options.language not in ("en", "fr"):
             raise ProviderError("Choose English or French for local AI; Arabic inference is not validated.")
@@ -434,6 +483,7 @@ class LocalModels:
         fallback = evidence_summary(detected, evidence, *original.size, options.language) if structured else None
         ocr, translations = self._text_readings(evidence, options.language)
         find_result = {}
+        findings = []
         withheld = False
         final_language = False
         if options.mode == "read":
@@ -479,6 +529,10 @@ class LocalModels:
                 description = MESSAGES["en"]["caption"] if withheld else "Possible observation: " + raw
                 if fallback and (withheld or len(words(raw)) < 5):
                     description, final_language = fallback, True
+                if options.mode == "describe" and not withheld and not prepared.issues:
+                    door = self._door_finding(path, raw, options.language)
+                    if door is not None:
+                        findings.append(door)
         description = self._guard(description)
         labels = []
         if not structured and not re.search(r"\b(no|not|without|unclear)\b", description.lower()):
@@ -510,6 +564,7 @@ class LocalModels:
                     else 'La détection d’objets est indisponible pour cette image.')]
                  if structured and not detector_ready else []),
             find_result=find_result,
+            findings=findings,
             image_quality={'issues': prepared.issues},
             image_processing=prepared.metadata,
             object_detection_status='completed' if detector_ready else 'unavailable' if structured else 'disabled',

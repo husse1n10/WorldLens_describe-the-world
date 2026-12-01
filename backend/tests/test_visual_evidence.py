@@ -169,6 +169,30 @@ def test_bad_caption_falls_back_to_measured_objects_without_leaking_generated_wr
     assert 'bottle on the left' in model._answer(path, 'Describe the image.', 'en')
 
 
+@pytest.mark.parametrize(('description', 'state_response', 'state'), [
+    ('A door with glass panels and a handle.', 'The door is closed.', 'closed'),
+    ('A door with glass panels and a handle.', 'The door is partly open.', 'partly_open'),
+    ('A door with glass panels and a handle.', 'The door is open.', 'open'),
+    ('A door with glass panels and a handle.', 'The door might be closed.', None),
+    ('A door with glass panels and a handle.', 'The door appears closed but is open.', None),
+    ('There is a cabinet door beside the bottle.', None, None),
+    ('A wooden table with a blue bottle.', None, None),
+])
+def test_door_state_is_labeled_without_replacing_the_saved_caption(models, monkeypatch, description, state_response, state):
+    model, path = models
+    pixels = np.random.default_rng(0).integers(40, 210, (100, 160, 3), dtype=np.uint8)
+    Image.fromarray(pixels).save(path)
+    captions = iter([description] if state_response is None else [description, state_response])
+    monkeypatch.setattr(model, '_vision', lambda *_: next(captions))
+
+    options = ScanOptions()
+    result = enrich_scene(model._analyze(path, options), options)
+
+    assert result['description'] == 'Possible observation: ' + description
+    assert [finding['state'] for finding in result['findings']] == ([state] if state else [])
+    assert any(alert['kind'] == 'door' for alert in result['alerts']) == (state in ('closed', 'partly_open'))
+
+
 def test_text_only_find_remains_uncertain_but_explains_visible_text_location(models, monkeypatch):
     model, path = models
     monkeypatch.setattr(model, '_visual_evidence', lambda *args: ([], True))

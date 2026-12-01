@@ -8,6 +8,7 @@ import 'package:image/image.dart' as imaging;
 
 import 'api.dart';
 import 'commands.dart';
+import 'door_alert_gate.dart';
 import 'live_camera_view.dart';
 import 'live_consent_dialog.dart';
 import 'models.dart';
@@ -15,6 +16,7 @@ import 'finder_cue.dart';
 import 'screens/distance_page.dart';
 import 'screens/depth_warning_page.dart';
 import 'store.dart';
+import 'voice_answers.dart';
 import 'voice_input.dart';
 import 'voice_language_picker.dart';
 import 'widgets.dart';
@@ -74,6 +76,7 @@ class LivePage extends StatefulWidget {
     required this.onStopSpeech,
     required this.onCommandSpeech,
     this.onAnswerSpeech,
+    this.onDoorAlert,
     this.voicePlayback,
     required this.onPauseSpeech,
     this.onOpenGallery,
@@ -87,6 +90,7 @@ class LivePage extends StatefulWidget {
   final VoidCallback onRepeat, onStopSpeech;
   final Future<void> Function(String text, {String? language}) onCommandSpeech;
   final Future<void> Function(Answer, String?, VoidCallback)? onAnswerSpeech;
+  final void Function(String text, String language)? onDoorAlert;
   final VoidCallback onPauseSpeech;
   final VoidCallback? onOpenGallery;
   final ValueChanged<String>? onMenu;
@@ -100,6 +104,9 @@ class LivePage extends StatefulWidget {
 
 class LivePageState extends State<LivePage> with WidgetsBindingObserver {
   static const _liveControls = MethodChannel('worldlens/live-controls');
+  static const _doorMonitor = MethodChannel('worldlens/door-monitor');
+  final _doorAlerts = DoorAlertGate();
+  String? _doorMonitorState;
   RTCVideoRenderer? _renderer;
   final _voiceButton = GlobalKey<VoiceInputButtonState>();
   final _target = TextEditingController();
@@ -265,6 +272,49 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
           .onError<MissingPluginException>((_, _) {})
           .onError<PlatformException>((_, _) {}),
     );
+  }
+
+  Future<void> _startDoorMonitor(String trackId, int ticket) async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    _doorAlerts.reset();
+    try {
+      await _doorMonitor.invokeMethod<void>('start', {'track': trackId, 'ticket': ticket});
+    } on PlatformException {
+      if (mounted && ticket == _generation) setState(() => _doorMonitorState = 'unavailable');
+    } on MissingPluginException {
+      if (mounted && ticket == _generation) setState(() => _doorMonitorState = 'unavailable');
+    }
+  }
+
+  Future<void> _onDoorEvent(MethodCall call) async {
+    if (!mounted || _disposed || call.arguments is! Map) return;
+    final event = call.arguments as Map;
+    if (event['ticket'] != _generation) return;
+    if (call.method == 'status' && event['state'] is String) {
+      setState(() => _doorMonitorState = event['state'] as String);
+      return;
+    }
+    final time = event['capturedMs'];
+    if (call.method != 'frame' || time is! int || !_canTalk || !_keysForeground) return;
+    if (!_doorAlerts.observe(
+      capturedMs: time,
+      closed: event['closed'] == true,
+      canSpeak: _cameraConnected && store.settings.autoSpeak && !voiceActive &&
+          !microphoneActive && !_speakingAnswer && !store.asking,
+    )) {
+      return;
+    }
+    final language = store.settings.language;
+    final message = switch (language) {
+      'fr' => 'Une porte semble fermée.',
+      'ar' => 'يبدو أن هناك بابًا مغلقًا.',
+      _ => 'A door appears closed.',
+    };
+    if (widget.onDoorAlert case final notify?) {
+      notify(message, language);
+    } else {
+      await widget.onCommandSpeech(message, language: language);
+    }
   }
 
   void _clearVoice() {
@@ -489,7 +539,8 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
       return;
     }
     final namedTarget = _namingTarget;
-    if (namedTarget || command.kind == CommandKind.find) {
+    final past = !namedTarget && VoiceCommand.refersToMemory(request);
+    if (namedTarget || (!past && command.kind == CommandKind.find)) {
       final name = command.kind == CommandKind.find
           ? command.target
           : normalized;
@@ -548,15 +599,12 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
       return;
     }
 
-    final wording = VoiceCommand.normalize(request);
-    final past = RegExp(
-      r'\b(?:earlier|previous|the last|ago|i saw|i passed|previously|saved|remember|avant|dernier|derniere|tout a l.heure|j.ai vu|enregistree?)\b',
-    ).hasMatch(wording) || (arabic && RegExp(
-      r'قبل شوي|من شوي|من قبل|الصورة السابقة|الصورة اللي قبل|اخر صورة|اللافتة السابقة',
-    ).hasMatch(wording));
+    final wording = normalized;
     final latestMemory = !namedTarget && VoiceCommand.readsLatestMemory(request);
     final memoryOverview = !namedTarget && VoiceCommand.asksForMemoryOverview(request);
     final useCamera = !past && !memoryOverview;
+    final implicitMemory = !useCamera && !latestMemory;
+    final askedAt = DateTime.now();
     final sceneOverview = useCamera && !namedTarget &&
         VoiceCommand.asksForSceneOverview(request);
     final question = namedTarget
@@ -564,12 +612,6 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
         : !useCamera
         ? request
         : switch (command.kind) {
-            CommandKind.scan when sceneOverview =>
-              localized(
-                'Describe the visible scene in detail. Include the main objects, their colors, and where they appear in the frame.',
-                'Décris la scène visible en détail. Indique les objets principaux, leurs couleurs et leur position dans l’image.',
-                'صف المشهد المرئي بالتفصيل. اذكر الأجسام الرئيسية وألوانها ومواقعها في الصورة.',
-              ),
             CommandKind.scan =>
               localized('Describe the scene.', 'Décris ce que tu vois.', 'صف المشهد.'),
             CommandKind.read =>
@@ -660,7 +702,19 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
         frameCapturedAt = latest.capturedAt;
         answer = Answer.fromCapture(latest, request);
       } else if (!useCamera) {
-        answer = await api.askMemory(session, question, language: language);
+        final storedQuestion = VoiceMemoryQuestion.parse(question);
+        if (storedQuestion != null) {
+          answer = await storedQuestion.answer(
+            api, session, question, language, askedAt, current: current,
+          );
+        } else {
+          // The legacy OCR route can use the live camera unless the past is explicit.
+          answer = await api.askMemory(session, '$question (earlier)', language: language);
+        }
+        if (answer.analysisId == null ||
+            const {'no_evidence', 'needs_selection'}.contains(answer.json['outcome'])) {
+          answer = unknownMemoryAnswer(question, language);
+        }
       } else if (!sceneOverview && store.capabilities['live_voice_commands'] == true) {
         answer = await api.askCurrentScene(session, question, language: language);
       } else {
@@ -672,14 +726,13 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
           sceneOnly: sceneOverview,
         );
         if (!current()) return;
-        if (sceneOverview && frame != null && frame.language == language) {
-          frameCapturedAt = frame.capturedAt;
-          answer = Answer.fromCapture(frame, request);
-        } else if (sceneOverview && store.capabilities['live_voice_commands'] == true) {
-          answer = await api.askCurrentScene(session, question, language: language);
-        } else if (frame == null) {
+        if (frame == null) {
           await speak(
-            localized(
+            sceneOverview ? localized(
+              'No recent camera view is ready yet. Try again in a few seconds.',
+              'Aucune vue récente n’est prête. Réessayez dans quelques secondes.',
+              'لا توجد صورة حديثة جاهزة بعد. حاول مرة أخرى بعد بضع ثوانٍ.',
+            ) : localized(
               'No recent analyzed frame is available. Try again in a few seconds, or open Memory for earlier frames.',
               'Aucune image récente analysée. Réessayez dans quelques secondes, ou ouvrez la mémoire pour consulter les images précédentes.',
               'لا توجد صورة حديثة تم تحليلها. حاول مرة أخرى بعد قليل أو افتح الذاكرة.',
@@ -688,7 +741,9 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
           return;
         } else {
           frameCapturedAt = frame.capturedAt;
-          answer = await api.ask(frame.id, question, language: language);
+          answer = sceneOverview
+              ? await answerLiveOverview(api, frame, request, language)
+              : await api.ask(frame.id, question, language: language);
         }
       }
       if (!current()) return;
@@ -712,7 +767,7 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
       }
       if (!current()) return;
       _voiceAnswer = answer;
-      _voiceFrameCapturedAt = frameCapturedAt;
+      _voiceFrameCapturedAt = sceneOverview || implicitMemory ? null : frameCapturedAt;
       if (answer.json['outcome'] == 'needs_selection' &&
           answer.json['candidates'] is List) {
         _photoChoices = answer;
@@ -729,7 +784,7 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
         );
         return;
       }
-      final prefix = _voiceFramePrefix(frameCapturedAt, answer.language ?? language);
+      final prefix = _voiceFramePrefix(_voiceFrameCapturedAt, answer.language ?? language);
       final text = [prefix, answer.text].nonNulls.join(' ');
       final clock = _voiceClock;
       final transcribed = _transcriptionMs;
@@ -773,7 +828,14 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
       }
     } catch (e) {
       if (!current()) return;
-      await speak(AppStore.friendly(e));
+      if (implicitMemory) {
+        final answer = unknownMemoryAnswer(request, language);
+        _voiceAnswer = answer;
+        _voiceFrameCapturedAt = null;
+        await speak(answer.text);
+      } else {
+        await speak(AppStore.friendly(e));
+      }
     } finally {
       if (current() && _speakingAnswer) {
         setState(() => _speakingAnswer = false);
@@ -789,6 +851,7 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      _doorMonitor.setMethodCallHandler(_onDoorEvent);
       _liveControls.setMethodCallHandler((call) async {
         final microphone = _voiceButton.currentState;
         switch (call.method) {
@@ -1002,6 +1065,10 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
       if (!mounted || !_foreground || ticket != _generation) return;
       store.streaming = true;
       _shareQuestionAudio = consent.shareQuestionAudio;
+      final cameraTrackId = media.getVideoTracks().firstOrNull?.id;
+      if (cameraTrackId != null) {
+        unawaited(_startDoorMonitor(cameraTrackId, ticket));
+      }
       _syncVolumeTalk();
       if (mounted) setState(() {});
       unawaited(_startProtectedPreview(ice, ticket));
@@ -1135,12 +1202,19 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
     _media = null;
     _peer = null;
     _cameraConnected = false;
+    _doorMonitorState = null;
+    _doorAlerts.reset();
     _shareQuestionAudio = false;
     store.streaming = false;
     _stopping = true;
     if (mounted && !_disposed) setState(() {});
     _syncVolumeTalk();
     try {
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+        await _doorMonitor.invokeMethod<void>('stop')
+            .onError<MissingPluginException>((_, _) {})
+            .onError<PlatformException>((_, _) {});
+      }
       if (renderer != null) {
         renderer.onFirstFrameRendered = null;
         try {
@@ -1188,6 +1262,7 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
     _disposed = true;
     _syncVolumeTalk();
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      _doorMonitor.setMethodCallHandler(null);
       _liveControls.setMethodCallHandler(null);
     }
     _poll?.cancel();
@@ -1675,6 +1750,13 @@ class LivePageState extends State<LivePage> with WidgetsBindingObserver {
                       : (height) => setState(() => _cameraHeight = height!),
                 ),
               ],
+              if (live)
+                if (_doorMonitorState case final state?)
+                  Text(switch (state) {
+                    'ready' => 'On-device door alerts ready',
+                    'loading' => 'Loading door detector…',
+                    _ => 'On-device door alerts unavailable',
+                  }),
               if (live && renderer != null) ...[
                 const SizedBox(height: 12),
                 ValueListenableBuilder(

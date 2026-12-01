@@ -8,6 +8,26 @@ class WalkingCues {
   String? lastSign;
   String? _session;
   String? _finderPosition;
+  DateTime? _lastClosedDoor;
+
+  static final _closedDoorCaptions = {
+    'en': RegExp(
+      r'^(?:(?:there is|the image shows) )?(?:(?:a|the) )?'
+      r'(?:(?:fully )?(?:closed|shut)(?: (?:wooden|glass|metal|white|brown|dark))* door\b'
+      r'|door (?:is|appears|looks) (?:fully )?(?:closed|shut)\b)',
+      caseSensitive: false,
+    ),
+    'fr': RegExp(
+      r'^(?:il y a )?(?:(?:une|la) )?porte (?:(?:est|semble|paraît) )?(?:complètement )?fermée(?=$|[\s,])',
+      caseSensitive: false,
+    ),
+    'ar': RegExp(r'^(?:يبدو )?(?:ال)?باب مغلق(?:اً)?(?=$|[\s،])'),
+  };
+  static final _ambiguousDoorCaption = RegExp(
+    r"\b(?:open|opens|opening|ajar|partly|maybe|might|could|possibly|unclear|not|unless|"
+    r"but|pas|ouverte|entrouverte|incertaine|mais)\b|(?:مفتوح|جزئ|غير واضح|قد يكون)",
+    caseSensitive: false,
+  );
 
   void session(String? id) {
     if (_session == id) return;
@@ -16,18 +36,60 @@ class WalkingCues {
     _hazards.clear();
     lastSign = null;
     _finderPosition = null;
+    _lastClosedDoor = null;
   }
 
   void resetFinder() => _finderPosition = null;
 
-  bool fresh(Analysis frame, DateTime now) {
+  bool fresh(
+    Analysis frame,
+    DateTime now, {
+    Duration maximumAge = const Duration(seconds: 8),
+  }) {
     final age = now.difference(frame.capturedAt);
     return _session != null &&
         frame.json['session_id'] == _session &&
         !frame.isDemo &&
         frame.status == 'completed' &&
         !age.isNegative &&
-        age <= const Duration(seconds: 8);
+        age <= maximumAge;
+  }
+
+  String? closedDoor(Analysis frame, DateTime now) {
+    if (!fresh(frame, now, maximumAge: const Duration(seconds: 15)) ||
+        !frame.isSceneCapture ||
+        !frame.availableAt(now) ||
+        (frame.quality['issues'] as List? ?? []).isNotEmpty) {
+      return null;
+    }
+    final doors = frame.findings.where((finding) => finding['category'] == 'door');
+    final caption = frame.liveDescription;
+    final firstSentence = caption.split(RegExp(r'[.!?؟]')).first.trim();
+    final detected = doors.isEmpty
+        ? _closedDoorCaptions[frame.language]?.hasMatch(firstSentence) == true &&
+            !_ambiguousDoorCaption.hasMatch(caption)
+        : doors.any((door) => door['state'] == 'closed' && door['uncertain'] == false);
+    if (!detected) return null;
+
+    final captured = frame.capturedAt;
+    final previous = _lastClosedDoor;
+    if (previous != null && !captured.isAfter(previous)) return null;
+    _lastClosedDoor = captured;
+    if (previous != null && captured.difference(previous).inSeconds <= 15) {
+      return null;
+    }
+    if (!fresh(frame, now)) {
+      return switch (frame.language) {
+        'fr' => 'Une porte semblait fermée sur la dernière image.',
+        'ar' => 'في آخر صورة، بدا أن هناك بابًا مغلقًا.',
+        _ => 'A door appeared closed in the last camera view.',
+      };
+    }
+    return switch (frame.language) {
+      'fr' => 'Une porte semble fermée.',
+      'ar' => 'يبدو أن هناك بابًا مغلقًا.',
+      _ => 'A door appears closed.',
+    };
   }
 
   String? obstacle(Analysis frame, DateTime now) {

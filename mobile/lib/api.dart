@@ -214,6 +214,13 @@ class WorldApi {
     return (data['items'] as List).map((e) => Analysis(e as Json)).toList();
   }
 
+  Future<List<Analysis>> recentMemoryPage(String sessionId, int offset) async {
+    final data = await _get(
+      '/history?session_id=$sessionId&recent=true&limit=100&offset=$offset',
+    ) as Json;
+    return (data['items'] as List).map((e) => Analysis(e as Json)).toList();
+  }
+
   Future<Answer> askMemory(String sessionId, String question, {String? language}) async => Answer(
     await _post('/questions', {
       'session_id': sessionId,

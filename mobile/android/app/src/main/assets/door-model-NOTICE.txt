@@ -1,0 +1,17 @@
+Doorway / Door / People / Window real-time segmenter by perseusdg.
+The ONNX model is included unchanged under the GNU Affero General Public License version 3.0.
+
+Model card, weights, and upstream code:
+https://huggingface.co/perseusdg/doorway-door-people-window-seg/tree/fc5fb4cc8ccc164d8c8618fc28417ebe98e638e2
+
+File: doorway_seg_yolo26n.onnx
+SHA-256: b960c75c9d5365c0fd6c6dc09e92da75342805e5a270b3724aadf6fbcc36772a
+License text: door-model-AGPL-3.0.txt
+
+Door Open/Closed Detection model by amangaonkar334, based on Ultralytics YOLOv8.
+The ONNX export is included unchanged and identifies GNU AGPL-3.0 in its metadata.
+Upstream weights and training code:
+https://github.com/amangaonkar334/Door-Detection-Yolo/tree/10267c54bfb423a3e555001d85aa7b468e885bb9
+
+Packaged file: door_open_closed_yolov8.onnx (upstream onnx_model/best.onnx)
+SHA-256: e4c0bc90d3551c3b702bb5bb019c87534697a9b96942ca17bf0efbde38c55832

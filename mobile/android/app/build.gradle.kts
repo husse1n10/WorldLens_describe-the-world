@@ -45,6 +45,9 @@ kotlin {
 
 dependencies {
     implementation("com.google.ar:core:1.48.0")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.23.2")
+    implementation("io.github.webrtc-sdk:android:150.7871.01")
+    testImplementation("junit:junit:4.13.2")
 }
 
 flutter {
