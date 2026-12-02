@@ -114,6 +114,6 @@ Automated tests and component measurements cover specific scenarios. Use the dev
 
 | Team member | Main contributions |
 | --- | --- |
-| **Rony Abou Ezzi** | Web dashboard and MySQL database, plus image processing, frame selection, and the Android closed-door warning. |
+| **Rony Abou Ezzi** | Web dashboard, MySQL setup and integration, image processing, frame selection, and the Android closed-door warning. |
 | **Hussein Hamdan** | Android app integration and builds, accessible camera and voice controls, Azure deployment, and protected dashboard features. |
-| **Georges Abd El Sater** | AI models, the multimedia database, and visual memory retrieval for questions about earlier scenes. |
+| **Georges Abd El Sater** | AI models and visual memory retrieval for questions about earlier scenes. |
