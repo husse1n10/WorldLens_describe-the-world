@@ -22,7 +22,7 @@
     "app/models.py": "28ad4f62cb1d23b2b179e292ae7317f8b12d1fb743155b23c5a898ff498950c6",
     "app/notices.py": "246d3a868a9cdadd53d4e627439152454c962fffd3e6a7dfe6d4cdf9a4a28b91",
     "app/object_detection.py": "1ed88c380147b142532adfc7f19895739f3717af4d14d37dd9c802bd4ecc7e17",
-    "app/privacy.py": "942fcb28225d4248b69c6e8f869e3be6be2ab65e80c7663bdc80cca0309d06da",
+    "app/privacy.py": "bc66e1a369d7a41f06a78598f4feb278f1e4010dfcce088d3dbb9c013fa96140",
     "app/providers.py": "4c9a7ddf706a4789ed7ef55f568208d220c0957391bc513d24f7c073b9b3a2df",
     "app/repository.py": "08dbd6691458838c65a078f0a6b3ae7f8a129fe301663d30d21f44cde758f753",
     "app/scheduling.py": "b7f9ce72f4442d78cc8b6629a310e607cbf2ceac6bdfaa72b2813f6a2236fdeb",
