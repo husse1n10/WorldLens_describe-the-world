@@ -109,3 +109,11 @@ See the [dashboard guide](dashboard/README.md) for building and refreshing the b
 | Architecture and development evidence | [Architecture](docs/ARCHITECTURE.md), [v0.8.2 visual evidence](docs/V082_VISUAL_EVIDENCE.md), and [third-party models and libraries](docs/THIRD_PARTY.md). |
 
 Automated tests and component measurements cover specific scenarios. Use the device acceptance checklist to validate the full camera, voice, and dashboard workflow for your phone and network.
+
+## Team
+
+| Team member | Main contributions |
+| --- | --- |
+| **Rony Abou Ezzi** | Image processing, frame selection, and the closed-door warning on Android. |
+| **Hussein Hamdan** | Android app integration and builds, accessible camera and voice controls, Azure deployment, and protected dashboard features. |
+| **Georges Abd El Sater** | AI models, the multimedia database, and visual memory retrieval for questions about earlier scenes. |
